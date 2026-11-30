@@ -1,0 +1,17 @@
+# Caddy v2 — automatic Let's Encrypt TLS + reverse proxy to the app container.
+# WebSocket upgrades (/ws) are proxied transparently by reverse_proxy.
+{
+	# ACME expiry/issuance notices. Replace with your real email before deploy.
+	email admin@coffeeshop.chat
+}
+
+coffeeshop.chat {
+	encode zstd gzip
+	reverse_proxy app:5000
+
+	# SECURITY (audit B14): the mobile client authenticates the WebSocket by passing
+	# the session token as a `/ws?token=...` query param. Do NOT enable an access
+	# `log` here that records full request URIs/query strings — it would write live
+	# session tokens to disk. Caddy writes no access log by default (this block has
+	# none), so the vector is closed; keep it that way, or strip the query for /ws.
+}

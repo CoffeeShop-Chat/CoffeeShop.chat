@@ -1,0 +1,81 @@
+# Production stack for a single VPS (Hetzner CX22). Run with:
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Differences from docker-compose.yml (local dev):
+#   - db uses the PostGIS image (location queries need ST_DWithin/geography)
+#   - Caddy terminates TLS in front of the app (auto Let's Encrypt)
+#   - restart: unless-stopped on long-lived services
+#   - only Caddy publishes host ports (80/443); app/db stay on the internal network
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      # Pin the DB session timezone to UTC. The schema stores naive `timestamp`
+      # values, which are only unambiguous if every process that touches them
+      # shares one timezone frame — so app, migrate, and db are all pinned to UTC.
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    build: .
+    # `db:push` needs --force: drizzle-kit push always prints an interactive
+    # confirmation (and re-emits phantom composite-constraint diffs every run),
+    # which EOFs and exits 1 in this no-TTY container. --force auto-applies.
+    command: ["sh", "-c", "npm run db:push -- --force && npm run ensure:trivia"]
+    env_file: .env.production
+    environment:
+      TZ: UTC   # keep the migrate process in the same UTC frame as app + db
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      args:
+        # Baked into the client bundle at build time. Sourced from .env.production
+        # via compose interpolation; empty → analytics off. (audit F-M08)
+        VITE_GA4_MEASUREMENT_ID: ${VITE_GA4_MEASUREMENT_ID:-}
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      # Deterministic UTC process frame so node-postgres reads/writes naive
+      # `timestamp` columns unambiguously (see db service note). Neutralizes the
+      # only realistic skew vector until columns migrate to timestamptz.
+      TZ: UTC
+    expose:
+      - "5000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

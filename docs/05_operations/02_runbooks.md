@@ -1,0 +1,191 @@
+# Runbooks
+
+Step-by-step procedures for common operational tasks. Each runbook is self-contained — work through the numbered steps in order.
+
+---
+
+## RB-01: Restart the Service
+
+**When to use:** Process is down, memory leak, unresponsive, or post-deploy.
+
+**Development:**
+
+```bash
+# Kill the running dev process (Ctrl+C), then:
+npm run dev
+```
+
+**Local machine / Docker (current hosting):**
+
+The app no longer runs on Replit — it runs on a local machine and is reproducible via `docker compose up`; a production host is TBD. The process listens on `$PORT` (default `5000`) and handles `SIGTERM` / `SIGINT` with a 10-second graceful shutdown window (`server/index.ts` lines 432-446). A forced exit fires after 10 seconds if graceful shutdown hangs.
+
+1. Send `SIGTERM` to the process (`docker compose restart`, or stop/start the local process).
+2. Wait for log line: `HTTP server closed`.
+3. Confirm the process restarts and you see:
+   ```
+   serving on port 5000
+   TriviaBot initialized successfully
+   SupportBot initialized successfully
+   All initialization complete, server is ready
+   ```
+4. Run `GET /api/health` to confirm the DB is reachable (`"status":"ok"`), then `GET /api/health/trivia` to confirm the trivia database is healthy.
+
+---
+
+## RB-02: Reseed Trivia Questions
+
+**When to use:** `GET /api/health/trivia` returns `unhealthy` (zero questions), or after a database wipe.
+
+The safest path is `ensure:trivia`, which checks before seeding and exits cleanly if questions already exist.
+
+```bash
+# Idempotent check-then-seed (preferred)
+npm run ensure:trivia
+
+# Force-seed the built-in 222-question dataset unconditionally
+npm run seed:trivia
+
+# Import questions from external APIs (adds to existing questions)
+npm run fetch:trivia         # OpenTDB, normal mode
+npm run fetch:trivia:max     # OpenTDB, maximum mode (many duplicates — see note below)
+npm run fetch:food           # The Trivia API (food/other categories)
+npm run fetch:all            # fetch:trivia:max + fetch:food combined
+
+# View current coverage statistics
+npm run trivia:stats
+```
+
+> **Note on `fetch:trivia:max`:** Maximum import mode hits the OpenTDB API repeatedly and discards a large number of duplicates (18,990+ were skipped on the last bulk import). Prefer targeted runs unless you specifically need a bulk refresh.
+
+After seeding, re-check the health endpoint:
+
+```bash
+curl -s https://coffeeshop.chat/api/health/trivia | jq '{status, questionCount, emptyInterests}'
+```
+
+The `ensure:trivia` script (`scripts/ensure-trivia-questions.ts`) also calls `pool.end()` after completion, so it is safe to run standalone.
+
+---
+
+## RB-03: Rotate the Session Secret
+
+**When to use:** Secret is exposed, compromised, or as part of periodic rotation policy.
+
+The `SESSION_SECRET` environment variable is used to sign cookies and session tokens. Rotating it invalidates all existing sessions — all users will be logged out.
+
+1. Generate a new secret (128 hex characters recommended):
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+   ```
+2. Update `SESSION_SECRET` in your platform's secrets/environment manager (do **not** commit the value to version control).
+3. Restart the server (follow RB-01). All current sessions become invalid immediately on restart.
+4. Communicate the forced logout to users if warranted (e.g., post a notice in the app).
+5. Monitor `logs/security.log` for `SESSION_EXPIRED` and `AUTH_FAILURE` events to confirm normal re-authentication traffic.
+
+The `.env.production.example` file shows the expected format; `.env.example` line 18 contains the key name: `SESSION_SECRET`.
+
+---
+
+## RB-04: Clear Expired CSRF Tokens Manually
+
+**When to use:** Unusual database table bloat, or after a mass session rotation where you want to clean up stale tokens immediately rather than waiting for the 5-minute interval job.
+
+The server automatically calls `storage.cleanupExpiredCsrfTokens()` every 5 minutes (verified in `server/routes.ts` lines 3546-3552). To trigger a manual clean without restarting:
+
+```bash
+# Connect to the database directly and run:
+DELETE FROM csrf_tokens WHERE expires_at < NOW();
+```
+
+Verify the cleanup ran:
+
+```bash
+SELECT COUNT(*) FROM csrf_tokens WHERE expires_at < NOW();
+-- Expect: 0
+```
+
+---
+
+## RB-05: Clear Expired Rate-Limit Rows Manually
+
+Same pattern as RB-04. The server calls `storage.cleanupExpiredRateLimits()` every 5 minutes.
+
+```bash
+# Manual cleanup:
+DELETE FROM rate_limits WHERE reset_time < NOW();
+
+# Or: DELETE FROM rate_limit_entries WHERE window_start < NOW() - INTERVAL '1 hour';
+# (Use the actual table name from your schema)
+```
+
+---
+
+## RB-06: Clear Expired Anonymous Sessions Manually
+
+The server calls `storage.deleteExpiredAnonymousSessions()` every 1 minute (verified in `server/routes.ts` lines 3536-3543).
+
+```bash
+# Manual cleanup (adjust table/column name to match schema):
+DELETE FROM sessions WHERE is_anonymous = true AND expires_at < NOW();
+```
+
+---
+
+## RB-07: Re-run Database Schema Push
+
+**When to use:** Schema drift after a code deploy, or on a fresh database.
+
+```bash
+npm run db:push
+```
+
+This runs `drizzle-kit push` against `DATABASE_URL`. Review the migration diff before confirming in production.
+
+---
+
+## RB-08: Rebuild and Redeploy
+
+The app runs on a local machine (production host TBD) and is reproducible via Docker.
+
+```bash
+# Local machine — build client + server bundle, then start
+npm run build
+npm start                       # or: NODE_ENV=production node dist/index.js
+
+# Docker — rebuild image and bring the stack up
+docker compose up --build -d
+```
+
+The production build is served from `dist/public/`. The server validates that directory exists at startup and throws a hard error if absent (see `server/index.ts` lines 270-277). A CI gate (`.github/workflows/ci.yml`) runs the build and type checks on push.
+
+---
+
+## RB-09: Restore the Database from Backup
+
+**When to use:** Data loss, corruption, or a botched migration. Backups are taken nightly (see [01_daily_operations.md](01_daily_operations.md) §9).
+
+Restore into a **scratch** database first to verify the dump, then promote to live only if needed. `scripts/restore-db.sh` refuses to target the live `geowhisper` DB unless `ALLOW_LIVE_RESTORE=yes`.
+
+```bash
+# Verify the latest dump into a scratch DB (safe — never touches live)
+bash scripts/restore-db.sh latest geowhisper_restore_check
+
+# Promote to live (stop the app first):
+ALLOW_LIVE_RESTORE=yes bash scripts/restore-db.sh latest geowhisper
+```
+
+Full procedure, off-machine location, rotation, and the periodic restore drill are documented in [../04_database/04_backup_restore.md](../04_database/04_backup_restore.md). RTO ~minutes, RPO ~24 h.
+
+---
+
+## RB-10: Review the Invite Request Queue
+
+**When to use:** Regularly during the closed beta (e.g. daily/weekly alongside the admin panel spot-check — [01_daily_operations.md](01_daily_operations.md) §7) — self-serve invite requests (`POST /api/invite/request`) accumulate in a `pending` queue that only an admin action clears.
+
+1. Sign in at the admin panel (`ADMIN_PANEL_PATH` in `shared/constants.ts`, currently `/panel-m4g7r9k`; `/login` for the sign-in form) → the **Invite Requests** tab (`client/src/components/admin/InviteRequestsQueue.tsx`). It opens on the `Pending` filter.
+2. For each pending row, decide:
+   - **Approve** — mints a single-use invite code (label `invite-request`), links it to the request, and — if email is configured (`isEmailConfigured()`) — emails the code to the requester via `sendInviteCodeEmail`.
+   - **Deny** — marks the row `denied`. No email is sent (silent; consistent with the generic public response the requester already saw at submission time). A denied requester can be re-considered later only if the row is deleted first (re-submitting the same email while the row exists is a silent no-op).
+3. **"Not emailed" path**: after approving, check the row's `emailSent` flag in the queue. `emailSent: false` means Resend is unconfigured (`RESEND_API_KEY` unset) or the send failed — the approval still happened and the code is shown in the row (`XXXX-XXXX` format). Copy it and deliver it to the requester manually (e.g. by replying to whatever channel they used to reach you). The approval is **not** rolled back on a failed send, so don't re-approve — just resend the same code shown in the panel. Approved rows also show a `codeStatus` marker: `code used` means the requester already signed up with it; `code REVOKED` means it was revoked via the CLI — never hand out a used or revoked code.
+4. **Periodic purge of denied rows** (manual, no scheduled sweep — unlike the 90-day report-evidence job): `denied` rows hold a requester's email indefinitely until deleted. Periodically review the `Denied` tab and delete rows for requests you don't expect to revisit, via the row's **Delete** action (`DELETE /api/admin/invite-requests/:id`). Deleting also frees the email for a fresh re-application. See [Privacy and GDPR §11](../08_security/04_privacy_and_gdpr.md) for the retention rationale.
+5. Deleting a row never revokes an already-minted code — code revocation stays a separate, deliberate action via `scripts/mintInviteCodes.ts --revoke <CODE>` (see the Development Commands section of `CLAUDE.md`).

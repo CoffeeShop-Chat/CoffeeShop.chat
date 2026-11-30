@@ -1,0 +1,343 @@
+import React from 'react';
+import renderer, {act} from 'react-test-renderer';
+import {PaperProvider} from 'react-native-paper';
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {cafeLightTheme} from '../../theme/cafeQuotidien';
+import {ChatScreen} from './ChatScreen';
+
+// Founder-reported (mobile issue 5): chatting with TriviaBot, the user's message
+// rendered BELOW the bot's reply. The server pushes the bot's WebSocket reply
+// BEFORE returning the HTTP send-response, and this screen appended the user's own
+// message only in the mutation's onSuccess — with no client-side sort — so the bot
+// landed first in the raw array. The fix: sort the rendered list by createdAt
+// (stable) and echo the user's own message optimistically, reconciling the temp
+// row with the server copy so the two never coexist.
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+const mockDelete = jest.fn();
+
+jest.mock('@services/apiClient', () => ({
+  __esModule: true,
+  default: {
+    get: (...args: unknown[]) => mockGet(...args),
+    post: (...args: unknown[]) => mockPost(...args),
+    delete: (...args: unknown[]) => mockDelete(...args),
+  },
+}));
+
+jest.mock('@contexts/UserContext', () => ({
+  useUser: () => ({user: {id: 'user-1', username: 'me'}}),
+}));
+
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
+  useRoute: () => ({params: {userId: 'bot-1', username: 'TriviaBot'}}),
+}));
+
+// The WebSocket context, faked so a test can push a "newMessage" frame on cue
+// (this is how the bot's reply arrives, out of band from the HTTP response).
+const mockWs = {handlers: new Set<(m: unknown) => void>()};
+jest.mock('@contexts/WebSocketContext', () => ({
+  useWebSocket: () => ({
+    onMessage: (cb: (m: unknown) => void) => {
+      mockWs.handlers.add(cb);
+      return () => mockWs.handlers.delete(cb);
+    },
+  }),
+}));
+
+// Analytics and the audio player are not under test and would drag native deps
+// into the render.
+jest.mock('@services/analytics', () => ({
+  trackScreenView: jest.fn(),
+  trackChatSessionStart: jest.fn(),
+  trackChatMessage: jest.fn(),
+}));
+
+jest.mock('../../hooks/useAudioPlayer', () => ({
+  useAudioPlayer: () => ({
+    isPlaying: false,
+    currentPosition: 0,
+    play: jest.fn(),
+    pause: jest.fn(),
+    currentlyPlayingId: null,
+  }),
+}));
+
+// Runs its own ratings query — not under test.
+jest.mock('@components/ClickableStarRating', () => ({
+  ClickableStarRating: () => null,
+}));
+
+// Render each bubble as a host node carrying the message's identity, so a test can
+// read the rendered order (and detect duplicates / temp-vs-server ids) directly.
+jest.mock('@components/MessageBubble', () => {
+  const React2 = require('react');
+  const {Text} = require('react-native');
+  return {
+    MessageBubble: ({message}: {message: any}) =>
+      React2.createElement(
+        Text,
+        {testID: 'bubble'},
+        `${message.id}|${message.senderId}|${message.content}`,
+      ),
+  };
+});
+
+// Capture the composer's onSend so a test can send without simulating the native
+// text input (which pulls in the audio recorder).
+const mockInput: {onSend: (m: string) => void} = {onSend: () => {}};
+jest.mock('@components/MessageInput', () => ({
+  MessageInput: (props: any) => {
+    mockInput.onSend = props.onSend;
+    return null;
+  },
+}));
+
+jest.mock('@components/TypingIndicator', () => ({
+  TypingIndicator: () => null,
+}));
+
+/** react-query settles on a macrotask; flush one tick. */
+const flush = async () => {
+  await act(async () => {
+    await new Promise<void>(resolve => setTimeout(() => resolve(), 0));
+  });
+};
+
+const flushUntil = async (settled: () => boolean, attempts = 25) => {
+  for (let i = 0; i < attempts; i++) {
+    if (settled()) return;
+    await flush();
+  }
+};
+
+/** A promise the test resolves/rejects on cue, so an optimistic echo can be
+ * observed while the send is still in flight. Registered so any left in flight
+ * (the "immediate echo" test never resolves its send) can be settled at
+ * teardown — a mutation stuck in `pending` otherwise keeps react-query's
+ * internals referenced and Jest never exits when this file runs alone. */
+const pendingDeferreds: {settle: () => void}[] = [];
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  let settled = false;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = value => {
+      settled = true;
+      res(value);
+    };
+    reject = reason => {
+      settled = true;
+      rej(reason);
+    };
+  });
+  promise.catch(() => {});
+  pendingDeferreds.push({
+    settle: () => {
+      if (!settled) {
+        reject(new Error('teardown: deferred left unsettled'));
+      }
+    },
+  });
+  return {promise, resolve, reject};
+};
+
+const mounted: {tree: renderer.ReactTestRenderer; queryClient: QueryClient}[] =
+  [];
+
+const renderScreen = async () => {
+  const queryClient = new QueryClient({
+    // gcTime: 0 so no query/mutation leaves a 5-minute garbage-collection timer
+    // pending — those are what kept Jest from exiting when this file runs alone
+    // (queryClient.clear() in teardown doesn't reliably cancel them). Cache
+    // retention only affects UNOBSERVED entries; every assertion here runs while
+    // the screen is mounted (observers active), so this changes no behaviour.
+    defaultOptions: {
+      queries: {retry: false, gcTime: 0},
+      mutations: {retry: false, gcTime: 0},
+    },
+  });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(
+      <QueryClientProvider client={queryClient}>
+        <PaperProvider theme={cafeLightTheme}>
+          <ChatScreen />
+        </PaperProvider>
+      </QueryClientProvider>,
+    );
+  });
+  mounted.push({tree, queryClient});
+  await flush();
+  return tree;
+};
+
+type Bubble = {id: string; senderId: string; content: string};
+
+const bubbles = (tree: renderer.ReactTestRenderer): Bubble[] =>
+  tree.root
+    // Host nodes only: RN's `Text` forwards testID to its host child, so the
+    // composite AND the host both match `testID` — filter to the string-typed
+    // host instance so each rendered bubble is counted exactly once.
+    .findAll(n => n.props.testID === 'bubble' && typeof n.type === 'string')
+    .map(n => {
+      const [id, senderId, content] = String(n.props.children).split('|');
+      return {id, senderId, content};
+    });
+
+beforeEach(() => {
+  mockGet.mockReset();
+  mockPost.mockReset();
+  mockDelete.mockReset();
+  mockWs.handlers.clear();
+  // markAsRead posts to /read; default it (and any stray POST) to a no-op.
+  mockPost.mockResolvedValue({});
+});
+
+afterEach(async () => {
+  // Settle any send a test left in flight (the "immediate echo" case never
+  // resolves it) so its mutation leaves `pending` — rejecting just drives the
+  // mutation's onError, which only drops the optimistic temp row, so nothing
+  // under test is weakened. Assertions have already run by teardown.
+  await act(async () => {
+    pendingDeferreds.forEach(d => d.settle());
+  });
+  await flush();
+  await act(async () => {
+    mounted.forEach(({tree, queryClient}) => {
+      tree.unmount();
+      queryClient.clear();
+    });
+  });
+  mounted.length = 0;
+  pendingDeferreds.length = 0;
+});
+
+const emitWs = async (message: Record<string, unknown>) => {
+  await act(async () => {
+    mockWs.handlers.forEach(h => h(message));
+  });
+  await flush();
+};
+
+describe('ChatScreen message ordering', () => {
+  it('renders the user message before a bot reply that arrives (WS) before the send resolves', async () => {
+    mockGet.mockResolvedValue([]); // empty history
+
+    // The send stays in flight until we resolve it, so we can land the bot's WS
+    // reply first — exactly the production race.
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) => {
+      if (String(url).endsWith('/read')) return Promise.resolve({});
+      if (url === '/api/messages') return send.promise;
+      return Promise.resolve({});
+    });
+
+    const tree = await renderScreen();
+
+    const t0 = Date.now();
+    await act(async () => {
+      mockInput.onSend('user hello');
+    });
+
+    // Bot reply lands via WebSocket BEFORE the HTTP send-response returns.
+    await emitWs({
+      id: 'bot-msg-1',
+      senderId: 'bot-1',
+      receiverId: 'user-1',
+      content: 'bot reply',
+      createdAt: new Date(t0 + 5000).toISOString(),
+    });
+
+    // Now the send resolves with the server's copy of the user's message.
+    send.resolve({
+      id: 'srv-1',
+      senderId: 'user-1',
+      receiverId: 'bot-1',
+      content: 'user hello',
+      createdAt: new Date(t0 + 1000).toISOString(),
+    });
+    await flushUntil(() => bubbles(tree).some(b => b.id === 'srv-1'));
+
+    const order = bubbles(tree);
+    expect(order.map(b => b.content)).toEqual(['user hello', 'bot reply']);
+    expect(order.map(b => b.senderId)).toEqual(['user-1', 'bot-1']);
+  });
+
+  it('echoes the user message immediately on send, before the server responds', async () => {
+    mockGet.mockResolvedValue([]);
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) => {
+      if (String(url).endsWith('/read')) return Promise.resolve({});
+      if (url === '/api/messages') return send.promise;
+      return Promise.resolve({});
+    });
+
+    const tree = await renderScreen();
+    expect(bubbles(tree)).toHaveLength(0);
+
+    await act(async () => {
+      mockInput.onSend('instant echo');
+    });
+    await flushUntil(() => bubbles(tree).length === 1);
+
+    // Visible without any server round-trip (the send is still in flight) — an
+    // optimistic temp row.
+    const echoed = bubbles(tree);
+    expect(echoed).toHaveLength(1);
+    expect(echoed[0].content).toBe('instant echo');
+    expect(echoed[0].senderId).toBe('user-1');
+    expect(echoed[0].id.startsWith('temp-')).toBe(true);
+  });
+
+  it('reconciles the temp echo with the server copy — no duplicate once it lands', async () => {
+    mockGet.mockResolvedValue([]);
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) => {
+      if (String(url).endsWith('/read')) return Promise.resolve({});
+      if (url === '/api/messages') return send.promise;
+      return Promise.resolve({});
+    });
+
+    const tree = await renderScreen();
+    await act(async () => {
+      mockInput.onSend('reconcile me');
+    });
+    await flushUntil(() => bubbles(tree).length === 1);
+    expect(bubbles(tree)).toHaveLength(1);
+
+    send.resolve({
+      id: 'srv-42',
+      senderId: 'user-1',
+      receiverId: 'bot-1',
+      content: 'reconcile me',
+      createdAt: new Date().toISOString(),
+    });
+    await flushUntil(() => bubbles(tree).some(b => b.id === 'srv-42'));
+
+    const rows = bubbles(tree).filter(b => b.content === 'reconcile me');
+    expect(rows).toHaveLength(1); // temp replaced in place, not duplicated
+    expect(rows[0].id).toBe('srv-42');
+    expect(bubbles(tree).some(b => b.id.startsWith('temp-'))).toBe(false);
+  });
+
+  it('sorts by createdAt and keeps insertion order on exact-timestamp ties', async () => {
+    const ts = new Date('2026-07-16T10:00:00.000Z').toISOString();
+    const earlier = new Date('2026-07-16T09:00:00.000Z').toISOString();
+    // Inserted A, B (same timestamp) then C (earlier). Correct render order is
+    // C first (earliest), then A, B preserved in insertion order.
+    mockGet.mockResolvedValue([
+      {id: 'A', senderId: 'bot-1', receiverId: 'user-1', content: 'A', createdAt: ts},
+      {id: 'B', senderId: 'bot-1', receiverId: 'user-1', content: 'B', createdAt: ts},
+      {id: 'C', senderId: 'bot-1', receiverId: 'user-1', content: 'C', createdAt: earlier},
+    ]);
+
+    const tree = await renderScreen();
+    await flushUntil(() => bubbles(tree).length === 3);
+
+    expect(bubbles(tree).map(b => b.id)).toEqual(['C', 'A', 'B']);
+  });
+});

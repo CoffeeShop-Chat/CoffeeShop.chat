@@ -1,0 +1,1402 @@
+import type { Express } from 'express';
+import { storage } from './storage';
+import { requireAdmin } from './adminAuth';
+import { apiLimiter, loginLimiter, sanitizeText, csrfProtection, passwordResetLimiter } from './security';
+import { logSecurityEvent, SecurityEvent } from './logger';
+import { hashPassword, verifyPassword, validatePasswordStrength, validateEmail, DUMMY_PASSWORD_HASH } from './passwordUtils';
+import { sendPasswordResetEmail, sendInviteCodeEmail, isEmailConfigured, maskEmail } from './emailService';
+import { ADMIN_PANEL_PATH } from '../shared/constants';
+import { sendModerationNotice } from './moderationNotices';
+// Runtime-only import from routes.ts — disconnectUser is a hoisted function
+// declaration, so this doesn't create a load-order issue despite routes.ts
+// also importing registerAdminRoutes from this module.
+import { disconnectUser } from './routes';
+import {
+  listInviteRequests,
+  approveInviteRequest,
+  denyInviteRequest,
+  deleteInviteRequest,
+  markInviteEmailSent,
+  type InviteRequestStatus,
+} from './inviteRequests';
+import { formatCode } from './inviteCodes';
+import type { AdminAction } from '@shared/schema';
+import {
+  insertTriviaQuestionSchema,
+  updateTriviaQuestionSchema,
+  bulkTriviaQuestionsSchema,
+  triviaQuestionFiltersSchema,
+} from '@shared/schema';
+import { z } from 'zod';
+import { randomBytes } from 'crypto';
+
+/**
+ * Register admin-only API routes
+ * All routes require admin authentication via requireAdmin middleware
+ * CSRF protection is applied to all mutating operations (POST, PATCH, DELETE)
+ */
+export function registerAdminRoutes(app: Express, authenticateSession: any) {
+  // ========== ADMIN AUTHENTICATION ROUTES ==========
+
+  // Admin login - NO authenticateSession middleware (this creates the session)
+  app.post('/api/admin/auth/login', loginLimiter, async (req, res) => {
+    try {
+      const { email, password } = req.body;
+
+      if (!email || !password) {
+        return res.status(400).json({ message: 'Email and password are required' });
+      }
+
+      // Get admin by email
+      const admin = await storage.getAdminByEmail(email.toLowerCase().trim());
+
+      if (!admin) {
+        // Run a bcrypt compare against a dummy hash so response timing doesn't
+        // reveal whether the email belongs to an admin (enumeration oracle). (audit B7)
+        await verifyPassword(password, DUMMY_PASSWORD_HASH);
+        // Log failed login attempt
+        logSecurityEvent({
+          event: SecurityEvent.AUTH_FAILURE,
+          ipAddress: (req as any).hashedIp,
+          additionalData: { reason: 'admin_login_invalid_email', email: maskEmail(email) }
+        });
+        return res.status(401).json({ message: 'Invalid email or password' });
+      }
+
+      // Check if account is locked
+      if (admin.lockedUntil && admin.lockedUntil > new Date()) {
+        const remainingMs = admin.lockedUntil.getTime() - Date.now();
+        const remainingMinutes = Math.ceil(remainingMs / 60000);
+
+        logSecurityEvent({
+          event: SecurityEvent.AUTH_FAILURE,
+          ipAddress: (req as any).hashedIp,
+          additionalData: { reason: 'admin_account_locked', adminId: admin.id }
+        });
+
+        return res.status(403).json({
+          message: `Account locked due to too many failed login attempts. Try again in ${remainingMinutes} minute(s).`,
+          lockedUntil: admin.lockedUntil
+        });
+      }
+
+      // Verify password
+      const isValid = await verifyPassword(password, admin.passwordHash);
+
+      if (!isValid) {
+        // Increment failed login attempts
+        await storage.incrementAdminFailedLoginAttempts(admin.id);
+
+        const newFailedAttempts = (admin.failedLoginAttempts || 0) + 1;
+
+        // Lock account after 5 failed attempts
+        if (newFailedAttempts >= 5) {
+          const lockDuration = 15 * 60 * 1000; // 15 minutes
+          await storage.lockAdminAccount(admin.id, lockDuration);
+
+          logSecurityEvent({
+            event: SecurityEvent.AUTH_FAILURE,
+            ipAddress: (req as any).hashedIp,
+            additionalData: { reason: 'admin_account_locked_after_failed_attempts', adminId: admin.id }
+          });
+
+          return res.status(403).json({
+            message: 'Too many failed login attempts. Account locked for 15 minutes.',
+            lockedUntil: new Date(Date.now() + lockDuration)
+          });
+        }
+
+        logSecurityEvent({
+          event: SecurityEvent.AUTH_FAILURE,
+          ipAddress: (req as any).hashedIp,
+          additionalData: { reason: 'admin_login_invalid_password', adminId: admin.id, failedAttempts: newFailedAttempts }
+        });
+
+        return res.status(401).json({
+          message: 'Invalid email or password',
+          attemptsRemaining: 5 - newFailedAttempts
+        });
+      }
+
+      // Reset failed login attempts on successful login
+      await storage.resetAdminFailedLoginAttempts(admin.id);
+      await storage.updateAdminLastLogin(admin.id);
+
+      // Create admin session (24 hours)
+      const sessionToken = randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+
+      await storage.createAdminSession({
+        adminId: admin.id,
+        sessionToken,
+        expiresAt
+      });
+
+      // Set httpOnly cookie
+      res.cookie('adminSessionToken', sessionToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production' || !!process.env.HTTPS_ENABLED,
+        sameSite: 'strict',
+        maxAge: 24 * 60 * 60 * 1000, // 24 hours
+      });
+
+      logSecurityEvent({
+        event: SecurityEvent.SESSION_CREATED,
+        ipAddress: (req as any).hashedIp,
+        additionalData: { adminId: admin.id, email: maskEmail(admin.email) }
+      });
+
+      res.json({
+        message: 'Login successful',
+        admin: {
+          id: admin.id,
+          email: admin.email,
+          role: admin.role,
+          mustChangePassword: admin.mustChangePassword
+        }
+      });
+    } catch (error) {
+      console.error('Admin login error:', error);
+      res.status(500).json({ message: 'Login failed' });
+    }
+  });
+
+  // Admin logout
+  app.post('/api/admin/auth/logout', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const token = req.cookies?.adminSessionToken;
+
+      if (token) {
+        await storage.deleteAdminSession(token);
+      }
+
+      res.clearCookie('adminSessionToken', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production' || !!process.env.HTTPS_ENABLED,
+        sameSite: 'strict',
+      });
+
+      res.json({ message: 'Logged out successfully' });
+    } catch (error) {
+      console.error('Admin logout error:', error);
+      res.status(500).json({ message: 'Logout failed' });
+    }
+  });
+
+  // Check admin session authentication
+  app.get('/api/admin/check-auth', apiLimiter, async (req, res) => {
+    try {
+      const token = req.cookies?.adminSessionToken;
+
+      if (!token) {
+        return res.json({ isAdmin: false });
+      }
+
+      const result = await storage.getAdminSession(token);
+
+      if (!result) {
+        res.clearCookie('adminSessionToken', {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production' || !!process.env.HTTPS_ENABLED,
+          sameSite: 'strict',
+        });
+        return res.json({ isAdmin: false });
+      }
+
+      res.json({
+        isAdmin: true,
+        admin: {
+          id: result.admin.id,
+          email: result.admin.email,
+          role: result.admin.role,
+          mustChangePassword: result.admin.mustChangePassword
+        }
+      });
+    } catch (error) {
+      console.error('Admin auth check error:', error);
+      res.status(500).json({ message: 'Failed to check admin status' });
+    }
+  });
+
+  // Get CSRF token for admin (requires admin authentication)
+  app.get('/api/admin/csrf-token', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+
+      // Generate CSRF token (using admin.userId since CSRF tokens table references users table)
+      const csrfToken = await storage.generateCsrfToken(admin.userId);
+
+      res.json({ token: csrfToken });
+    } catch (error) {
+      console.error('CSRF token generation error:', error);
+      res.status(500).json({ message: 'Failed to generate CSRF token' });
+    }
+  });
+
+  // Change password (requires admin session)
+  app.post('/api/admin/auth/change-password', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { currentPassword, newPassword } = req.body;
+
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({ message: 'Current password and new password are required' });
+      }
+
+      // Get full admin record
+      const fullAdmin = await storage.getAdminById(admin.id);
+      if (!fullAdmin) {
+        return res.status(404).json({ message: 'Admin not found' });
+      }
+
+      // Verify current password
+      const isValid = await verifyPassword(currentPassword, fullAdmin.passwordHash);
+      if (!isValid) {
+        return res.status(401).json({ message: 'Current password is incorrect' });
+      }
+
+      // Validate new password strength
+      const validation = validatePasswordStrength(newPassword);
+      if (!validation.isValid) {
+        return res.status(400).json({
+          message: 'Password does not meet requirements',
+          errors: validation.errors
+        });
+      }
+
+      // Hash and update password
+      const newPasswordHash = await hashPassword(newPassword);
+      await storage.updateAdminPassword(admin.id, newPasswordHash, false);
+
+      // Log password change
+      await storage.logAdminAction({
+        adminId: admin.userId, // Use userId since admin_action_logs references users table
+        action: 'change_password',
+        targetType: 'admin',
+        targetId: admin.userId,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json({ message: 'Password changed successfully' });
+    } catch (error) {
+      console.error('Change password error:', error);
+      res.status(500).json({ message: 'Failed to change password' });
+    }
+  });
+
+  // Request password reset
+  app.post('/api/admin/auth/request-reset', passwordResetLimiter, async (req, res) => {
+    try {
+      const { email } = req.body;
+
+      if (!email || !validateEmail(email)) {
+        return res.status(400).json({ message: 'Valid email address is required' });
+      }
+
+      const admin = await storage.getAdminByEmail(email.toLowerCase().trim());
+
+      // Always return success to prevent email enumeration
+      const successMessage = 'If an admin account exists with that email, a password reset link has been sent.';
+
+      if (!admin) {
+        // Still log the attempt
+        logSecurityEvent({
+          event: SecurityEvent.AUTH_FAILURE,
+          ipAddress: (req as any).hashedIp,
+          additionalData: { reason: 'password_reset_unknown_email', email: maskEmail(email) }
+        });
+        return res.json({ message: successMessage });
+      }
+
+      // Check if email service is configured
+      if (!isEmailConfigured()) {
+        console.error('Cannot send password reset email: Email service not configured');
+        return res.status(503).json({
+          message: 'Email service is not configured. Please contact your system administrator.'
+        });
+      }
+
+      // Generate reset token (cryptographically secure)
+      const resetToken = randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+      await storage.createPasswordResetToken({
+        adminId: admin.id,
+        token: resetToken,
+        expiresAt,
+        usedAt: null
+      });
+
+      // Send reset email — MUST use the admin panel's reset route; the default
+      // user path (/password-reset/:token) posts to the user reset API.
+      await sendPasswordResetEmail(admin.email, resetToken, admin.email, `${ADMIN_PANEL_PATH}/reset-password`);
+
+      logSecurityEvent({
+        event: SecurityEvent.AUTH_FAILURE,
+        ipAddress: (req as any).hashedIp,
+        additionalData: { reason: 'password_reset_requested', adminId: admin.id }
+      });
+
+      res.json({ message: successMessage });
+    } catch (error) {
+      console.error('Request password reset error:', error);
+      res.status(500).json({ message: 'Failed to process password reset request' });
+    }
+  });
+
+  // Reset password with token
+  app.post('/api/admin/auth/reset-password', apiLimiter, async (req, res) => {
+    try {
+      const { token, newPassword } = req.body;
+
+      if (!token || !newPassword) {
+        return res.status(400).json({ message: 'Token and new password are required' });
+      }
+
+      // Validate new password strength
+      const validation = validatePasswordStrength(newPassword);
+      if (!validation.isValid) {
+        return res.status(400).json({
+          message: 'Password does not meet requirements',
+          errors: validation.errors
+        });
+      }
+
+      // Get and validate reset token
+      const resetToken = await storage.getPasswordResetToken(token);
+
+      if (!resetToken) {
+        return res.status(400).json({ message: 'Invalid or expired reset token' });
+      }
+
+      // Get admin record to get userId for logging
+      const adminRecord = await storage.getAdminById(resetToken.adminId);
+      if (!adminRecord) {
+        return res.status(404).json({ message: 'Admin not found' });
+      }
+
+      // Hash new password
+      const newPasswordHash = await hashPassword(newPassword);
+
+      // Update password
+      await storage.updateAdminPassword(resetToken.adminId, newPasswordHash, false);
+
+      // Mark token as used
+      await storage.markPasswordResetTokenAsUsed(resetToken.id);
+
+      // Invalidate all existing sessions for this admin
+      await storage.deleteAdminSessionsByAdminId(resetToken.adminId);
+
+      // Log password reset (use userId since admin_action_logs references users table)
+      await storage.logAdminAction({
+        adminId: adminRecord.userId,
+        action: 'reset_password',
+        targetType: 'admin',
+        targetId: adminRecord.userId,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+
+      logSecurityEvent({
+        event: SecurityEvent.AUTH_FAILURE,
+        ipAddress: (req as any).hashedIp,
+        additionalData: { reason: 'password_reset_completed', adminId: resetToken.adminId }
+      });
+
+      res.json({ message: 'Password reset successfully. Please log in with your new password.' });
+    } catch (error) {
+      console.error('Reset password error:', error);
+      res.status(500).json({ message: 'Failed to reset password' });
+    }
+  });
+
+  // ========== LEGACY CHECK (keeping for backwards compatibility, but deprecated) ==========
+
+  // Old check-auth endpoint (deprecated - kept for backwards compatibility)
+  app.get('/api/admin/check-auth-legacy', authenticateSession, async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const admin = await storage.getAdminByUserId(user.id);
+
+      if (!admin) {
+        return res.json({ isAdmin: false });
+      }
+
+      res.json({
+        isAdmin: true,
+        role: admin.role,
+        adminId: admin.id,
+      });
+    } catch (error) {
+      console.error('Admin auth check error:', error);
+      res.status(500).json({ message: 'Failed to check admin status' });
+    }
+  });
+
+  // ========== REPORT MANAGEMENT ==========
+
+  // Get all reports (with filters)
+  app.get('/api/admin/reports', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { status, limit = '50', offset = '0' } = req.query;
+
+      const reports = await storage.getAllReports(
+        status as string | undefined,
+        parseInt(limit as string),
+        parseInt(offset as string)
+      );
+
+      res.json(reports);
+    } catch (error) {
+      console.error('Get admin reports error:', error);
+      res.status(500).json({ message: 'Failed to fetch reports' });
+    }
+  });
+
+  // Take action on a report
+  app.patch('/api/admin/reports/:id/action', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { action, adminNotes } = req.body;
+      const admin = (req as any).admin;
+
+      if (!['dismiss', 'ban_user', 'warn_user', 'restrict_user'].includes(action)) {
+        return res.status(400).json({ message: 'Invalid action' });
+      }
+
+      const report = await storage.getReportById(id);
+      if (!report) {
+        return res.status(404).json({ message: 'Report not found' });
+      }
+
+      let newStatus: string;
+      if (action === 'dismiss') {
+        newStatus = 'dismissed';
+      } else if (action === 'ban_user') {
+        newStatus = 'reviewed';
+
+        // Ban the user + record moderation history atomically
+        await storage.banUserWithHistory(
+          {
+            userId: report.reportedUserId,
+            bannedBy: admin.userId,
+            reason: `Banned based on user report: ${report.reasons.join(', ')}${report.customReason ? ` - ${report.customReason}` : ''}`,
+            expiresAt: null, // Permanent ban
+            isActive: true,
+          },
+          { reason: `Report: ${report.reasons.join(', ')}`, reportId: id, createdBy: admin.userId },
+        );
+        disconnectUser(report.reportedUserId);
+
+        // Log admin action
+        await storage.logAdminAction({
+          adminId: admin.userId,
+          action: 'ban_user',
+          targetType: 'user',
+          targetId: report.reportedUserId,
+          details: { reportId: id, reasons: report.reasons },
+          ipAddress: (req as any).hashedIp,
+        });
+
+        logSecurityEvent({
+          event: SecurityEvent.USER_REPORTED,
+          userId: admin.userId,
+          targetUserId: report.reportedUserId,
+          ipAddress: (req as any).hashedIp,
+          additionalData: { action: 'admin_ban_from_report', reportId: id },
+        });
+      } else if (action === 'warn_user' || action === 'restrict_user') {
+        newStatus = 'reviewed';
+        const ladderAction = action === 'warn_user' ? 'warn' : 'restrict';
+        const reason = `Report: ${report.reasons.join(', ')}`;
+        await storage.createModerationAction({
+          userId: report.reportedUserId,
+          action: ladderAction,
+          reason,
+          source: 'admin',
+          reportId: id,
+          expiresAt: ladderAction === 'restrict' ? new Date(Date.now() + 72 * 3600 * 1000) : null,
+          createdBy: admin.userId,
+        });
+        await storage.logAdminAction({
+          adminId: admin.userId,
+          action,
+          targetType: 'user',
+          targetId: report.reportedUserId,
+          details: { reportId: id, reasons: report.reasons },
+          ipAddress: (req as any).hashedIp,
+        });
+        await sendModerationNotice(report.reportedUserId, ladderAction, reason);
+      } else {
+        newStatus = 'reviewed';
+      }
+
+      // Update report status
+      await storage.updateReportStatus(
+        id,
+        newStatus,
+        admin.userId,
+        adminNotes ? sanitizeText(adminNotes, 500) : undefined
+      );
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: action === 'dismiss' ? 'dismiss_report' : 'review_report',
+        targetType: 'report',
+        targetId: id,
+        details: { action, adminNotes },
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json({ success: true, newStatus });
+    } catch (error) {
+      console.error('Report action error:', error);
+      res.status(500).json({ message: 'Failed to process report action' });
+    }
+  });
+
+  // Evidence transcript for a conversation report. Views are audit-logged
+  // (humans see DM content only here — spec §7).
+  app.get('/api/admin/reports/:id/evidence', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const admin = (req as any).admin;
+      const evidence = await storage.getReportEvidence(id);
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'review_report',
+        targetType: 'report',
+        targetId: id,
+        details: { viewedEvidence: true, rows: evidence.length },
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json({ evidence });
+    } catch (error) {
+      console.error('Evidence fetch error:', error);
+      res.status(500).json({ message: 'Failed to load evidence' });
+    }
+  });
+
+  // ========== USER MANAGEMENT ==========
+
+  // Get all users (with pagination and search)
+  app.get('/api/admin/users', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { limit = '50', offset = '0', search } = req.query;
+
+      const users = await storage.getAllUsersWithBanStatus(
+        parseInt(limit as string),
+        parseInt(offset as string),
+        search as string | undefined
+      );
+
+      res.json(users);
+    } catch (error) {
+      console.error('Get admin users error:', error);
+      res.status(500).json({ message: 'Failed to fetch users' });
+    }
+  });
+
+  // Ban a user
+  app.post('/api/admin/users/:id/ban', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { reason, duration } = req.body; // duration in hours, null = permanent
+      const admin = (req as any).admin;
+
+      if (!reason || typeof reason !== 'string') {
+        return res.status(400).json({ message: 'Ban reason is required' });
+      }
+
+      const sanitizedReason = sanitizeText(reason, 500);
+
+      let expiresAt: Date | null = null;
+      if (duration && typeof duration === 'number' && duration > 0) {
+        expiresAt = new Date(Date.now() + duration * 60 * 60 * 1000);
+      }
+
+      await storage.banUserWithHistory(
+        {
+          userId: id,
+          bannedBy: admin.userId,
+          reason: sanitizedReason,
+          expiresAt,
+          isActive: true,
+        },
+        { reason: sanitizedReason, reportId: null, createdBy: admin.userId },
+      );
+      disconnectUser(id);
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'ban_user',
+        targetType: 'user',
+        targetId: id,
+        details: { reason: sanitizedReason, duration, expiresAt },
+        ipAddress: (req as any).hashedIp,
+      });
+
+      logSecurityEvent({
+        event: SecurityEvent.USER_REPORTED,
+        userId: admin.userId,
+        targetUserId: id,
+        ipAddress: (req as any).hashedIp,
+        additionalData: { action: 'admin_ban_user', reason: sanitizedReason },
+      });
+
+      res.json({ success: true, message: 'User banned successfully' });
+    } catch (error) {
+      console.error('Ban user error:', error);
+      res.status(500).json({ message: 'Failed to ban user' });
+    }
+  });
+
+  // Unban a user
+  app.post('/api/admin/users/:id/unban', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const admin = (req as any).admin;
+
+      await storage.unbanUser(id);
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'unban_user',
+        targetType: 'user',
+        targetId: id,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json({ success: true, message: 'User unbanned successfully' });
+    } catch (error) {
+      console.error('Unban user error:', error);
+      res.status(500).json({ message: 'Failed to unban user' });
+    }
+  });
+
+  // Grant Pro (Phase-1 billing stand-in; replaced by the Beans economy later)
+  app.post('/api/admin/users/:id/pro', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { days } = req.body;
+      const admin = (req as any).admin;
+      if (!Number.isInteger(days) || days <= 0 || days > 3650) {
+        return res.status(400).json({ message: 'days must be an integer between 1 and 3650' });
+      }
+      const user = await storage.grantPro(id, days);
+      if (!user) return res.status(404).json({ message: 'User not found' });
+      await storage.logAdminAction({
+        adminId: admin.userId, action: 'grant_pro', targetType: 'user', targetId: id,
+        details: { days, proExpiresAt: user.proExpiresAt }, ipAddress: (req as any).hashedIp,
+      });
+      res.json({ success: true, proExpiresAt: user.proExpiresAt });
+    } catch (error) {
+      console.error('Grant Pro error:', error);
+      res.status(500).json({ message: 'Failed to grant Pro' });
+    }
+  });
+
+  // Revoke Pro
+  app.delete('/api/admin/users/:id/pro', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const admin = (req as any).admin;
+      const user = await storage.revokePro(id);
+      if (!user) return res.status(404).json({ message: 'User not found' });
+      await storage.logAdminAction({
+        adminId: admin.userId, action: 'revoke_pro', targetType: 'user', targetId: id,
+        details: {}, ipAddress: (req as any).hashedIp,
+      });
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Revoke Pro error:', error);
+      res.status(500).json({ message: 'Failed to revoke Pro' });
+    }
+  });
+
+  const inviteRequestId = z.string().uuid();
+
+  // Invite request review queue (closed beta).
+  app.get('/api/admin/invite-requests', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const raw = String(req.query.status ?? 'pending');
+      const status: InviteRequestStatus =
+        raw === 'approved' || raw === 'denied' ? raw : 'pending';
+      res.json(await listInviteRequests(status));
+    } catch (error) {
+      console.error('List invite requests error:', error);
+      res.status(500).json({ message: 'Failed to load invite requests' });
+    }
+  });
+
+  app.post('/api/admin/invite-requests/:id/approve', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      if (!inviteRequestId.safeParse(req.params.id).success) return res.status(404).json({ message: 'Request not found' });
+      const admin = (req as any).admin;
+      const result = await approveInviteRequest(req.params.id);
+      if (result.outcome === 'not_found') return res.status(404).json({ message: 'Request not found' });
+      if (result.outcome === 'conflict') return res.status(409).json({ message: 'Request already reviewed' });
+      // Email AFTER the committed approval — a send failure must not roll it back;
+      // emailSent=false surfaces the manual-delivery path in the queue UI.
+      let emailSent = false;
+      if (isEmailConfigured()) {
+        emailSent = await sendInviteCodeEmail(result.email, result.code);
+        if (emailSent) {
+          try {
+            await markInviteEmailSent(req.params.id);
+          } catch (markError) {
+            // Approval is committed and the email was delivered — a bookkeeping
+            // failure must not 500 the request (a retry would 409). No email in logs.
+            console.error('Mark invite email sent error (approval unaffected):', markError);
+          }
+        }
+      }
+      // NOTE: no requester email in details — the DELETE endpoint is a GDPR
+      // erasure, and an email copied into audit rows would survive it.
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'approve_invite_request',
+        targetType: 'invite_request',
+        targetId: req.params.id,
+        details: { emailSent },
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json({ status: 'approved', code: formatCode(result.code), emailSent });
+    } catch (error) {
+      console.error('Approve invite request error:', error);
+      res.status(500).json({ message: 'Failed to approve request' });
+    }
+  });
+
+  app.post('/api/admin/invite-requests/:id/deny', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      if (!inviteRequestId.safeParse(req.params.id).success) return res.status(404).json({ message: 'Request not found' });
+      const admin = (req as any).admin;
+      const outcome = await denyInviteRequest(req.params.id);
+      if (outcome === 'not_found') return res.status(404).json({ message: 'Request not found' });
+      if (outcome === 'conflict') return res.status(409).json({ message: 'Request already reviewed' });
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'deny_invite_request',
+        targetType: 'invite_request',
+        targetId: req.params.id,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json({ status: 'denied' });
+    } catch (error) {
+      console.error('Deny invite request error:', error);
+      res.status(500).json({ message: 'Failed to deny request' });
+    }
+  });
+
+  app.delete('/api/admin/invite-requests/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      if (!inviteRequestId.safeParse(req.params.id).success) return res.status(404).json({ message: 'Request not found' });
+      const admin = (req as any).admin;
+      if (!(await deleteInviteRequest(req.params.id))) return res.status(404).json({ message: 'Request not found' });
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'delete_invite_request',
+        targetType: 'invite_request',
+        targetId: req.params.id,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json({ status: 'deleted' });
+    } catch (error) {
+      console.error('Delete invite request error:', error);
+      res.status(500).json({ message: 'Failed to delete request' });
+    }
+  });
+
+  // Delete a user account
+  app.delete('/api/admin/users/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const admin = (req as any).admin;
+
+      // Prevent deleting another admin (except super_admin can delete moderators)
+      const targetAdmin = await storage.getAdminByUserId(id);
+      if (targetAdmin) {
+        if (admin.role !== 'super_admin') {
+          return res.status(403).json({ message: 'Cannot delete admin users' });
+        }
+        if (targetAdmin.role === 'super_admin' && targetAdmin.userId !== admin.userId) {
+          return res.status(403).json({ message: 'Cannot delete other super admins' });
+        }
+      }
+
+      // Prevent self-deletion
+      if (id === admin.userId) {
+        return res.status(400).json({ message: 'Cannot delete your own account' });
+      }
+
+      await storage.deleteUserCompletely(id);
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'delete_user',
+        targetType: 'user',
+        targetId: id,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+
+      logSecurityEvent({
+        event: SecurityEvent.USER_CREATED,
+        userId: admin.userId,
+        ipAddress: (req as any).hashedIp,
+        additionalData: { action: 'admin_delete_user', targetUserId: id },
+      });
+
+      res.json({ success: true, message: 'User deleted successfully' });
+    } catch (error) {
+      console.error('Delete user error:', error);
+      res.status(500).json({ message: 'Failed to delete user' });
+    }
+  });
+
+  // ========== CONTENT MODERATION ==========
+
+  // Get all posts (with pagination)
+  app.get('/api/admin/posts', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { limit = '50', offset = '0' } = req.query;
+
+      const posts = await storage.getAllPosts(
+        parseInt(limit as string),
+        parseInt(offset as string)
+      );
+
+      res.json(posts);
+    } catch (error) {
+      console.error('Get admin posts error:', error);
+      res.status(500).json({ message: 'Failed to fetch posts' });
+    }
+  });
+
+  // Delete any post
+  app.delete('/api/admin/posts/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const admin = (req as any).admin;
+
+      const deleted = await storage.deletePost(id); // No userId = admin delete
+
+      if (!deleted) {
+        return res.status(404).json({ message: 'Post not found' });
+      }
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'delete_post',
+        targetType: 'post',
+        targetId: id,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json({ success: true, message: 'Post deleted successfully' });
+    } catch (error) {
+      console.error('Delete post error:', error);
+      res.status(500).json({ message: 'Failed to delete post' });
+    }
+  });
+
+  // ========== POST REPORT MANAGEMENT ==========
+
+  // Get all post reports (with filters)
+  app.get('/api/admin/post-reports', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { status, limit = '50', offset = '0' } = req.query;
+
+      const reports = await storage.getAllPostReports(
+        status as string | undefined,
+        parseInt(limit as string),
+        parseInt(offset as string)
+      );
+
+      res.json(reports);
+    } catch (error) {
+      console.error('Get admin post reports error:', error);
+      res.status(500).json({ message: 'Failed to fetch post reports' });
+    }
+  });
+
+  // Take action on a post report
+  app.patch('/api/admin/post-reports/:id/action', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { action, adminNotes } = req.body;
+      const admin = (req as any).admin;
+
+      if (!['dismiss', 'delete_post'].includes(action)) {
+        return res.status(400).json({ message: 'Invalid action' });
+      }
+
+      // Get the report first
+      const report = await storage.getPostReportById(id);
+
+      if (!report) {
+        return res.status(404).json({ message: 'Report not found' });
+      }
+
+      let newStatus: string;
+      if (action === 'dismiss') {
+        newStatus = 'dismissed';
+      } else if (action === 'delete_post') {
+        newStatus = 'reviewed';
+
+        // Delete the post
+        const deleted = await storage.deletePost(report.postId);
+
+        if (!deleted) {
+          return res.status(404).json({ message: 'Post not found or already deleted' });
+        }
+
+        // Log admin action
+        await storage.logAdminAction({
+          adminId: admin.userId,
+          action: 'delete_post',
+          targetType: 'post',
+          targetId: report.postId,
+          details: { reportId: id, reasons: report.reasons },
+          ipAddress: (req as any).hashedIp,
+        });
+      } else {
+        newStatus = 'reviewed';
+      }
+
+      // Update report status
+      await storage.updatePostReportStatus(
+        id,
+        newStatus,
+        admin.userId,
+        adminNotes ? sanitizeText(adminNotes, 500) : undefined
+      );
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: action === 'dismiss' ? 'dismiss_post_report' : 'review_post_report',
+        targetType: 'report',
+        targetId: id,
+        details: { action, adminNotes },
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json({ success: true, newStatus });
+    } catch (error) {
+      console.error('Post report action error:', error);
+      res.status(500).json({ message: 'Failed to process post report action' });
+    }
+  });
+
+  // ========== TRIVIA QUESTION MANAGEMENT ==========
+
+  // List questions with filtering and pagination
+  app.get('/api/admin/trivia/questions', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const filters = triviaQuestionFiltersSchema.parse(req.query);
+
+      // Parse pagination
+      const page = parseInt(filters.page);
+      const limit = Math.min(parseInt(filters.limit), 100);
+
+      // Parse isActive filter
+      let isActive: boolean | undefined;
+      if (filters.isActive === 'true') isActive = true;
+      else if (filters.isActive === 'false') isActive = false;
+
+      // Get questions
+      const { questions, total } = await storage.getTriviaQuestions({
+        interest: filters.interest,
+        difficulty: filters.difficulty,
+        isActive,
+        status: filters.status,
+        page,
+        limit,
+      });
+
+      // Build pagination metadata
+      const totalPages = Math.ceil(total / limit);
+
+      res.json({
+        questions,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages,
+          hasNext: page < totalPages,
+          hasPrev: page > 1,
+        },
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: 'Invalid query parameters', errors: error.errors });
+      }
+      console.error('Error fetching trivia questions:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Get single question
+  app.get('/api/admin/trivia/questions/:id', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Validate UUID format
+      if (!id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
+        return res.status(400).json({ message: 'Invalid question ID format' });
+      }
+
+      const question = await storage.getTriviaQuestion(id);
+
+      if (!question) {
+        return res.status(404).json({ message: 'Question not found' });
+      }
+
+      res.json(question);
+    } catch (error) {
+      console.error('Error fetching trivia question:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Create new question
+  app.post('/api/admin/trivia/questions', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const data = insertTriviaQuestionSchema.parse(req.body);
+
+      const question = await storage.createTriviaQuestion(data);
+
+      if (!question) {
+        return res.status(409).json({ message: 'A duplicate question already exists' });
+      }
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId, // admin_action_logs.admin_id references users.id
+        action: 'create_trivia_question',
+        targetType: 'trivia_question',
+        targetId: question.id,
+        details: { interest: data.interest, difficulty: data.difficulty },
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.status(201).json(question);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: 'Validation error', errors: error.errors });
+      }
+      console.error('Error creating trivia question:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Update question
+  app.put('/api/admin/trivia/questions/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { id } = req.params;
+
+      // Validate UUID format
+      if (!id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
+        return res.status(400).json({ message: 'Invalid question ID format' });
+      }
+
+      const updates = updateTriviaQuestionSchema.parse(req.body);
+
+      const updated = await storage.updateTriviaQuestion(id, updates);
+
+      if (!updated) {
+        return res.status(404).json({ message: 'Question not found' });
+      }
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId, // admin_action_logs.admin_id references users.id
+        action: 'update_trivia_question',
+        targetType: 'trivia_question',
+        targetId: id,
+        details: updates,
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: 'Validation error', errors: error.errors });
+      }
+      console.error('Error updating trivia question:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Approve / reject an AI-generated question in the review queue
+  app.post('/api/admin/trivia/questions/:id/review', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { decision } = req.body as { decision: 'approve' | 'reject' };
+      if (decision !== 'approve' && decision !== 'reject') return res.status(400).json({ message: 'decision must be approve|reject' });
+      const updated = await storage.setTriviaStatus(req.params.id, decision === 'approve' ? 'published' : 'rejected');
+      if (!updated) return res.status(404).json({ message: 'Question not found' });
+      const admin = (req as any).admin;
+      await storage.logAdminAction({ adminId: admin.userId, action: `trivia_${decision}`, targetType: 'trivia_question', targetId: updated.id, details: { status: updated.status }, ipAddress: (req as any).hashedIp });
+      res.json({ question: updated });
+    } catch (e: any) { res.status(500).json({ message: e?.message || 'Review failed' }); }
+  });
+
+  // Delete question (soft or hard)
+  app.delete('/api/admin/trivia/questions/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { id } = req.params;
+      const permanent = req.query.permanent === 'true';
+
+      // Validate UUID format
+      if (!id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
+        return res.status(400).json({ message: 'Invalid question ID format' });
+      }
+
+      // Hard delete requires super_admin role
+      if (permanent) {
+        if (admin.role !== 'super_admin') {
+          return res.status(403).json({
+            message: 'Permanent deletion requires super_admin role',
+            yourRole: admin.role
+          });
+        }
+
+        const deleted = await storage.hardDeleteTriviaQuestion(id);
+
+        if (!deleted) {
+          return res.status(404).json({ message: 'Question not found' });
+        }
+
+        // Log admin action
+        await storage.logAdminAction({
+          adminId: admin.userId, // admin_action_logs.admin_id references users.id
+          action: 'hard_delete_trivia_question',
+          targetType: 'trivia_question',
+          targetId: id,
+          details: { permanent: true },
+          ipAddress: (req as any).hashedIp,
+        });
+      } else {
+        // Soft delete
+        const deleted = await storage.softDeleteTriviaQuestion(id);
+
+        if (!deleted) {
+          return res.status(404).json({ message: 'Question not found' });
+        }
+
+        // Log admin action
+        await storage.logAdminAction({
+          adminId: admin.userId, // admin_action_logs.admin_id references users.id
+          action: 'soft_delete_trivia_question',
+          targetType: 'trivia_question',
+          targetId: id,
+          details: { permanent: false },
+          ipAddress: (req as any).hashedIp,
+        });
+      }
+
+      res.status(204).send();
+    } catch (error) {
+      console.error('Error deleting trivia question:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Bulk import questions
+  app.post('/api/admin/trivia/questions/bulk', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { questions } = bulkTriviaQuestionsSchema.parse(req.body);
+
+      const created = await storage.bulkCreateTriviaQuestions(questions);
+
+      // DB-level dedup can skip every submitted question (all duplicates), leaving
+      // `created` empty. admin_action_logs.target_id is NOT NULL, so only log when
+      // at least one row was actually created.
+      if (created.length > 0) {
+        await storage.logAdminAction({
+          adminId: admin.userId, // admin_action_logs.admin_id references users.id
+          action: 'bulk_create_trivia_questions',
+          targetType: 'trivia_question',
+          targetId: created[0].id,
+          details: { count: created.length, submitted: questions.length },
+          ipAddress: (req as any).hashedIp,
+        });
+      }
+
+      res.status(201).json({
+        created: created.length,
+        skipped: questions.length - created.length,
+        questions: created,
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: 'Validation error', errors: error.errors });
+      }
+      console.error('Error bulk creating trivia questions:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Get question statistics
+  app.get('/api/admin/trivia/stats', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const stats = await storage.getQuestionStats();
+      res.json(stats);
+    } catch (error) {
+      console.error('Error fetching trivia stats:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // ==============================
+  // SupportBot Admin Endpoints
+  // ==============================
+
+  // Get bug reports
+  app.get('/api/admin/support/bug-reports', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { status, priority, page, limit } = req.query;
+      const reports = await storage.getAllBugReports({
+        status: status as string,
+        priority: priority as string,
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+      });
+      res.json(reports);
+    } catch (error) {
+      console.error('Error fetching bug reports:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Update bug report
+  app.patch('/api/admin/support/bug-reports/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { id } = req.params;
+      const { status, priority, adminNotes } = req.body;
+
+      const updated = await storage.updateBugReportStatus(id, {
+        status,
+        priority,
+        adminNotes,
+      });
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId, // admin_action_logs.admin_id references users.id
+        action: 'update_bug_report',
+        targetType: 'bug_report',
+        targetId: id,
+        details: { status, priority },
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error('Error updating bug report:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Get feature requests
+  app.get('/api/admin/support/feature-requests', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { status, priority, page, limit } = req.query;
+      const requests = await storage.getAllFeatureRequests({
+        status: status as string,
+        priority: priority as string,
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+      });
+      res.json(requests);
+    } catch (error) {
+      console.error('Error fetching feature requests:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Update feature request
+  app.patch('/api/admin/support/feature-requests/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { id } = req.params;
+      const { status, priority, adminNotes } = req.body;
+
+      const updated = await storage.updateFeatureRequestStatus(id, {
+        status,
+        priority,
+        adminNotes,
+      });
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId, // admin_action_logs.admin_id references users.id
+        action: 'update_feature_request',
+        targetType: 'feature_request',
+        targetId: id,
+        details: { status, priority },
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error('Error updating feature request:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Get FAQ entries
+  app.get('/api/admin/support/faqs', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const faqs = await storage.getAllFaqEntries();
+      res.json(faqs);
+    } catch (error) {
+      console.error('Error fetching FAQ entries:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // Update FAQ entry (admin only)
+  app.patch('/api/admin/support/faqs/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const { id } = req.params;
+      const updates = req.body;
+
+      const updated = await storage.updateFaqEntry(id, updates);
+
+      // Log admin action
+      await storage.logAdminAction({
+        adminId: admin.userId, // admin_action_logs.admin_id references users.id
+        action: 'update_faq_entry',
+        targetType: 'faq_entry',
+        targetId: id,
+        details: updates,
+        ipAddress: (req as any).hashedIp,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error('Error updating FAQ entry:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+}

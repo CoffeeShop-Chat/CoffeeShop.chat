@@ -1,0 +1,273 @@
+# Bot Operations
+
+GeoWhisper ships two first-party bots: **TriviaBot** and **SupportBot**. Both are implemented as regular user accounts flagged in the `bot_users` table, with no location and all interests enabled. They receive messages via the same WebSocket handler as human users, with bot-specific dispatch at `server/routes.ts`.
+
+---
+
+## TriviaBot
+
+### Initialization (`server/initializeTriviabot.ts`)
+
+`initializeTriviabot()` is called once during server startup, after the HTTP server binds to its port (`server/index.ts` line 392). The sequence is:
+
+1. Look up username `TriviaBot` in the database.
+2. If the user exists, ensure it is marked in `bot_users` with `botType: 'triviabot'`.
+3. If the user does not exist, create it (no location, all interests, auto-generated `bottts`-style avatar).
+4. In both cases, call `seedTriviaQuestionsIfEmpty()`.
+5. After seeding, validate that `total > 0`. If the database is still empty after seeding, the initializer **throws**, which causes a hard startup failure (logged as `CRITICAL: No trivia questions in database after seeding!`). This fail-fast behaviour prevents the bot from running silently without question data.
+
+### Trivia Question Dataset
+
+The built-in dataset (`server/seedTriviaQuestions.ts`) ships **222 sample questions** across 10 interests (Technology, Sports, Food, Music, Gaming, Art, Books, Travel, Philosophy, Fitness), 3 difficulties each. This is the fallback if no external import has been run.
+
+The production database was last bulk-imported on 2025-11-28 and contains **3,120 questions**:
+
+| Interest | Questions | Coverage |
+|---|---|---|
+| Gaming | 763 | Excellent |
+| Philosophy | 456 | Very Good |
+| Art | 357 | Very Good |
+| Travel | 339 | Very Good |
+| Literature | 280 | Good |
+| Music | 261 | Good |
+| Technology | 205 | Good |
+| Movies | 172 | Moderate |
+| Sports | 125 | Moderate |
+| Science | 57 | Limited |
+| Anime | 52 | Limited |
+| Politics | 23 | Very Limited |
+| Fitness | 15 | Very Limited |
+| Food | 15 | Very Limited |
+
+**Difficulty distribution:** Easy 999 (32%) · Medium 1,426 (46%) · Hard 695 (22%)
+
+### Seeding and Import Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run ensure:trivia` | Checks DB; seeds only if empty; exits cleanly. Use this after DB resets. |
+| `npm run seed:trivia` | Unconditionally inserts the 222 built-in questions (`server/seedTriviaQuestions.ts`). |
+| `npm run fetch:trivia` | Imports from OpenTDB API (normal mode). |
+| `npm run fetch:trivia:max` | OpenTDB maximum mode. Expect many duplicate skips (18,990+ on last run). |
+| `npm run fetch:food` | Imports from The Trivia API (food/additional categories). |
+| `npm run fetch:thetriviaapi` | Imports ALL The Trivia API categories (broader pool expansion). |
+| `npm run fetch:all` | Runs `fetch:trivia:max` then `fetch:food`. |
+| `npm run backfill:trivia:hash` | Backfills `normalized_hash` on existing rows and deactivates duplicates — run before `db:push` on a DB that already has questions. |
+| `npm run trivia:stats` | Prints per-interest question counts and difficulty breakdown. Set `TRIVIA_MIN_PER_CELL` to tune the coverage-floor warning threshold (default 20). |
+
+All import scripts are idempotent: deduplication is enforced at the DB level via a SHA-256 `normalized_hash` unique index (Phase 1+). Inserts use `onConflictDoNothing`, so re-running a fetch is safe. The serving layer (`getRandomQuestion`, `pickDuelQuestionIds`) only considers `is_active = true AND status = 'published'` questions and records each serve in `user_question_history` so the same question is not repeated for a given user across solo games and duels.
+
+### Difficulty Progression (`server/triviaGameEngine.ts`)
+
+Games always start at **easy** difficulty. The `TriviaGameEngine.getNextDifficulty()` method implements these rules:
+
+| Current difficulty | Answer correct | Next difficulty |
+|---|---|---|
+| easy | yes | medium |
+| easy | no | easy (unchanged) |
+| medium | yes | hard |
+| medium | no | easy |
+| hard | yes | hard (unchanged) |
+| hard | no | easy |
+
+Skipping a question (`skip` / `next`) is treated as an incorrect answer for difficulty purposes.
+
+**Points per difficulty:**
+
+| Difficulty | Points awarded |
+|---|---|
+| easy | 10 |
+| medium | 20 |
+| hard | 30 |
+
+### Difficulty Fallback Logic
+
+When no question exists at the requested difficulty for the selected interest, `TriviaGameEngine.getNextQuestion()` applies a fallback cascade:
+
+1. Try the requested difficulty.
+2. If not found, iterate through `['easy', 'medium', 'hard']` (skipping the already-tried level) and use the first match.
+3. If still nothing found for the selected interest, try each of the user's other active interests at `easy`.
+4. If no question is found at all, throw with the user-facing message: *"Sorry, I don't have any trivia questions available right now."*
+
+When a fallback occurs, the session's `currentDifficulty` is updated to the actual difficulty of the question served, so points and future progression remain accurate. Fallback events are logged:
+
+```
+[TriviaGameEngine] No questions at medium, trying easy...
+[TriviaGameEngine] Using fallback interest: Gaming
+```
+
+Interests with limited coverage (Politics: 23, Fitness: 15, Food: 15) will trigger fallbacks most frequently.
+
+### TriviaBot Commands Reference
+
+All commands are case-insensitive and leading/trailing whitespace is stripped. Answers can be provided as a number (1–4) or as the full answer text.
+
+#### Game Control
+
+| Command(s) | Behaviour |
+|---|---|
+| `start` / `play` / `yes` | Start a new game (all user interests, easy difficulty) |
+| `play <interest>` | Start a game filtered to a specific interest (e.g., `play science`) |
+| `play all` | Start a game using all user interests (explicit) |
+| `stop` / `quit` / `exit` | End the current game; display final score |
+| `restart` / `new game` | End current game and immediately start a new one |
+| `skip` / `next` | Skip the current question (treated as incorrect; difficulty may drop) |
+| `no` | Decline to play (only when no active session) |
+
+#### Information
+
+| Command(s) | Behaviour |
+|---|---|
+| `score` / `stats` | Show current score, questions answered, streak, and difficulty |
+| `help` / `?` | Show the full command list |
+| `interests` | Show user's selected interests and active filter |
+
+#### Interest Filtering (mid-game or before game)
+
+| Command(s) | Behaviour |
+|---|---|
+| `set <interest>` | Restrict questions to one interest for the current session |
+| `set all` | Remove the filter; use all user interests |
+
+Available interests (must match a profile interest exactly, case-insensitive): Technology · Sports · Science · Philosophy · Politics · Gaming · Music · Art · Literature · Movies · Travel · Food · Fitness · Photography · Anime.
+
+#### Answering Questions
+
+```
+Bot: What is the capital of France?
+     1. London
+     2. Paris
+     3. Berlin
+     4. Madrid
+
+You: 2         ← by number
+You: Paris     ← by text (case-insensitive, exact match)
+```
+
+#### Quick Reference Table
+
+| Command | Aliases | When available |
+|---|---|---|
+| `start` | `play`, `yes` | No active session |
+| `play <interest>` | — | No active session |
+| `play all` | — | No active session |
+| `stop` | `quit`, `exit` | Any time |
+| `restart` | `new game` | Active session |
+| `skip` | `next` | Active session, question pending |
+| `score` | `stats` | Active session |
+| `help` | `?` | Any time |
+| `interests` | — | Any time |
+| `set <interest>` | — | Active session |
+| `set all` | — | Active session |
+| `no` | — | No active session |
+
+### Session Management
+
+- One active game session per user at a time (tracked in `trivia_game_sessions` table).
+- Sessions survive server restarts (persisted in the database).
+- Idle sessions (no activity for >1 hour) are automatically marked `completed` by the 5-minute interval job in `server/index.ts`.
+
+### Stale Session Cleanup
+
+```
+Cleaned up N stale trivia game sessions
+```
+
+This message appears in `logs/app.log` whenever the cleanup job expires at least one session. Silence here is also normal (no stale sessions found).
+
+### Trivia Health Endpoint
+
+```
+GET /api/health/trivia
+```
+
+Returns JSON with `status` (`healthy` / `degraded` / `unhealthy`), `questionCount`, per-interest `coverage` map, and an `emptyInterests` array. See [01_daily_operations.md](01_daily_operations.md) for the response reference table.
+
+---
+
+## SupportBot
+
+### Initialization (`server/initializeSupportbot.ts`)
+
+`initializeSupportbot()` runs immediately after `initializeTriviabot()` in the startup sequence. The flow mirrors TriviaBot:
+
+1. Look up username `SupportBot`.
+2. If the user exists, ensure it is in `bot_users` with `botType: 'supportbot'`.
+3. If the user does not exist, create it (no location, all interests, `bottts`-style avatar, bio: *"I help with questions, bug reports, and feature requests! Type 'help' to get started."*).
+4. Call `seedSupportFaqsIfEmpty()`.
+
+Unlike TriviaBot, a missing FAQ database does **not** cause a hard startup failure — the bot can still respond to `help`, `faq`, `bug:`, and `feature:` commands even with an empty FAQ table.
+
+### FAQ Dataset (`server/seedSupportFaqs.ts`)
+
+`seedSupportFaqsIfEmpty()` seeds **13 FAQ entries** across 5 categories if the table is empty:
+
+| Category | FAQs |
+|---|---|
+| account | 4 (create account, reset password, update profile, link email) |
+| features | 4 (location matching, interests, posts feed, TriviaBot guide) |
+| privacy | 2 (privacy protection, ignoring/reporting users) |
+| technical | 2 (app won't load, can't send messages) |
+| general | 1 (community guidelines) |
+
+Each entry has a `keywords` array used for fuzzy FAQ search.
+
+### SupportBot Commands Reference
+
+All commands are case-insensitive.
+
+| Command | Behaviour |
+|---|---|
+| `help` / `?` | Displays the available command list |
+| `faq` / `faqs` | Lists FAQ categories (account, features, privacy, technical, general) |
+| `report bug: <description>` | Creates a bug report (min 10 characters). Aliases: `bug: <description>` |
+| `request feature: <description>` | Creates a feature request (min 10 characters). Aliases: `feature: <description>` |
+| Any other message | FAQ keyword search; returns best match or a "not found" reply with suggestions |
+
+### Bug Reports
+
+When a user sends `report bug: <description>` or `bug: <description>`:
+
+1. The description is sanitized (max 5,000 characters) and saved via `storage.createBugReport({ userId, description })`.
+2. The bot replies with a confirmation and a short report ID (first 8 characters of the UUID).
+3. Minimum description length: **10 characters**.
+
+Bug reports are stored in the database and visible to admins at:
+
+```
+GET  /api/admin/support/bug-reports
+PATCH /api/admin/support/bug-reports/:id
+```
+
+### Feature Requests
+
+Same flow as bug reports. Command: `request feature: <description>` or `feature: <description>`.
+
+Feature requests are stored and visible at:
+
+```
+GET  /api/admin/support/feature-requests
+PATCH /api/admin/support/feature-requests/:id
+```
+
+Both endpoints require admin authentication (`requireAdmin` middleware) and CSRF protection on PATCH.
+
+### FAQ Search
+
+Any message that does not match a named command is routed to `storage.searchFaqs(userMessage)`. If one or more FAQ entries match, the best match is returned with a tip to type `faq` or `help`. If no match is found, the bot responds with a friendly no-match message listing available commands.
+
+### Accessing SupportBot Reports in the Admin Panel
+
+1. Sign in at `/admin`.
+2. Bug reports: look for the **Support / Bug Reports** section.
+3. Feature requests: look for the **Support / Feature Requests** section.
+4. Use the PATCH endpoints (or the UI) to update status (e.g., mark as reviewed, in-progress, resolved).
+
+---
+
+## Shared Bot Behaviour
+
+- Both bots set `latitude: null`, `longitude: null`, `country: null`, `city: null` — they have no location and are matched to every user regardless of geography.
+- Both bots receive all interests (`INTERESTS` from `@shared/schema`) so they appear in every user's chat list.
+- Bot users are identified via the `bot_users` table. The `storage.isBotUser()` / `storage.getBotUser()` functions gate bot-specific dispatch logic in the WebSocket handler.
+- If a bot user record is accidentally deleted from the database, restarting the server recreates it automatically.

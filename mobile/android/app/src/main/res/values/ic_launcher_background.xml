@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Café Quotidien ink (matches the icon artwork's rounded-square bg) -->
+    <color name="ic_launcher_background">#221912</color>
+</resources>

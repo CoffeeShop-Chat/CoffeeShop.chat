@@ -1,0 +1,218 @@
+import React, {useState, useEffect} from 'react';
+import {View, StyleSheet, ScrollView} from 'react-native';
+import {
+  Button,
+  Text,
+  Surface,
+} from 'react-native-paper';
+import {useNavigation} from '@react-navigation/native';
+import {useAppTheme} from '@/theme/cafeQuotidien';
+import {inviteApi} from '@services/inviteApi';
+import {Eyebrow} from '@components/ui/Eyebrow';
+
+export function OnboardingScreen() {
+  const theme = useAppTheme();
+  const navigation = useNavigation();
+  const [error, _setError] = useState<string | null>(null);
+  const [gateOn, setGateOn] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    inviteApi.requiredCached().then(required => {
+      if (!cancelled) {
+        setGateOn(required);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Closed-beta: check the invite gate state and conditionally display the
+  // "invite only" eyebrow and note. Gate-off self-skip is handled in InviteScreen.
+  const handleStartBrewing = () => {
+    navigation.navigate('Invite' as never);
+  };
+
+  return (
+    <ScrollView
+      style={[styles.container, {backgroundColor: theme.colors.background}]}
+      contentContainerStyle={styles.contentContainer}>
+      <Surface
+        style={[styles.surface, {backgroundColor: theme.colors.surface}]}
+        elevation={1}>
+        {/* Header */}
+        <View style={styles.header}>
+          {gateOn && <Eyebrow style={styles.inviteEyebrow}>invite only</Eyebrow>}
+          <Text variant="headlineMedium" style={[styles.title, {color: theme.colors.primary}]}>
+            CoffeeShop.Chat
+          </Text>
+          <Text
+            variant="bodyLarge"
+            style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}>
+            Connect with people nearby based on shared interests
+          </Text>
+        </View>
+
+        {/* Error Message */}
+        {error && (
+          <Surface style={[styles.errorBox, {backgroundColor: theme.colors.errorContainer}]}>
+            <Text style={{color: theme.colors.error}}>{error}</Text>
+          </Surface>
+        )}
+
+        {/* Authentication Options */}
+        <View style={styles.authOptions}>
+          {/* Quick Start - Anonymous */}
+          <View style={styles.section}>
+            <Text variant="titleMedium" style={styles.sectionTitle}>
+              Quick Start
+            </Text>
+            <Button
+              mode="contained"
+              onPress={handleStartBrewing}
+              style={styles.ctaButton}
+              contentStyle={styles.ctaContent}
+              icon="coffee">
+              Start Brewing Connections
+            </Button>
+            <Text
+              variant="bodySmall"
+              style={[styles.hint, {color: theme.colors.onSurfaceVariant}]}>
+              Create an anonymous account and start chatting
+            </Text>
+            {gateOn && (
+              <Text
+                variant="bodySmall"
+                style={[styles.hint, {color: theme.colors.onSurfaceVariant}]}>
+                The beta is invitation-only — you'll enter your code next, or you can request one.
+              </Text>
+            )}
+          </View>
+
+            {/* Divider */}
+            <View style={styles.divider}>
+              <View style={[styles.dividerLine, {backgroundColor: theme.colors.outline}]} />
+              <Text style={[styles.dividerText, {color: theme.colors.onSurfaceVariant}]}>OR</Text>
+              <View style={[styles.dividerLine, {backgroundColor: theme.colors.outline}]} />
+            </View>
+
+          {/* Email & Password */}
+          <View style={styles.section}>
+            <Text variant="titleMedium" style={styles.sectionTitle}>
+              Have an Account?
+            </Text>
+            <Button
+              mode="outlined"
+              onPress={() => navigation.navigate('Login' as never)}
+              style={styles.button}
+              icon="login">
+              Log In
+            </Button>
+            <Button
+              mode="text"
+              textColor={theme.colors.cremaText}
+              onPress={() => navigation.navigate('MagicLink' as never)}
+              style={styles.textButton}>
+              Send Magic Link
+            </Button>
+          </View>
+        </View>
+
+        {/* Footer */}
+        <View style={styles.footer}>
+          <Text
+            variant="bodySmall"
+            style={[styles.footerText, {color: theme.colors.onSurfaceVariant}]}>
+            By continuing, you agree to our Terms of Service and Privacy Policy
+          </Text>
+        </View>
+      </Surface>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  contentContainer: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    padding: 16,
+  },
+  surface: {
+    padding: 24,
+    borderRadius: 18,
+  },
+  header: {
+    alignItems: 'center',
+    marginBottom: 32,
+  },
+  inviteEyebrow: {
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  title: {
+    fontWeight: 'bold',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  subtitle: {
+    textAlign: 'center',
+  },
+  errorBox: {
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  authOptions: {
+    gap: 24,
+  },
+  section: {
+    gap: 12,
+  },
+  sectionTitle: {
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  button: {
+    borderRadius: 14,
+  },
+  ctaButton: {
+    borderRadius: 14,
+    minHeight: 48,
+  },
+  ctaContent: {
+    height: 48,
+  },
+  textButton: {
+    marginTop: -8,
+  },
+  hint: {
+    textAlign: 'center',
+    marginTop: -4,
+  },
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 8,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+  },
+  dividerText: {
+    marginHorizontal: 16,
+    fontSize: 12,
+  },
+  footer: {
+    marginTop: 32,
+    alignItems: 'center',
+  },
+  footerText: {
+    textAlign: 'center',
+  },
+});
+
+export default OnboardingScreen;

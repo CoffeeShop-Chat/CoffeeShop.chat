@@ -1,0 +1,327 @@
+# Roadmap
+
+This roadmap is derived from `ACTION_PLAN.md` (generated 2025-11-25, quality score 8.2/10, target 9.5/10). Items that the code already clearly implements are noted as Done. All others are Planned or Proposed.
+
+---
+
+## Status Key
+
+| Symbol | Meaning |
+|--------|---------|
+| Done | Confirmed in current codebase |
+| Planned | Actionable, well-defined, no blocking dependency |
+| Proposed | Identified as valuable but may require design work or external decision |
+
+---
+
+## Security and Compliance
+
+| Item | Status | Notes |
+|------|--------|-------|
+| IP pseudonymization middleware (GDPR) | Done | `server/ipPseudonymization.ts` SHA-256 hashes client IPs before logging |
+| CSP with per-request nonce | Done | generates `crypto.randomBytes(16)` nonce per request; injected into `index.html` via `node-html-parser` |
+| CSP `unsafe-inline` production hardening | Planned | Tightening the production CSP to drop `unsafe-inline` was deferred from the Tier-1 remediation |
+| All critical/high dependency CVEs cleared | Done | Including the drizzle-orm SQL-injection fix; `npm audit --audit-level=high` is enforced in CI |
+| Password-reset session invalidation | Done | A successful password reset invalidates the user's existing sessions |
+| `sanitizeText` input hardening | Done | Hardened input sanitization in `server/security.ts` |
+| HSTS (1-year max-age, includeSubDomains, preload) | Done | Configured in `helmet()` call in `server/index.ts` |
+| CSRF protection | Done | `csrfProtection` and `generateCsrfToken` in `server/security.ts`; tokens persisted in `csrfTokens` table |
+| Rate limiting (API, login, registration, messages, posts, reports, ratings, password reset) | Done | Individual limiters in `server/security.ts` applied per route |
+| Per-IP rate limiting on the CSRF-token endpoint | Planned | Currently no dedicated limiter on `GET /api/csrf-token`; add `csrfRateLimiter` (20 req / 15 min) |
+| WebSocket per-IP and per-user connection rate limiting | Planned | `server/routes.ts` validates origin and authenticates sessions but does not yet enforce a connection-count cap |
+| Fix username enumeration timing attack on login | Planned | Login should always call `bcrypt.compare` even for non-existent users to equalize response time |
+| Remove location coordinates from server log output | Planned | Audit `server/storage.ts` and `server/routes.ts` for `console.log` statements that emit raw `latitude`/`longitude` values; guard behind `NODE_ENV !== 'production'` |
+| Strip production `console.log` statements from client bundle | Planned | Configure Vite's `esbuild.drop: ['console', 'debugger']` for production builds in `vite.config.ts` |
+
+---
+
+## Content Moderation
+
+Supports the "open to all ages, 18+-by-ToS + moderation" launch posture. See [Content Moderation](../08_security/05_content_moderation.md) and [Moderation Workflow](../07_business_process/01_moderation_workflow.md).
+
+### Layer 1 — Human-Review Loop ("Plan A", Done — shipped 2026-07-04, PR #68)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Conversation reports + evidence snapshots | Done | `user_reports.context_type`; `contextType: 'conversation'` captures a server-read, FK-less `report_evidence` snapshot (last 20 messages) that survives message/account deletion; 90-day purge sweep (`storage.purgeExpiredReportEvidence`) |
+| Enforcement ladder (warn / restrict / ban) | Done | `moderation_actions` history table; restrict = 72h no-DMs-to-strangers (`canSendUnderRestriction`); ban routes through transactional `banUserWithHistory` and force-closes the live WebSocket (`disconnectUser`, close 1008). Invariant: bans are always human — automation may only insert `restrict` |
+| SupportBot moderation notices | Done | `server/moderationNotices.ts` DMs the user on warn/restrict; reuses the existing bot-message path; best-effort |
+| Admin evidence viewer + 4-action queue | Done | `GET /api/admin/reports/:id/evidence` (audit-logged) + inline transcript viewer; `PATCH /api/admin/reports/:id/action` accepts `dismiss`/`warn_user`/`restrict_user`/`ban_user` |
+| Self-healing schema migration | Done | `server/migrations/addModerationSchema.ts` provisions the tables/column at startup where `db:push` can't apply cleanly on a populated DB |
+
+### Layer 2 — Proactive ML Scanning ("Plan B", Planned)
+
+Designed in `docs/superpowers/specs/2026-07-04-text-moderation-pipeline-design.md`; not implemented.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Content scanning seam (`moderationFlags`) | Planned | Async scan of message/post content; severity thresholds; per the "automation may only ever `restrict`" invariant (needs a runtime guard) |
+| Auto-restrict on high-severity flags | Planned | Time-boxed, reversible; never auto-warn or auto-ban |
+| Moderation queue tab + daily digest email | Planned | Admin surface for flagged content; the ToS/Privacy disclosure that automated systems may scan content is already in place ahead of this work |
+
+---
+
+## Performance
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Gzip/brotli compression | Done | `compression()` middleware at level 6 in `server/index.ts` |
+| Static asset cache headers (hashed JS/CSS immutable, images 30 days) | Done | Implemented in production static-file middleware in `server/index.ts` |
+| Enable PostGIS on production database | Planned | `ST_DWithin` queries fail silently without the extension; run `db/migrations/enable_postgis.sql` against the production Neon instance |
+| Add database indexes for performance | Planned | Migration file `migrations/0001_add_performance_indexes.sql` exists; verify it has been applied in production (conversations, messages, posts, users, ratings tables all have open index recommendations in `ACTION_PLAN.md`) |
+| Pagination on `GET /api/users/active` | Planned | Currently returns all active users in a single query; add `page`/`limit` query parameters and return pagination metadata |
+| Pagination on `GET /api/conversations` | Planned | Loading all conversations in one response degrades with large history; add cursor or offset pagination |
+| Optimize `getUsersWithinRadius` N+1 query | Planned | `server/storage.ts` currently fetches or creates a conversation row per user in a loop; replace with a single `LEFT JOIN` + batch-insert for missing conversations |
+| Add database transactions to user registration | Planned | `server/routes.ts` user-creation flow (insert user → insert interests → create welcome conversation) should be wrapped in a `db.transaction()` call to prevent partial records on failure |
+| Reduce JavaScript bundle size below 1 MB | Proposed | Current production bundle reported at ~1.6 MB; split admin panel and chart pages with React `lazy()`; apply `rollup-plugin-visualizer` to identify heaviest packages |
+
+---
+
+## Developer Experience
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Per-request ID tracking in logs | Done | `X-Request-Id` correlation header is set and threaded through logs for request correlation |
+| Automated test suite | Done | Vitest + supertest suite (~23 tests under `tests/`, against a `geowhisper_test` DB); run with `npm test` |
+| CI gate on every PR | Done | `.github/workflows/ci.yml`: typecheck + ESLint + build + `npm audit --audit-level=high` + tests |
+| Root ESLint | Done | `npm run lint` added at the repo root |
+| Reproducible/containerized environment | Done | Dockerfile + docker-compose (app + Postgres + migrate); `docker compose up` brings up the full stack |
+| Off-Replit hosting | Done | `.replit` config and `@replit/*` Vite plugins removed; pre-launch production host = Hetzner CX22 VPS (`docker-compose.prod.yml`); see `docs/03_hosting/06_hetzner_deployment.md` |
+| `createApp()` factory split | Done | `server/app.ts` builds the Express app (mountable by tests); `server/index.ts` is a thin bootstrap |
+| Wider test coverage | Planned | Current suite is a baseline (~23 tests); broaden coverage across routes, storage, and the WebSocket layer |
+| Remove dead `sessionToken` localStorage references | Planned | The app uses httpOnly cookies; grep `client/src/` for `localStorage.*session` and remove any stale references |
+| Remove verbose debug logging from production paths | Planned | `server/routes.ts` lines referenced in `ACTION_PLAN.md` (user creation, local-posts retrieval) should be guarded with `NODE_ENV !== 'production'` checks |
+
+---
+
+## Features (Proposed)
+
+The following items are mentioned in project documentation or inferred from open schema capabilities but are not implemented in the current code:
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Web push notifications | Done | FCM via Firebase Admin + service worker (`client/public/firebase-messaging-sw.js`); opt-in via Settings; `POST /api/notifications/register` now accepts `platform: 'web'`; `POST /api/notifications/unregister` for opt-out/logout. Requires 7 `VITE_FIREBASE_*` build-time vars (OFF unless all set). |
+| Conversation favorites in UI | Proposed | `userFavorites` table is defined in `shared/schema.ts` and insert schema exists; UI surfacing is partial |
+| Admin trivia question management | Proposed | `triviaQuestions` table and import scripts exist; no admin UI for CRUD on questions |
+| Feature-request voting UI | Proposed | `supportFeatureRequests.votes` column exists; no upvote endpoint or UI |
+| Export/delete personal data (GDPR right-to-erasure) | Done | Self-serve data export at `GET /api/users/me/export` and account erasure at `DELETE /api/users/me` |
+| Standalone Privacy Policy page | Done | Served at `/privacy` |
+| Post likes | Done (mobile + backend) | Shipped 2026-07-15. `post_likes` table (`UNIQUE(post_id, user_id)`) + `posts.like_count` cache; idempotent `POST`/`DELETE /api/posts/:id/like`; `likeCount`/`likedByMe` on every post payload; author notified on a like (fail-soft, fire-and-forget, never on unlike/self-like). Anonymous sessions can like. The mobile heart (Feed + Post Details) — which had been calling a route that never existed — is now wired to it, optimistic with rollback. **The web feed deliberately gets no like button** (founder decision: backend + mobile only for now); the API is ready whenever the web UI is wanted. No "who liked this" list is exposed — liker identities are never sent, which would run against the app's anonymity posture, and the **author's push is anonymous too** ("Someone liked your post", no username in the body or the data payload) so the list cannot be rebuilt from notification history. |
+| Post location snapshot (feeds route on the post, not the author) | Done (web + mobile + backend) | Shipped 2026-07-15. Each post snapshots the author's `latitude`/`longitude`/`city`/`country` once at creation; `/api/posts/local` + `/api/posts/global` route on the **post's** snapshot, so changing your location never moves your existing posts. One-shot `backfillPostLocationSnapshot` migration (`app_migrations`-gated) backfills existing posts and cleans up the legacy `(0,0)` "Null Island" sentinel. Profile location is now a three-state chooser (GPS / City / Anywhere) via `PATCH /api/users/me` on **both** platforms — this replaced web's old Null-Island "Location Sharing" toggle, which wrote `{lat:0,lng:0}` for OFF and could never make a web user truly global. `sanitizePostData` strips all four snapshot fields (no post payload carries location). Follow-up: retire the now-unused `POST /api/users/location` route once nothing calls it. |
+
+---
+
+## Trivia Duels
+
+### Phase 1 — Async 1v1 Duels (Done — shipped 2026-05-31)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Async 1v1 duel flow (challenge + async answer) | Done | `server/duelEngine.ts` orchestrates duel lifecycle; `server/duelRoutes.ts` exposes REST + `server/duelWebSocket.ts` handles WS |
+| Glicko-2 rating system | Done | `server/glickoRating.ts`; per-user stats in `user_game_stats` table |
+| Speed-weighted scoring + anti-cheat timing | Done | Server-timestamped question reveal in `duel_answers.server_revealed_at`; scoring in `server/duelScoring.ts` |
+| Human-first matchmaking with bot fallback | Done | `server/duelMatchmaking.ts`; rating-neutral DuelBot in `server/initializeDuelBot.ts` |
+| Web UI (duels hub + in-progress duel) | Done | `client/src/pages/duels.tsx` + `client/src/lib/duelApi.ts` |
+| Mobile UI (duels hub + duel screen) | Done | `mobile/src/screens/main/DuelsHubScreen.tsx` + `mobile/src/screens/main/DuelScreen.tsx` (incl. Expired no-contest + SaveRank registration prompt, at web parity) |
+| Contextual challenge entry (mobile) | Done | "Challenge to a duel" action in `mobile/src/components/UserActionsMenu.tsx` → `duelApi.create({opponentId})` + cross-tab nav into the Duels stack (`ActiveUsersScreen`) |
+| Offline push nudges (your turn / duel complete) | Done | FCM push via `server/notificationService.ts` when target player is offline |
+
+### Phase 2 — Leaderboards, Leagues, Daily Challenge (Planned)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Adaptive geo leaderboards (city / country / global) | Planned | Aggregate `user_game_stats` by location; surface in web + mobile |
+| Leagues / seasons with promotion/relegation | Planned | Weekly or monthly seasons with tier brackets |
+| Daily challenge duel | Planned | Same question set for all players in a rolling 24-hour window |
+| Rivalry tracking (frequent opponents) | Planned | Detect recurring opponent pairs; surface H2H record in UI |
+
+### Phase 3 — Live Group Rooms (Planned)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Live real-time group trivia rooms | Planned | Multi-player synchronous trivia over WebSocket; requires room management layer |
+
+---
+
+## Trivia Badges
+
+### Engineering (Done — shipped 2026-07-06)
+
+Per-category titles (e.g. "Tech Genius") earned by skill + regular play in human trivia duels. **Visuals are placeholder pending a Claude Design pass** — see `docs/design/2026-07-06-trivia-badges-design-prompt.md`.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| `user_category_stats` aggregates | Done | `shared/schema.ts`; written on human-duel settlement/expiry only (bot duels never count); self-healing table creation + historical backfill in `server/migrations/backfillCategoryStats.ts` |
+| Read-time badge derivation | Done | `server/badges.ts#computeBadges` — no stored badge state; registered-only; thresholds env-overridable via `BADGE_MIN_ANSWERS`/`BADGE_MIN_ACCURACY`/`BADGE_ACTIVE_WINDOW_DAYS` (defaults 100 / 80% / 30 days); fail-soft batch lookup (`getBadgesForUsers`) never 500s discovery/friends/profile |
+| `BADGE_NAMES` display map | Done | `shared/constants.ts`; API always carries the `interest` key, never the display title |
+| Discovery badge-first sort | Done | `GET /api/users/active` sorts active badge-holders first, then match %, then distance |
+| `GET /api/me/badges` progress endpoint | Done | Own per-category progress (`answerCount`/`accuracy`/`state`) regardless of registration, plus a client-side "register to display" hint |
+| Badge fields on public/friend payloads | Done | `primaryBadge`/`badgeCount` (+ full `badges` array on `GET /api/users/:id`) — see `docs/01_development/06_api_and_websocket.md` → "Trivia Badges" |
+| Web UI (placeholder styling) | Done | `client/src/components/badges/BadgeChip.tsx` + `BadgeProgress.tsx`, mounted in `ActiveUsersTab`, `ChatWindow`, `user-action-dialog`, `ProfileTab` |
+| Mobile UI (placeholder styling) | Done | `mobile/src/components/BadgeChip.tsx` + `BadgeProgress.tsx` + `mobile/src/services/badgesApi.ts`, mounted in `UserCard`, `ProfileScreen` |
+| Final visual design | Proposed | Claude Design prompt drafted (`docs/design/2026-07-06-trivia-badges-design-prompt.md`); awaiting a design pass before the placeholder styling is replaced |
+
+---
+
+## Operations and Observability
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Server error tracking (Sentry) | Done | Env-gated by `SENTRY_DSN`; captures server-side errors |
+| Health-check endpoint | Done | `GET /api/health` exposes liveness |
+| Off-machine database backups | Done | pg17 `pg_dump` → OneDrive on a daily launchd schedule, with a tested restore |
+| Client and mobile error tracking | Planned | Sentry is server-side only; browser and React Native error capture not yet wired up |
+| Uptime monitoring and alerting | Planned | No external uptime probe or alert routing on the health endpoint yet |
+| Dependabot / SBOM | Planned | `npm audit` runs in CI, but automated dependency PRs and a software bill of materials are not set up |
+| Immutable audit log + signed certificates | Planned | `adminActionLogs` exists but is not tamper-evident; no signing/cert chain |
+| Automated production deploy and rollback | Planned | Pre-launch host is Hetzner CX22 (see `docs/03_hosting/06_hetzner_deployment.md`); deploy/rollback are still manual — no automated pipeline beyond the CI gate |
+| Bus-factor / AI-dev governance | Proposed | People/process items: reduce single-maintainer risk and define governance for AI-assisted development |
+
+---
+
+## Known Technical Debt
+
+| Item | Status | Notes |
+|------|--------|-------|
+| `district` column on `users` table | Done (deprecated) | Marked `// Deprecated - kept for backwards compatibility` in `shared/schema.ts`; safe to drop in a future migration once all clients confirm they do not read it |
+| `BANGLADESH_DISTRICTS` export in `shared/schema.ts` | Done (deprecated) | Still exported for backwards compatibility; should be removed once confirmed unused by mobile clients |
+| `db/` legacy migration directory | Planned (cleanup) | Contains pre-Drizzle SQL files (e.g., `enable_postgis.sql`); should be consolidated into `migrations/` with a clear README note |
+
+---
+
+## Mobile — Android Closed Beta
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Android closed-beta release | In progress | Invite-gate code is done (`mobile/src/services/inviteApi.ts`, `mobile/src/screens/auth/InviteScreen.tsx`); release signing is founder-held (`mobile/android/app/build.gradle`, versionCode 2 / versionName "1.1"). Play Console account setup, keystore generation, and the 12-tester/14-day closed-test gate are still pending — see [09 Play Store Release](../01_development/09_play_store_release.md). |
+
+### Mobile/web parity backlog
+
+Findings from the mobile invite-gate implementation's web↔mobile parity audit
+(`.superpowers/sdd/rn-analysis.md` §D), logged here for future work — none are blocking the
+Android closed beta:
+
+- Mobile `TermsOfServiceScreen` hardcodes a summary ToS in JSX; web fetches the live `/TOS.md`. Mobile ToS drifts from the canonical `client/public/TOS.md` and omits privacy/child-safety links. (`mobile/src/screens/onboarding/TermsOfServiceScreen.tsx:61-123`) **RESOLVED (this change)** — `mobile/src/services/tosApi.ts#fetchTos()` now GETs the same `/TOS.md` the web client renders (via `react-native-markdown-display`), with a byte-identical summary fallback + visible offline notice when the fetch fails, and footer links to `/terms`, `/privacy`, `/child-safety`.
+- Mobile signup collects no location; web onboarding has an allow-GPS / pick-a-city / anywhere step. Mobile users can't set discovery location during onboarding. (`client/src/components/onboarding/OnboardingFlow.tsx:245-374`) **RESOLVED (this change)** — new `mobile/src/screens/onboarding/LocationScreen.tsx` reuses `LocationSelector` (GPS / pick-a-city / anywhere) as the final signup step; account creation (and its 409/invite-403/generic error recoveries) moved here from the Terms screen.
+- Auth flow order/structure diverges (web invite→terms→location vs mobile Onboarding→Landing→Terms); reconcile if a unified onboarding is desired. **RESOLVED (this change)** — mobile flow is now Onboarding → Invite → Landing → Terms (accept→navigate) → Location → create, matching web's invite→terms→location order.
+- Invite-gate **visibility** gap: neither app told a visitor the beta was invite-only until after they'd already engaged — web was the severe case (the landing page collected the full profile — handle, age, gender, interests, 18+ — before ever mounting the invite step; a code-less visitor invested all that effort and hit a wall), mobile the mild one (the welcome screen carried no signal, one tap ahead of `InviteScreen`). **RESOLVED (2026-07-14)** — web: `InviteStep`'s reusable middle is now `InviteCard.tsx`, mounted directly on `LandingPage` in the profile form's place until a code validates (an "INVITE ONLY" eyebrow marks the marketing header the whole time the gate is on); the validated code threads through `home.tsx` into `OnboardingFlow`, which skips its own invite step. Mobile: a shared `inviteApi.requiredCached()` (one fetch/app-run) lets the welcome screen (`OnboardingScreen.tsx`) show the same `Eyebrow` "invite only" + a one-line note ahead of `InviteScreen`. Web gate-on is now effectively **on the landing page** (before profile-building), closing the remaining web/mobile inconsistency called out above.
+- `docs/main.md:6` mislabels the mobile app as "React Native (Expo)"; it is bare React Native (no Expo). Correct the wording. (Fixed in this same change — see `docs/main.md`.)
+- Design-language drift: mobile auth screens use react-native-paper defaults + hardcoded hex colors and generic copy; web uses the Café Quotidien system. Consider a Claude Design pass for mobile auth/onboarding. (prompt drafted: docs/design/2026-07-11-mobile-auth-onboarding-claude-design-prompt.md) **RESOLVED (this change)** — app-wide Café Quotidien theme shipped: `mobile/src/theme/cafeQuotidien.ts` (light+dark MD3 themes from the vendored token sheet `docs/design/2026-07-11-mobile-auth-tokens.md`, `roundness: 3`, three-font `configureFonts` map, typed `useAppTheme()` with custom roles `cremaText`/`warn`/`warnText`/`success`), bundled OFL fonts (`mobile/assets/fonts/`), `Eyebrow`/`WarnCallout` design primitives (`mobile/src/components/ui/`), and a full Café restyle of `LocationSelector` plus all five signup screens (Onboarding, Invite, Landing, Terms, Location) — in these restyled surfaces, no hardcoded hex remains outside the theme module (other screens, e.g. Login/Register/ProfileSetup, still carry legacy hex and await their own pass). Implementation spec: `docs/superpowers/specs/2026-07-11-mobile-cafe-quotidien-theme-design.md`. A founder side-by-side against the design canvas is still pending, with two flagged judgment items open for review: the Terms screen's bottom fade uses `surfaceVariant` (not `background`); Landing mixes `Eyebrow` and plain section headers.
+- Local-dev targeting: `mobile/src/services/apiClient.ts` hardcodes port 5000 (server `.env` PORT=5001) and defaults `USE_PRODUCTION_SERVER=true`; document the two edits needed to test against a local server. **RESOLVED (this change)** — `mobile/src/config/devServer.ts` centralizes `USE_PRODUCTION_SERVER` and `DEV_SERVER_PORT` (now `5001`, matching the server `.env`) as the single source consumed by both `apiClient.ts` (which exports `API_BASE_URL`) and `WebSocketContext.tsx`; testing against a local server is a single flip.
+- Design-language drift — **main tabs**: the auth/onboarding pass (above) left the five main tabs on Paper defaults + hardcoded hex. **RESOLVED (shipped 2026-07-15)** — a full Café Quotidien pass over Discover, Chats, Feed, Profile and Duels: a custom `mobile/src/components/CafeTabBar.tsx` (crema active tint + top indicator, hairline, mono micro-labels, badge dots) plus theme-faithful restyles of the tab screens and their sheets/cards (`UserCard`, `FilterSheet`, `PostCard`, identity plate, grouped Settings/danger group, `LocationSelector` radio-cards, Friends chip-tabs ≥48dp, friend-row `BadgeChip`). **Duels palette consolidation**: `screens/main/duelsTheme.ts`'s fixed palette was retired onto the shared roles + a new `mobile/src/theme/duelTokens.ts`, so `DuelsHubScreen`/`DuelScreen` now **follow the light/dark toggle** (deliberate light deltas: four rgba washes flattened to flat hexes + pine-tinted opponent avatars). Dual-theme emulator walkthrough evidence captured. Follow-ups: (1) **wire a live count** (unread / Duels-challenge) into the tab-bar `tabBarBadge` — the dot renders but nothing feeds it a count yet; (2) on-device visual confirmation of the badge dot (size resolved to 11px-total — a 7px `primary` core + 2px `surface` ring per sheet §0). Legacy `Login`/`Register`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup` screens still carry hardcoded hex and await their own pass (out of scope for the main-tabs pass).
+
+---
+
+## v1.2 Beta Feedback Fixes
+
+From the closed-beta feedback pass; plan `docs/superpowers/plans/2026-07-16-v1.2-beta-feedback-fixes.md`. Split into a server/web wave (PR A) and a mobile wave (PR B).
+
+### PR A — Server + Web (Done — shipped 2026-07-16)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| 30-day session lifetime | Done | Raised from 2 hours (founder decision) so returning registered users aren't bounced back through the closed-beta invite gate. One `SESSION_TTL_MS` constant in `server/routes.ts` drives both the DB `expiresAt` and the cookie `maxAge`; override via `SESSION_TTL_DAYS` (default 30). |
+| Sign-in-first invite gate | Done | Sign-in surfaced co-primary inside `InviteCard`/`InviteStep` so a returning user with a code (or an existing account) can authenticate without rebuilding a profile. |
+| Invite-request registered-email skip | Done | `POST /api/invite/request` writes no queue row for an already-registered email (silent no-op, byte-identical generic response — no enumeration signal). |
+| Profile demographics validation + normalization | Done | Enum validation on `PUT`/`PATCH` profile; one-shot `normalizeDemographics` startup migration (advisory key `8472013006`) normalizes legacy free-text values. |
+| Android App Links `assetlinks.json` | Done | Digital Asset Links file served for Android App Links verification (debug cert fingerprint wired; append prod fingerprint before release). |
+
+Follow-ups:
+- **Mobile wave (PR B)** — Done, shipped 2026-07-16 (branch `fix/mobile-v12-feedback`); see the PR B table below.
+- **Pre-existing invite-request queue rows from already-registered emails** may need a one-time admin cleanup — approving one mints a code the person can't use (harmless, but noise in the queue).
+- **iOS universal links** deferred to a later pass (Android App Links landed first).
+
+### PR B — Mobile (Done — shipped 2026-07-16)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Magic-link paths + Android App Links (client) | Done | Client consumes `https://coffeeshop.chat/magic-link/<token>` links via the `autoVerify` https intent-filter + `deepLinkHandler` (opens the app, sets the session cookie, lands logged in). On-device App Links verification (needs prod `assetlinks.json` live) is a manual pre-release step — see `mobile/README.md` → "App Links — on-device verification". |
+| Legacy auth-screen Café theming | Done | The six legacy auth/onboarding screens (`Login`/`Register`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup`) moved onto `useAppTheme()` — dark-mode surfaces + disabled-CTA legibility fixed; no hardcoded hex remains outside the theme module. Resolves the "legacy screens await their own pass" note from the earlier Café passes. |
+| Chat timestamp ordering + optimistic send echo | Done | `ChatScreen` sorts the rendered list by `createdAt` (stable) and echoes the user's own message optimistically, reconciling the temp row with the server copy so the two never coexist — a TriviaBot reply pushed over WebSocket *before* the HTTP send returns no longer renders above the user's own message. |
+| Select-only demographics + dirty-state Save | Done | `EditProfile` age/gender are select-only (enum-safe, no free text) and Save enables only on a real change — a location-only edit is now saveable. |
+| GPS auto-fetch on radio select | Done | Selecting "Use GPS Location" fires the fetch immediately (the button becomes a retry); a race guard stops a stale GPS fix from stomping a mode switch made mid-acquisition. |
+| Debug-log cleanup (chore) | Done | Removed a Replit-era `[PROFILE UPDATE] NEW CODE RUNNING` `console.log` block from `PUT /api/users/profile`. |
+
+Follow-ups:
+- **iOS universal links** — still deferred (Android App Links landed first); same item as the PR A follow-up above.
+- **Server-side message-ordering tiebreaker** — the client sort is stable, but exact-timestamp ties (and a transient clock-skew inversion, bounded to one round-trip and self-healing) would order deterministically with a monotonic server column; a durable fix belongs server-side.
+- **GPS re-adopt-in-flight-fetch polish** — the residual gps→city→gps-again edge (≤15 s, fail-safe, self-recoverable) can be tightened by setting the in-flight ref before the `loadingGPS` early-return.
+- **Two-row SegmentedButtons visual pass** — `EditProfile`'s age/gender segmented controls wrap to two rows; a design polish pass is owed.
+
+---
+
+## Pro Tier
+
+### Phase 1 — Entitlement Model + Ghost Mode (Done — shipped 2026-06-02)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| `users.tier` / `proExpiresAt` / `ghostMode` schema columns | Done | Added to `shared/schema.ts`; `tier` defaults to `'free'` |
+| `server/entitlements.ts#isPro()` gate | Done | `tier === 'pro'` AND not expired; lazy Pro-reset in `getUserBySessionToken` |
+| Admin grant/revoke Pro endpoints | Done | `POST /DELETE /api/admin/users/:id/pro`; audit-logged; Phase-1 billing stand-in |
+| Ghost Mode (`POST /api/users/me/ghost-mode`) | Done | Pro-gated enable; disabling is free-tier-safe; five anti-stalking invariants enforced |
+| Location distance grid-snapping | Done | `server/locationPrivacy.ts#snapCoord()` quantizes returned distances to ~1.1 km grid; defeats trilateration |
+| `isPro` field in other-user payloads | Done | Computed boolean; raw `tier`/`proExpiresAt`/`ghostMode` withheld for other users |
+| Launch-window free Pro (`FREE_PRO_UNTIL`) | Done | `hasProAccess()` grants Pro features to all while the window is open; `isPro()` stays the badge; no per-user grants; clean revert when unset/past |
+
+### Phase 2a — Beans Economy Core (Done — shipped 2026-06-03)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| `bean_transactions` ledger + `users.beanBalance` | Done | Append-only ledger; `server/beanLedger.ts#applyBeanDelta` is idempotent (row-lock + UNIQUE on `refType/refId/reason/userId`) |
+| Duel-finalize Bean earning | Done | `server/beanEarning.ts`; 25 cb per attempt + 100 cb per win; human duels only; attestation-gated; 50-Bean / 24 h rolling cap |
+| Attestation seam | Done | `server/attestation.ts` stub — always passes in Phase 2a; wired to Play Integrity / App Attest in Phase 2b |
+| `POST /api/me/pro/redeem` | Done | Spend Beans to extend Pro (day/month/year plans); idempotent via `idempotencyKey` |
+| `beanBalance` in own-user payload | Done | Included in `GET /api/users/me` and anonymous-create responses; excluded from other-user payloads |
+| DB constraint | Done | `bean_balance >= 0` CHECK on `users`; `scripts/setup-test-db.sh` adds it to the test DB |
+
+### Phase 2b — Android Play Integrity, Server (Done — shipped 2026-06-03)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| `server/playIntegrityVerifier.ts` — Play Integrity policy | Done | `PlayIntegrityVerifier` (injectable `decode`); policy: `PLAY_RECOGNIZED` + `MEETS_DEVICE_INTEGRITY` + matching package + matching nonce + fresh ≤5 min; fail-closed on any error |
+| `makeGooglePlayIntegrityDecode` | Done | Calls Google Play Integrity API to decode tokens server-side via `google-auth-library` |
+| `initAttestation()` wires real verifier at startup | Done | Swaps in `PlayIntegrityVerifier` when `PLAY_INTEGRITY_SA_JSON` + `ANDROID_PACKAGE_NAME` are set; stub stays (earning off) otherwise |
+| Nonce binding `(userId, duelId)` | Done | `attestationNonce()` = `base64url(SHA-256("userId:duelId"))`; computed in `server/duelRoutes.ts` at answer-submit time |
+| RN Play Integrity native module (mobile) | Done (pending on-device verification) | `mobile/src/services/attestation.ts` + `PlayIntegrityModule.kt`/`PlayIntegrityPackage.kt` — custom Kotlin module, nonce = `base64url(SHA-256("userId:duelId"))`, per-duel ~4-min TTL cache, `duelApi.answer` attaches the headers. `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER` in `android/gradle.properties` must be set before tokens work. On-device verification checklist in `mobile/README.md`. |
+
+### Phase 2c — iOS App Attest, Server (Done — shipped 2026-06-04)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Key store + challenge store (schema) | Done | `app_attest_keys` (keyId → user, publicKey, signCount) + `app_attest_challenges` (one-time, user-bound, 5-min TTL) in `shared/schema.ts`; `appAttestRegisterSchema` |
+| `server/appAttestVerifier.ts` — `AppAttestVerifier` | Done | Per-duel assertion policy behind the composite seam: key→user binding, ECDSA over `SHA-256(nonce)`, signCount rollback; fail-closed on any error |
+| `server/appleAppAttest.ts` — library glue + in-house assertion verify | Done | `makeAppleAppAttest(appId,{allowDevelopment})`: attestation cert-chain verify via `node-app-attest`; in-house assertion verify (CBOR decode + ECDSA over the pre-hashed `clientDataHash`) + `get/setAppAttestConfig` route-config singleton |
+| `CompositeAttestationVerifier` + dual-platform `initAttestation()` | Done | Routes `verify()` by platform (android→Play Integrity, ios→App Attest); wires iOS when `APP_ATTEST_APP_ID` is set; stub stays fail-closed otherwise |
+| iOS registration endpoints | Done | `POST /api/attestation/ios/challenge` + `/register` (auth + CSRF + rate-limited; `503` when unconfigured; `409` on cross-user keyId) — `server/iosAttestationRoutes.ts` |
+| signCount rollback rejection | Done | Non-monotonic counter (cloned-key signal) fails closed via `AppAttestKeyStore#advanceSignCount` |
+| RN iOS native module (mobile) | Pending | Swift `DCAppAttestService` wrapper + JS bridge + `duelApi` wiring + live on-device / Apple-Developer-account verification. **iOS earns 0 Beans until this lands** — separate sub-project, mirrors how RN Play Integrity followed the 2b server. |
+| RN iOS App Attest module (mobile) | Done (pending on-device verification) | mobile `AppAttest.swift`/`.m` + iOS branch of `getAttestationToken` (lazy register + assertion); iOS earning fires once the App Attest entitlement/`APP_ATTEST_APP_ID` + on-device verification are configured (see `mobile/ios/.../APP_ATTEST_SETUP.md`) |
+
+### Phase 3 — Bean Purchase via SSLCommerz (Removed 2026-11-29)
+
+Shipped 2026-06-03 as a web-only purchase flow, never configured in production (no order was ever created), and **removed** when the project was made non-commercial: no revenue is taken, so Beans are **earn-only**. The `bean_orders` table, `server/payments/`, `server/beanPurchaseRoutes.ts`, `server/beanBundles.ts`, the `/api/me/beans/*` and `/api/payments/sslcommerz/ipn` endpoints, the web `/beans` store pages and the `SSLCOMMERZ_*` env vars are all gone; the Profile tab keeps a read-only Bean balance row.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Earn-only Pro pricing | Done | `PRO_PLAN_COST_CB` divided by ten → day 10 / month 300 / year 3,600 Beans, so earning alone (2.25 Beans per won duel, 50/day cap) can sustain Pro |
+| Redeem UI (web + mobile) | Pending | `POST /api/me/pro/redeem` exists but no client calls it — needs a design before the free-Pro window ends (`FREE_PRO_UNTIL`) |
+| Attestation live in production | Pending | Earning stays off until Play Integrity / App Attest are configured; web and non-store builds can never earn |
+
+### Friends + Gift Pro (Planned)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Friends — server | Done (shipped 2026-06-05) | Mutual-consent friendship graph (`friendships` table, `server/friendRoutes.ts`, 7 endpoints). Block/ignore-integrated (ignoring breaks a friendship; requests refused across an ignore either direction); registered-only on both ends; **no location or presence** in friend payloads; silent-decline tombstone; rate-limited (30/hr) + `FRIENDS_CAP=500`. See `docs/01_development/06_api_and_websocket.md` → "Friends" and `docs/08_security/04_privacy_and_gdpr.md` → "Friends — anti-stalking". |
+| Friends — web UI | Done (shipped 2026-06-05, PR #38) | `client/src/pages/friends.tsx` (list / requests / empty states) + `client/src/components/friends/AddFriend.tsx` (4-state affordance) surfaced on active-users, chat header, duel-results, and the Profile entry. No location/presence shown. |
+| Friends — mobile UI | Done (shipped 2026-06-05, PR #39) | `mobile/src/screens/main/FriendsScreen.tsx` + `mobile/src/components/AddFriend.tsx` + `friendsApi`; AddFriend on discovery; Settings entry. Mirrors the web feature in RN; no location/presence. |
+| Gift Pro | **Deferred (gated)** | Gift a **Pro entitlement**, never Beans (Beans stay non-transferable — removes the direct cash-out/laundering channel). Prerequisite **Friends — Done**. **Remaining gate:** earning proven in production (needs on-device Play Integrity / App Attest verification; Beans are earn-only since 2026-11-29) so the farm-then-gift / multi-account abuse model can be observed before building. Re-evaluate then. (User decision 2026-06-05: keep deferred.) |
+
+---
+
+## Related Documentation
+
+- Current feature set: [Feature Overview](./03_feature_overview.md)
+- Security controls and open items: [Security Baseline](../08_security/01_security_baseline.md)
+- Database schema: [Schema and Tables](../04_database/02_schema_and_tables.md)
+- Operations and deployment: [Hosting Overview](../03_hosting/01_hosting_overview.md)

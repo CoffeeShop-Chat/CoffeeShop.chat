@@ -1,0 +1,265 @@
+# User and Admin Management
+
+This document covers how admin accounts are created, the two roles and their permissions, the obscured admin URL, account security mechanics, and ongoing maintenance tasks. All details are verified against `scripts/createAdmin.ts`, `server/adminAuth.ts`, `server/adminRoutes.ts`, and `shared/schema.ts`.
+
+For authentication and session security details see `../08_security/03_authentication_and_authorization.md`.
+
+---
+
+## 1. Admin Account Creation
+
+Admin accounts are fully independent of regular user accounts. Each admin has a dedicated email-and-password credential stored in the `admins` table; there is no dependency on Replit Auth or the regular user authentication flow.
+
+### 1.1 Running the Create-Admin Script
+
+The `scripts/createAdmin.ts` script is the only supported way to provision new admin accounts. Run it with `tsx` from the repository root:
+
+```bash
+# Minimal — generates a cryptographically secure 16-character password
+npx tsx scripts/createAdmin.ts --email admin@example.com
+
+# Explicit password (must meet complexity requirements — see section 3)
+npx tsx scripts/createAdmin.ts --email admin@example.com --password "YourPassword123!"
+
+# Create a moderator instead of a super_admin
+npx tsx scripts/createAdmin.ts --email moderator@example.com --role moderator
+
+# Skip sending a welcome email (useful when SMTP is not yet configured)
+npx tsx scripts/createAdmin.ts --email admin@example.com --no-email
+```
+
+Replace `admin@example.com` and `YourPassword123!` with real values. **Never commit credentials to source control.**
+
+**What the script does:**
+
+1. Validates the email format and checks that no admin with that email already exists.
+2. Generates or validates the password.
+3. Creates a stub row in the `users` table (required by the schema's foreign-key constraint; the stub username is `admin_<timestamp>`).
+4. Inserts a row into `admins` with `must_change_password = true` when the password was auto-generated, or `false` when an explicit password was supplied.
+5. If SMTP is configured and `--no-email` was not passed, sends a welcome email containing the credentials.
+
+The terminal output shows the generated password exactly once. Copy it immediately — it cannot be retrieved later.
+
+**Prerequisites:**
+
+- `DATABASE_URL` must be set in the environment.
+- Database migrations must have been applied.
+
+### 1.2 Welcome Email
+
+A welcome email is sent automatically if SMTP environment variables are configured. Set the following in your `.env` file:
+
+```
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=your-smtp-user@example.com
+SMTP_PASS=<app-specific-password>
+SMTP_FROM=noreply@yourapp.com
+APP_URL=https://your-app-url.com
+```
+
+Supported providers: Gmail (use an app-specific password after enabling 2FA), SendGrid, AWS SES, Mailgun.
+
+---
+
+## 2. Admin Roles
+
+Two roles are defined in `ADMIN_ROLES` in `shared/schema.ts`: `super_admin` and `moderator`. The default when `--role` is omitted is `super_admin`.
+
+### 2.1 Capability Matrix
+
+| Capability | `super_admin` | `moderator` |
+|---|:---:|:---:|
+| Review and dismiss user reports | Yes | Yes |
+| Ban / unban users | Yes | Yes |
+| Delete posts | Yes | Yes |
+| Manage bug reports and feature requests | Yes | Yes |
+| Manage trivia questions (create / update / soft-delete) | Yes | Yes |
+| Hard-delete trivia questions (permanent) | Yes | No |
+| Delete regular user accounts | Yes | No |
+| Delete moderator admin accounts | Yes | No |
+| Delete other super_admin accounts | No | No |
+| Self-deletion | No | No |
+
+Role enforcement is implemented in `server/adminAuth.ts`. The `requireAdmin` middleware validates the session; `requireRole('super_admin')` is applied to destructive operations. Super admins bypass all role checks.
+
+### 2.2 Checking the Admins Table
+
+```sql
+SELECT email, role, last_login, created_at FROM admins ORDER BY last_login DESC;
+```
+
+---
+
+## 3. Password Requirements
+
+All admin passwords — whether set via the script or changed in-panel — must satisfy:
+
+- At least 12 characters
+- At least one uppercase letter (A–Z)
+- At least one lowercase letter (a–z)
+- At least one digit (0–9)
+- At least one special character: `!@#$%^&*()_+-=[]{};<>?`
+
+Passwords are hashed with bcrypt at 12 salt rounds. Auto-generated passwords are 16 characters produced by `generateSecurePassword()` in `server/passwordUtils.ts`.
+
+---
+
+## 4. Admin Panel URL
+
+The admin panel is intentionally served under an obscured path rather than `/admin` to reduce automated scanning. The routes registered in `client/src/App.tsx` are:
+
+| Path | Purpose |
+|---|---|
+| `/panel-m4g7r9k/login` | Admin login page |
+| `/panel-m4g7r9k` | Admin panel (requires active session) |
+| `/panel-m4g7r9k/reset-password` | Request a password-reset email |
+| `/panel-m4g7r9k/reset-password/:token` | Complete reset with token |
+
+Both the login and panel pages inject a `<meta name="robots" content="noindex, nofollow">` tag at mount time to prevent search-engine indexing.
+
+---
+
+## 5. Login and Session Flow
+
+### 5.1 Authentication
+
+Admin login is handled by `POST /api/admin/auth/login`. On success:
+
+1. A 64-character hex session token is generated with `crypto.randomBytes(32)`.
+2. A row is inserted into `admin_sessions` with `expires_at = NOW() + 24 hours`.
+3. The token is set as an `httpOnly`, `Secure` (production), `SameSite=Strict` cookie named `adminSessionToken`.
+4. The response body includes `mustChangePassword`; if `true`, the client redirects to `/panel-m4g7r9k?changePassword=required` and the password-change modal opens immediately.
+
+### 5.2 Session Validation
+
+Every admin API route passes through the `requireAdmin` middleware (`server/adminAuth.ts`), which reads the `adminSessionToken` cookie, looks up the session in `admin_sessions`, and attaches `{ id, userId, role }` to `req.admin`. An invalid or expired cookie is cleared and a 401 is returned.
+
+### 5.3 Logout
+
+`POST /api/admin/auth/logout` deletes the session row from `admin_sessions` and clears the cookie.
+
+---
+
+## 6. Account Lockout
+
+After **5 consecutive failed login attempts** the account is locked for **15 minutes** (`lockedUntil = NOW() + 15 minutes`). During a lockout the login endpoint returns HTTP 403 with the remaining lock time in minutes.
+
+The login form (`adminLogin.tsx`) shows the remaining attempts after each failed attempt and displays the lock duration once the account is locked.
+
+To manually unlock an account via the database:
+
+```sql
+UPDATE admins
+SET failed_login_attempts = 0, locked_until = NULL
+WHERE email = 'admin@example.com';
+```
+
+On a successful login, `failed_login_attempts` is reset to 0 and `last_login` is updated.
+
+---
+
+## 7. Forced Password Change on First Login
+
+When `must_change_password = true` on the admin record (set automatically for auto-generated passwords), logging in redirects the browser to `/panel-m4g7r9k?changePassword=required`. The change-password modal (`ChangePasswordModal.tsx`) opens immediately and cannot be dismissed — the admin must supply their current (temporary) password and a new compliant password before accessing any other panel functionality.
+
+`POST /api/admin/auth/change-password` verifies the current password, validates the new password's strength, re-hashes it, saves it, and sets `must_change_password = false`. The action is logged to `admin_action_logs` with action `change_password`.
+
+---
+
+## 8. Password Reset via Email
+
+If an admin forgets their password they can request a reset from the login page:
+
+1. Navigate to `/panel-m4g7r9k/reset-password` and enter the admin email.
+2. The server generates a cryptographically secure 64-character hex token, stores it in `admin_password_reset_tokens` with `expires_at = NOW() + 1 hour`, and sends a reset email.
+3. The email contains a link to `/panel-m4g7r9k/reset-password/<token>`.
+4. Submitting the new password marks the token as used (`used_at = NOW()`), updates the password hash, sets `must_change_password = false`, and **invalidates all existing sessions** for that admin.
+
+Tokens expire after 1 hour and are single-use. The endpoint always returns the same success message regardless of whether the email exists, preventing email enumeration.
+
+If SMTP is not configured the endpoint returns HTTP 503; use the database unlock procedure above as a fallback.
+
+---
+
+## 9. Database Schema Reference
+
+Key tables involved in admin management (from `shared/schema.ts`):
+
+**`admins`**
+
+| Column | Notes |
+|---|---|
+| `id` | UUID primary key |
+| `user_id` | FK to `users` (schema compatibility; a stub user row is created) |
+| `email` | Unique login email |
+| `password_hash` | bcrypt, 12 rounds |
+| `role` | `super_admin` or `moderator` |
+| `must_change_password` | `true` triggers forced change on next login |
+| `failed_login_attempts` | Reset to 0 on successful login |
+| `locked_until` | NULL when unlocked; future timestamp during lockout |
+| `last_login` | Updated on every successful login |
+| `created_by` | UUID of admin who created this account (NULL for the first admin) |
+
+**`admin_sessions`** — 24-hour sessions, one row per active session.
+
+**`admin_password_reset_tokens`** — 1-hour single-use tokens for email-based reset.
+
+**`admin_action_logs`** — Immutable audit trail. All admin mutations write here. IP addresses are SHA-256 hashed before storage (GDPR compliance).
+
+---
+
+## 10. Maintenance Queries
+
+### Clean up expired sessions and tokens
+
+```sql
+-- Expired sessions
+DELETE FROM admin_sessions WHERE expires_at < NOW();
+
+-- Used or expired reset tokens
+DELETE FROM admin_password_reset_tokens
+WHERE expires_at < NOW() OR used_at IS NOT NULL;
+```
+
+### Audit recent admin actions
+
+```sql
+SELECT
+  a.email,
+  aal.action,
+  aal.target_type,
+  aal.target_id,
+  aal.details,
+  aal.created_at
+FROM admin_action_logs aal
+JOIN admins a ON aal.admin_id = a.user_id
+ORDER BY aal.created_at DESC
+LIMIT 50;
+```
+
+### Review accounts with failed login attempts or active locks
+
+```sql
+SELECT email, role, failed_login_attempts, locked_until
+FROM admins
+WHERE failed_login_attempts > 0 OR locked_until > NOW()
+ORDER BY failed_login_attempts DESC;
+```
+
+---
+
+## 11. Best Practices
+
+- **Limit super_admin accounts.** Create only one or two; use the `moderator` role for day-to-day community moderation.
+- **Use strong, unique passwords.** Use a password manager; never reuse passwords from other services.
+- **Monitor `last_login`.** Accounts that have never logged in or have not logged in for an extended period should be reviewed.
+- **Access reviews.** Periodically run `SELECT email, role, last_login FROM admins` to confirm that only active, known people have access.
+- **Session hygiene.** Admin sessions expire after 24 hours. Log out when finished on shared or non-personal devices.
+
+---
+
+## 12. Cross-References
+
+- Report review actions and ban management: `./01_moderation_workflow.md`
+- Authentication security details (CSRF, cookie flags, rate limiting): `../08_security/03_authentication_and_authorization.md`

@@ -1,0 +1,655 @@
+import React, {useState, useEffect} from 'react';
+import {View, StyleSheet, ScrollView, Alert, Linking} from 'react-native';
+import {Appbar, Text, Divider, Surface, Menu, Button, Dialog, Portal, TextInput} from 'react-native-paper';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import {useUser} from '@contexts/UserContext';
+import {useNotifications} from '@contexts/NotificationContext';
+import {useThemeContext} from '@contexts/ThemeContext';
+import {SettingsOption} from '@components/SettingsOption';
+import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
+import apiClient from '@services/apiClient';
+
+interface EmailCredentialStatus {
+  hasEmail: boolean;
+  email?: string;
+  emailVerified?: boolean;
+  hasPassword?: boolean;
+}
+
+export function SettingsScreen() {
+  const theme = useAppTheme();
+  const navigation = useNavigation();
+  const route = useRoute<RouteProp<Record<string, {openLinkEmail?: boolean} | undefined>, string>>();
+  const {user, setUser, logout} = useUser();
+  const {hasPermission, requestPermission, fcmToken} = useNotifications();
+  const {themeMode, setThemeMode} = useThemeContext();
+  const queryClient = useQueryClient();
+
+  // Fetch email credential status
+  const {data: emailStatus} = useQuery({
+    queryKey: ['emailCredential', user?.id],
+    queryFn: async () => {
+      return await apiClient.get<EmailCredentialStatus>('/api/users/email-credential');
+    },
+    enabled: !!user,
+    staleTime: 60000, // 1 minute
+  });
+
+  // Settings state
+  const [showOnlineStatus, setShowOnlineStatus] = useState(true);
+  const [themeMenuVisible, setThemeMenuVisible] = useState(false);
+  const [linkEmailDialogVisible, setLinkEmailDialogVisible] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isLinkingEmail, setIsLinkingEmail] = useState(false);
+  const [, setIsResendingVerification] = useState(false);
+  const [deleteAccountDialogVisible, setDeleteAccountDialogVisible] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  // Deep-link entry (e.g. the Duels "Save your rank" CTA): auto-open the
+  // link-email dialog once, unless an email is already linked. Wait until the
+  // credential status has loaded, and clear the param after handling so the
+  // dialog doesn't reopen after the user dismisses it.
+  useEffect(() => {
+    if (!route.params?.openLinkEmail || emailStatus === undefined) return;
+    if (!emailStatus.hasEmail) {
+      setLinkEmailDialogVisible(true);
+    }
+    navigation.setParams({openLinkEmail: undefined} as never);
+  }, [route.params?.openLinkEmail, emailStatus, navigation]);
+
+  // Handle logout
+  const handleLogout = () => {
+    Alert.alert(
+      'Logout',
+      'Are you sure you want to logout?',
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Logout',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              // Single source of truth: UserContext#logout calls POST /api/logout,
+              // clears AsyncStorage + the CSRF-token Keychain entry + cookies (via
+              // apiClient.clearSession), and clears the query cache.
+              await logout();
+
+              // Navigation will automatically redirect to auth screens
+            } catch (error: any) {
+              Alert.alert(
+                'Error',
+                error.message || 'Failed to logout. Please try again.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  // Handle link email
+  const handleLinkEmail = async () => {
+    if (!email || !password || !confirmPassword) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      Alert.alert('Error', 'Passwords do not match');
+      return;
+    }
+
+    if (password.length < 8) {
+      Alert.alert('Error', 'Password must be at least 8 characters');
+      return;
+    }
+
+    setIsLinkingEmail(true);
+
+    try {
+      await apiClient.post('/api/users/link-email', {
+        email,
+        password,
+        authMethod: 'password',
+      });
+
+      Alert.alert(
+        'Success',
+        'Email linked successfully! A verification email has been sent.',
+      );
+
+      // Update user context
+      if (user) {
+        setUser({...user, email});
+      }
+
+      // Invalidate email credential query to refetch status
+      queryClient.invalidateQueries({queryKey: ['emailCredential']});
+
+      // Close dialog and reset fields
+      setLinkEmailDialogVisible(false);
+      setEmail('');
+      setPassword('');
+      setConfirmPassword('');
+    } catch (error: any) {
+      Alert.alert('Error', error.message || 'Failed to link email');
+    } finally {
+      setIsLinkingEmail(false);
+    }
+  };
+
+  // Handle resend verification
+  const handleResendVerification = async () => {
+    setIsResendingVerification(true);
+    try {
+      await apiClient.post('/api/users/resend-verification');
+      Alert.alert('Success', 'Verification email sent! Check your inbox.');
+    } catch (error: any) {
+      Alert.alert('Error', error.message || 'Failed to resend verification email');
+    } finally {
+      setIsResendingVerification(false);
+    }
+  };
+
+  // Handle delete account — step 1: a plain confirm Alert (works on both platforms).
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'This action is permanent and cannot be undone. All your data will be deleted.',
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Delete',
+          style: 'destructive',
+          // Alert.prompt is iOS-only and silently no-ops on Android, so step 2
+          // (typing "DELETE" to confirm) is a cross-platform Paper Dialog instead.
+          onPress: () => setDeleteAccountDialogVisible(true),
+        },
+      ],
+    );
+  };
+
+  const dismissDeleteAccountDialog = () => {
+    setDeleteAccountDialogVisible(false);
+    setDeleteConfirmText('');
+  };
+
+  // Handle delete account — step 2: type-to-confirm, then call the API.
+  const handleConfirmDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      await apiClient.delete('/api/users/me');
+      // Clear cookies + the csrf_token Keychain entry + the in-memory CSRF
+      // token — the same cleanup UserContext#logout performs via apiClient.
+      await apiClient.clearSession();
+      setUser(null);
+      dismissDeleteAccountDialog();
+    } catch (error: any) {
+      Alert.alert('Error', error.message || 'Failed to delete account');
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
+
+  const rule = <Divider style={{backgroundColor: theme.colors.outline}} />;
+
+  return (
+    <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
+      {/* Header */}
+      <Appbar.Header>
+        <Appbar.BackAction onPress={() => navigation.goBack()} />
+        <Appbar.Content title="Settings" />
+      </Appbar.Header>
+
+      {/* Content */}
+      <ScrollView style={styles.scrollView}>
+        {/* Account Section */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.onSurfaceVariant}]}>
+            ACCOUNT
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          <SettingsOption
+            icon="account-circle"
+            title="Username"
+            value={user?.username}
+            onPress={() => {}}
+            showChevron={false}
+          />
+          {rule}
+
+          {user?.email ? (
+            <>
+              <SettingsOption
+                icon="email"
+                title="Email"
+                value={user.email}
+                onPress={() => {}}
+                showChevron={false}
+              />
+
+              {/* Verification Status */}
+              {!emailStatus?.emailVerified && (
+                <>
+                  {rule}
+                  <SettingsOption
+                    icon="alert-circle"
+                    title="Email Not Verified"
+                    subtitle="Tap to resend verification email"
+                    onPress={handleResendVerification}
+                    showChevron={true}
+                  />
+                </>
+              )}
+
+              {emailStatus?.emailVerified && (
+                <>
+                  {rule}
+                  <SettingsOption
+                    icon="check-circle"
+                    title="Email Verified"
+                    subtitle="Your email is verified"
+                    showChevron={false}
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            <SettingsOption
+              icon="email-plus"
+              title="Link Email"
+              subtitle="Enable cross-device login"
+              onPress={() => setLinkEmailDialogVisible(true)}
+              showChevron={true}
+            />
+          )}
+        </Surface>
+
+        {/* Appearance Section */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.onSurfaceVariant}]}>
+            APPEARANCE
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          <View style={styles.themeOption}>
+            <View style={styles.themeInfo}>
+              <Text variant="bodyLarge" style={{color: theme.colors.onSurface}}>
+                Theme
+              </Text>
+              <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
+                {themeMode === 'system' ? 'System default' : themeMode === 'dark' ? 'Dark mode' : 'Light mode'}
+              </Text>
+            </View>
+            <Menu
+              visible={themeMenuVisible}
+              onDismiss={() => setThemeMenuVisible(false)}
+              anchor={
+                <Button
+                  mode="outlined"
+                  onPress={() => setThemeMenuVisible(true)}
+                  style={styles.themeButton}>
+                  {themeMode === 'system' ? 'System' : themeMode === 'dark' ? 'Dark' : 'Light'}
+                </Button>
+              }>
+              <Menu.Item
+                onPress={() => {
+                  setThemeMode('light');
+                  setThemeMenuVisible(false);
+                }}
+                title="Light"
+                leadingIcon={themeMode === 'light' ? 'check' : undefined}
+              />
+              <Menu.Item
+                onPress={() => {
+                  setThemeMode('dark');
+                  setThemeMenuVisible(false);
+                }}
+                title="Dark"
+                leadingIcon={themeMode === 'dark' ? 'check' : undefined}
+              />
+              <Menu.Item
+                onPress={() => {
+                  setThemeMode('system');
+                  setThemeMenuVisible(false);
+                }}
+                title="System"
+                leadingIcon={themeMode === 'system' ? 'check' : undefined}
+              />
+            </Menu>
+          </View>
+        </Surface>
+
+        {/* Privacy Section */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.onSurfaceVariant}]}>
+            PRIVACY
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          <SettingsOption
+            icon="eye"
+            title="Show Online Status"
+            subtitle="Let others see when you're online"
+            type="switch"
+            switchValue={showOnlineStatus}
+            onSwitchChange={setShowOnlineStatus}
+          />
+          {rule}
+
+          <SettingsOption
+            icon="account-group"
+            title="Friends"
+            subtitle="View friends and pending requests"
+            onPress={() => navigation.navigate('Friends' as never)}
+          />
+          {rule}
+
+          <SettingsOption
+            icon="account-cancel"
+            title="Ignored Users"
+            subtitle="Manage users you've ignored"
+            onPress={() => navigation.navigate('IgnoredUsers' as never)}
+          />
+        </Surface>
+
+        {/* Notifications Section */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.onSurfaceVariant}]}>
+            NOTIFICATIONS
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          <SettingsOption
+            icon="bell"
+            title="Push Notifications"
+            subtitle={
+              hasPermission
+                ? 'Notifications enabled'
+                : 'Tap to enable notifications'
+            }
+            type="switch"
+            switchValue={hasPermission}
+            onSwitchChange={async enabled => {
+              if (enabled) {
+                const granted = await requestPermission();
+                if (!granted) {
+                  Alert.alert(
+                    'Permission Required',
+                    'To enable notifications, please allow notification permission in your device settings.',
+                    [
+                      {text: 'Cancel', style: 'cancel'},
+                      {
+                        text: 'Open Settings',
+                        onPress: () => Linking.openSettings(),
+                      },
+                    ],
+                  );
+                }
+              } else {
+                Alert.alert(
+                  'Disable Notifications',
+                  'To disable notifications, please turn them off in your device settings.',
+                  [
+                    {text: 'Cancel', style: 'cancel'},
+                    {
+                      text: 'Open Settings',
+                      onPress: () => Linking.openSettings(),
+                    },
+                  ],
+                );
+              }
+            }}
+          />
+
+          {fcmToken && (
+            <>
+              {rule}
+              <SettingsOption
+                icon="key"
+                title="FCM Token"
+                subtitle="Tap to copy device token"
+                onPress={() => {
+                  Alert.alert(
+                    'FCM Token',
+                    fcmToken,
+                    [
+                      {text: 'OK'},
+                    ],
+                  );
+                }}
+              />
+            </>
+          )}
+        </Surface>
+
+        {/* About Section */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.onSurfaceVariant}]}>
+            ABOUT
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          <SettingsOption
+            icon="information"
+            title="Version"
+            value="1.0.0"
+            onPress={() => {}}
+            showChevron={false}
+          />
+          {rule}
+
+          <SettingsOption
+            icon="file-document"
+            title="Terms of Service"
+            onPress={() => {
+              Alert.alert('Terms of Service', 'Opening terms of service...');
+            }}
+          />
+          {rule}
+
+          <SettingsOption
+            icon="shield-lock"
+            title="Privacy Policy"
+            onPress={() => {
+              Alert.alert('Privacy Policy', 'Opening privacy policy...');
+            }}
+          />
+        </Surface>
+
+        {/* Danger Zone */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.error}]}>
+            DANGER ZONE
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.error}]} elevation={0}>
+          <SettingsOption
+            icon="logout"
+            title="Logout"
+            type="danger"
+            onPress={handleLogout}
+            showChevron={false}
+          />
+          <Divider style={{backgroundColor: theme.colors.error}} />
+
+          <SettingsOption
+            icon="delete"
+            title="Delete Account"
+            subtitle="Permanently delete your account and all data"
+            type="danger"
+            onPress={handleDeleteAccount}
+            showChevron={false}
+          />
+        </Surface>
+
+        <View style={styles.bottomPadding} />
+      </ScrollView>
+
+      {/* Link Email Dialog */}
+      <Portal>
+        <Dialog
+          visible={linkEmailDialogVisible}
+          onDismiss={() => setLinkEmailDialogVisible(false)}>
+          <Dialog.Title>Link Email Account</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium" style={{marginBottom: 16, color: theme.colors.onSurface}}>
+              Link an email and password to enable cross-device login
+            </Text>
+
+            <TextInput
+              mode="outlined"
+              label="Email"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              style={{marginBottom: 12}}
+            />
+
+            <TextInput
+              mode="outlined"
+              label="Password"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              style={{marginBottom: 12}}
+            />
+
+            <TextInput
+              mode="outlined"
+              label="Confirm Password"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+
+            <Text variant="bodySmall" style={{marginTop: 12, color: theme.colors.onSurfaceVariant}}>
+              Password must be at least 8 characters
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setLinkEmailDialogVisible(false)}>
+              Cancel
+            </Button>
+            <Button
+              onPress={handleLinkEmail}
+              loading={isLinkingEmail}
+              disabled={isLinkingEmail}>
+              Link Email
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+
+      {/* Delete Account Confirmation Dialog (cross-platform type-DELETE step) */}
+      <Portal>
+        <Dialog
+          visible={deleteAccountDialogVisible}
+          onDismiss={dismissDeleteAccountDialog}
+          dismissable={!isDeletingAccount}>
+          <Dialog.Title>Confirm Deletion</Dialog.Title>
+          <Dialog.Content>
+            <Text
+              variant="bodyMedium"
+              style={[styles.dialogBodyText, {color: theme.colors.onSurface}]}>
+              This is permanent and cannot be undone. Type DELETE below to confirm account
+              deletion.
+            </Text>
+
+            <TextInput
+              mode="outlined"
+              label="Type DELETE to confirm"
+              value={deleteConfirmText}
+              onChangeText={setDeleteConfirmText}
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button
+              onPress={dismissDeleteAccountDialog}
+              disabled={isDeletingAccount}
+              contentStyle={styles.dialogButtonContent}>
+              Cancel
+            </Button>
+            <Button
+              onPress={handleConfirmDeleteAccount}
+              loading={isDeletingAccount}
+              disabled={isDeletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+              textColor={theme.colors.error}
+              contentStyle={styles.dialogButtonContent}>
+              Delete Account
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  sectionHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 8,
+  },
+  sectionTitle: {
+    fontSize: 12,
+    letterSpacing: 1.4,
+  },
+  group: {
+    marginHorizontal: 16,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  bottomPadding: {
+    height: 32,
+  },
+  themeOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    minHeight: 64,
+  },
+  themeInfo: {
+    flex: 1,
+  },
+  themeButton: {
+    minWidth: 100,
+  },
+  dialogButtonContent: {
+    height: 48,
+  },
+  dialogBodyText: {
+    marginBottom: 16,
+  },
+});
+
+export default SettingsScreen;

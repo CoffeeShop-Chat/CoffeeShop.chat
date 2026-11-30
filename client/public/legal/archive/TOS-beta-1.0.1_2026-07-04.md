@@ -1,0 +1,226 @@
+# TERMS OF SERVICE — CoffeeShop.chat (Closed Beta)
+
+**Operator:** Coffeeshop Limited, a company registered in Bangladesh, operating
+"CoffeeShop.chat" (the "**Operator**", "**we**", "**us**"). Contact: support@coffeeshop.chat.
+
+**Effective Date:** 13 June 2026
+**Version:** Beta-1.0 (archived at /legal/archive)
+
+These Terms govern your participation in the **closed beta** of the CoffeeShop.chat service (the
+"**Service**"). By accepting an invitation and using the Service you agree to these Terms, the
+[Privacy Policy](/PRIVACY.md), and the [Child Safety Policy](/CHILD-SAFETY.md). If you do not
+agree, do not use the Service.
+
+---
+
+## 1. CLOSED BETA PROGRAMME
+
+1.1 **Invitation only.** Access is limited to individuals personally invited by the Operator.
+Invitations are personal and non-transferable. You may not share invitation links, codes, or app
+builds with anyone else, or publish them anywhere.
+
+1.2 **Geographic scope.** The beta is offered only to invitees located in **Bangladesh**. If you
+are outside Bangladesh, do not use the Service during the beta.
+
+1.3 **Purpose.** The Service is provided for **testing and evaluation**. It is pre-release
+software: expect bugs, incomplete features, downtime, and changes without notice. Features may
+be added, modified, or removed at any time.
+
+1.4 **Data may be reset.** At the end of the beta, or during it where technically necessary, we
+may **wipe or reset accounts, content, Bean balances, and other data**, in whole or in part. Do
+not treat anything in the beta as permanent.
+
+1.5 **Feedback.** You are encouraged (not obliged) to report bugs and suggestions to
+support@coffeeshop.chat or in-app. You grant the Operator a perpetual, royalty-free right to use
+feedback you provide, without compensation or attribution.
+
+1.6 **Non-public features.** Please do not publicly post screenshots, recordings, or
+descriptions of unreleased features without the Operator's permission. (Telling friends about
+the app is fine; this is not a non-disclosure agreement.)
+
+1.7 **Termination of beta access.** We may suspend or revoke beta access at any time, with or
+without cause, and may end the beta programme at any time.
+
+## 2. AGE REQUIREMENT
+
+2.1 **You must be at least 18 years old.** The Service is designed for, and directed exclusively
+at, adults.
+
+2.2 **Verification during beta.** Invitations are issued only to individuals personally known to
+the Operator to be 18 or over. Do not pass access to anyone else — doing so defeats this control
+and is grounds for immediate removal from the beta. Additional verification measures (phone
+verification and regional age assurance) will be introduced before public launch.
+
+2.3 **Suspected underage access.** If we determine that any account is used by a person under
+18, we will terminate the account and delete its personal data, subject to the preservation and
+reporting obligations in Section 5 and the [Child Safety Policy](/CHILD-SAFETY.md). To report a
+suspected underage user: **safety@coffeeshop.chat** (reviewed within 24 hours).
+
+## 3. USER CONDUCT, SAFETY, AND MODERATION
+
+3.1 **Prohibited conduct.** Harassment, bullying, stalking, or threats; hate speech or
+discrimination; sexual harassment or unwanted sexual advances; any conduct that sexualises,
+exploits, endangers, or harms a minor in any form (zero tolerance — see the Child Safety
+Policy); impersonation, fraud, scams, or spam; sharing another person's personal information
+without consent; soliciting money or financial information from other users; and any illegal
+activity.
+
+3.2 **Moderation during beta.** The Operator personally reviews reported content and accounts.
+Reports concerning user safety — anything relating to a minor, sexual exploitation, threats, or
+violence — are reviewed promptly. Other reports are reviewed within 5 days. Automated systems
+may scan message and post content for safety; human moderators review content only when it is
+reported or flagged. During the beta, content may also be accessed by the Operator for
+debugging and quality purposes (see Privacy Policy, Section 2).
+
+3.3 **Reporting and blocking.** Use the in-app report button on any profile, post, or message,
+or email **safety@coffeeshop.chat**. Blocking a user prevents further contact from them.
+
+3.4 **Appeals.** If your content is removed or your account restricted, you may ask for the
+reasons and request review at **appeals@coffeeshop.chat**, except where a child-safety violation
+is involved (no appeals — see the Child Safety Policy).
+
+3.5 **Limits of moderation.** No moderation system catches everything, and a beta-stage system
+catches less. Exercise the same caution you would with any stranger. See the safety guidance at
+the end of these Terms.
+
+## 4. PRIVACY, LOCATION, AND CONTENT DATA
+
+4.1 **Location.** If you grant permission, we collect your coordinates **rounded to
+approximately 111 metres (0.001°)** — never your exact position. The distance displayed to
+other users is additionally snapped to a **~1.1 km grid**. Exact coordinates are neither stored
+by us nor visible to any user.
+
+4.2 **Stored content.** Text chat, in-chat voice messages, posts, and comments are stored on our
+servers until deleted under Section 4.4, reset under Section 1.4, or preserved under Section 5.4.
+
+4.3 **Peer-to-peer voice notes.** P2P voice notes stream directly between devices (WebRTC) and
+are **never stored on our servers**. Where a direct connection is not possible, the encrypted
+stream may be **relayed through our relay server without being stored or decrypted**. We retain
+only connection-setup signals and a no-audio outcome marker.
+
+4.4 **Deletion.** When you delete a conversation or your account, the data is removed from our
+active systems immediately and purged from rotating backups within **30 days**, except for
+data preserved under Section 5.4.
+
+4.5 **No sale of data; no ads.** We do not sell personal data and show no third-party
+advertising.
+
+## 5. LEGAL PROCESS, COOPERATION, AND PRESERVATION
+
+5.1 We will disclose user information and content when required by law or valid legal process.
+
+5.2 We may disclose information where we reasonably believe it necessary to prevent or
+investigate harm to any person, in particular the exploitation or abuse of a minor, or serious
+illegal activity.
+
+5.3 We report apparent child sexual abuse material and related conduct to the appropriate
+authorities, including Bangladesh law enforcement and, where applicable, NCMEC.
+
+5.4 **Preservation.** Notwithstanding any deletion right in these Terms, we may preserve
+content, account data, and records relevant to a safety investigation, an abuse report,
+suspected illegal activity, or actual or anticipated legal process, for as long as reasonably
+necessary, and may provide preserved data to competent authorities.
+
+## 6. ACCOUNTS
+
+6.1 You are responsible for your credentials and for activity under your account. Information
+you provide must be truthful, including your age.
+
+6.2 Your profile may include a username, optional age range, optional gender, optional bio, an
+avatar, approximate location, and interests.
+
+6.3 **Account deletion.** Delete your account permanently at any time via
+**Settings → Delete my account**. Deletion is irreversible (Section 4.4).
+
+## 7. BEANS (BETA TEST CURRENCY)
+
+7.1 During the beta, **Beans cannot be purchased with real money**. They are earned through
+in-app activity only, have no monetary value, cannot be transferred or redeemed for anything
+outside the Service, and exist solely to test the in-app economy.
+
+7.2 Bean balances and any Pro-type perks unlocked during the beta **may be reset or removed at
+any time**, including at the end of the beta, without compensation. No purchase, refund, or
+consumer-payment terms apply during the beta because no payments are taken. Paid purchases, if
+introduced at public launch, will be governed by updated Terms published in advance.
+
+## 8. INTELLECTUAL PROPERTY
+
+8.1 The Service (excluding user content) is owned by the Operator and protected by applicable
+law. You receive a limited, revocable licence for personal, non-commercial use of the beta.
+
+8.2 **Your content stays yours.** You grant the Operator a non-exclusive, worldwide,
+royalty-free licence to host, store, reproduce, and display your content **solely as necessary
+to operate, secure, test, and improve the Service**, ending when the content is deleted
+(subject to Sections 4.4, 1.4, and 5.4). Your content is not used for marketing without your
+separate consent.
+
+8.3 **IP complaints:** legal@coffeeshop.chat.
+
+## 9. MODIFICATIONS AND TERMINATION
+
+9.1 We may modify these Terms during the beta. Material changes will be notified in the app or
+by email before taking effect. Continued use after the effective date is acceptance; otherwise
+stop using the Service and delete your account. Versions are archived at /legal/archive.
+
+9.2 We may suspend or terminate any account for violation of these Terms — immediately and
+without notice where the safety of any person is involved — or revoke beta access under
+Section 1.7.
+
+9.3 Sections 1.5, 4.4, 5, 8, 10, 11, and 12 survive termination.
+
+## 10. DISCLAIMERS
+
+10.1 The Service is beta software provided **"as is" and "as available"**, without warranties of
+any kind to the fullest extent permitted by law. We make no commitment regarding availability,
+data durability, or fitness for purpose during the beta.
+
+10.2 We do not verify the identity or background of users beyond the invitation process
+described in Section 2, and are not responsible for users' conduct, online or offline.
+Interactions with other users are at your own risk.
+
+## 11. LIMITATION OF LIABILITY
+
+11.1 To the maximum extent permitted by applicable law, the Operator is not liable for indirect,
+incidental, special, consequential, or punitive damages, or for loss of data arising from beta
+participation (including resets under Section 1.4).
+
+11.2 To the maximum extent permitted by applicable law, the Operator's total aggregate liability
+for all claims arising out of the beta is limited to **BDT 12,000** (no payments are taken
+during the beta).
+
+11.3 **Nothing in these Terms excludes or limits liability that cannot be excluded or limited
+under applicable law**, including liability for death or personal injury caused by negligence,
+or for fraud. Consumers retain all mandatory protections of the law of their place of residence.
+
+## 12. GOVERNING LAW AND DISPUTES
+
+12.1 These Terms are governed by the laws of the People's Republic of Bangladesh, and disputes
+are subject to the courts of Dhaka, Bangladesh — without depriving any consumer of mandatory
+protections or any non-waivable home-forum right under their local law.
+
+12.2 Before formal proceedings, contact legal@coffeeshop.chat and allow 30 days for informal
+resolution.
+
+## 13. GENERAL
+
+Severability; no waiver by non-enforcement; you may not assign these Terms; the Operator may
+assign them to a successor of the Service on notice. These Terms, the Privacy Policy, and the
+Child Safety Policy are the entire
+agreement for the beta.
+
+## 14. CONTACT
+
+- General and feedback: **support@coffeeshop.chat**
+- Safety reports (reviewed promptly): in-app report button or **safety@coffeeshop.chat**
+- Privacy: **privacy@coffeeshop.chat**
+- Legal / IP: **legal@coffeeshop.chat**
+- Appeals: **appeals@coffeeshop.chat**
+
+---
+
+## SAFETY GUIDANCE (non-contractual)
+
+Even in a closed beta among invited users: never share personal information (phone number,
+address, financial details) in chat. If you meet someone in person, meet in a public place and
+tell someone you trust. Trust your instincts and end any conversation that feels wrong. Use the
+report and block features freely.

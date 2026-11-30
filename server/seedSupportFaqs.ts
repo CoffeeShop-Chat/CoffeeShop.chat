@@ -1,0 +1,149 @@
+import { storage } from './storage';
+import type { InsertSupportFaqEntry } from '@shared/schema';
+
+/**
+ * Seed the database with initial FAQ entries for SupportBot
+ */
+
+const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
+  // ACCOUNT CATEGORY (4 FAQs)
+  {
+    question: 'How do I create an account?',
+    answer: 'Creating an account is easy! When you first visit, you\'ll create an anonymous account by choosing your username, age range, gender, bio, and interests (select 2-5 interests). Optionally enable location to find nearby people. You can later link an email address in Settings to enable cross-device login using either password or magic link authentication.',
+    category: 'account',
+    keywords: ['account', 'register', 'sign up', 'create', 'new user', 'join', 'anonymous'],
+    isActive: true
+  },
+  {
+    question: 'How do I reset my password?',
+    answer: 'To reset your password, click on "Forgot Password" on the login page. Enter your registered email address, and we\'ll send you a password reset link. Click the link in your email and follow the instructions to create a new password. The reset link expires after 1 hour for security.',
+    category: 'account',
+    keywords: ['password', 'reset', 'forgot', 'login', 'change password', 'locked out'],
+    isActive: true
+  },
+  {
+    question: 'How do I update my profile?',
+    answer: 'To update your profile, navigate to the Profile tab. You can edit your username, age range, gender, bio (max 20 words), and interests (select up to 5). Your avatar is auto-generated based on your profile. In Settings, you can toggle location (GPS or city-based), enable dark mode, manage notifications, and link an email for cross-device login.',
+    category: 'account',
+    keywords: ['profile', 'edit', 'settings', 'update', 'change', 'bio', 'interests', 'avatar'],
+    isActive: true
+  },
+  {
+    question: 'How do I link my email and enable cross-device login?',
+    answer: 'By default, your account is anonymous and works on one device only. To login from multiple devices, go to Settings and link your email address. Choose between password authentication or magic link (passwordless). You\'ll receive a verification email - click the link to verify. Once verified, you can login from any device using your email. You can also use this to recover your account if you lose access.',
+    category: 'account',
+    keywords: ['email', 'verification', 'cross-device', 'login', 'multiple devices', 'verify', 'magic link', 'password'],
+    isActive: true
+  },
+
+  // FEATURES CATEGORY (4 FAQs)
+  {
+    question: 'How does location-based matching work?',
+    answer: 'Our app uses your GPS location to find people nearby who share your interests. In Settings, you can choose your city from supported locations worldwide. The app calculates distance between you and other users, showing nearby matches first. You can filter users by distance and shared interests to find the best connections.',
+    category: 'features',
+    keywords: ['location', 'gps', 'nearby', 'distance', 'matching', 'how it works', 'find people'],
+    isActive: true
+  },
+  {
+    question: 'What are interests and how do they work?',
+    answer: 'Interests help you connect with like-minded people! Choose from 15 categories: Technology, Sports, Science, Philosophy, Politics, Gaming, Music, Art, Literature, Movies, Travel, Food, Fitness, Photography, and Anime. You must select 2-5 interests during registration and can update them anytime in your Profile. The app uses your interests to match you with compatible users nearby.',
+    category: 'features',
+    keywords: ['interests', 'matching', 'hobbies', 'categories', 'topics', 'topics'],
+    isActive: true
+  },
+  {
+    question: 'What is the posts feed and how do I use it?',
+    answer: 'The posts feed lets you share short updates (up to 200 characters) with people nearby. If you have location enabled, your posts appear in the Local feed (50km radius). Without location, they appear in the Global feed. You can delete your own posts and report inappropriate posts. The feed auto-refreshes every 20 seconds to show new posts!',
+    category: 'features',
+    keywords: ['posts', 'feed', 'share', 'community', 'updates', 'social', 'local', 'global'],
+    isActive: true
+  },
+  {
+    question: 'How do I play trivia with TriviaBot?',
+    answer: 'TriviaBot is your friendly trivia companion! Simply send a message to TriviaBot from your messages list. The bot will send you multiple-choice trivia questions based on your interests. Answer correctly to level up from easy to medium to hard difficulty. Track your score and see how well you know your favorite topics!',
+    category: 'features',
+    keywords: ['trivia', 'game', 'play', 'triviabot', 'quiz', 'questions', 'bot'],
+    isActive: true
+  },
+
+  // PRIVACY CATEGORY (2 FAQs)
+  {
+    question: 'How is my privacy protected?',
+    answer: 'We take your privacy seriously! Your exact location is never shared - only approximate distance to other users. You control what information appears on your profile. Your password is securely hashed and encrypted. We don\'t sell your data to third parties. You can delete your account at any time from Settings.',
+    category: 'privacy',
+    keywords: ['privacy', 'safe', 'security', 'data', 'protection', 'confidential'],
+    isActive: true
+  },
+  {
+    question: 'How do I ignore or report a user?',
+    answer: 'If someone is bothering you or violating community guidelines, go to their profile and select "Ignore" or "Report". Ignoring prevents them from messaging you and hides their posts from your feed. You can also report users or posts - reports are sent to our moderation team for review. All reports are confidential and taken seriously.',
+    category: 'privacy',
+    keywords: ['ignore', 'block', 'report', 'spam', 'harassment', 'abuse', 'moderation'],
+    isActive: true
+  },
+
+  // TECHNICAL CATEGORY (2 FAQs)
+  {
+    question: 'The app won\'t load. What should I do?',
+    answer: 'Try these troubleshooting steps: 1) Refresh the page (Ctrl+R or Cmd+R). 2) Clear your browser cache and cookies. 3) Try a different browser (we support Chrome, Firefox, Safari, Edge). 4) Check your internet connection. 5) Disable browser extensions that might block scripts. If the problem persists, contact support with your browser and device info.',
+    category: 'technical',
+    keywords: ['loading', 'broken', 'error', 'fix', 'not working', 'crash', 'troubleshooting'],
+    isActive: true
+  },
+  {
+    question: 'I can\'t send messages. Help!',
+    answer: 'If message sending isn\'t working: 1) Check that you\'re logged in and your session hasn\'t expired. 2) Refresh the page to reconnect. 3) Make sure your message isn\'t empty and is under the character limit. 4) Check if the recipient has blocked you. 5) Try logging out and back in. If the send button stays greyed out, refresh the page.',
+    category: 'technical',
+    keywords: ['message', 'send', 'chat', 'not working', 'greyed out', 'disabled', 'button'],
+    isActive: true
+  },
+
+  // GENERAL CATEGORY (1 FAQ)
+  {
+    question: 'What are the community guidelines?',
+    answer: 'Be respectful and kind to all users. No harassment, hate speech, spam, or explicit content. Use the app to make genuine connections. Don\'t share personal contact info publicly. Report users who violate these guidelines. Violations may result in warnings, temporary suspension, or permanent ban. Let\'s keep our community safe and welcoming for everyone!',
+    category: 'general',
+    keywords: ['rules', 'guidelines', 'conduct', 'behavior', 'terms', 'policy', 'community'],
+    isActive: true
+  }
+];
+
+export async function seedSupportFaqsIfEmpty(): Promise<void> {
+  try {
+    // Check if FAQs already exist
+    const existingFaqs = await storage.getAllFaqEntries();
+
+    if (existingFaqs.length > 0) {
+      console.log(`FAQ entries already seeded (${existingFaqs.length} entries found). Skipping...`);
+      return;
+    }
+
+    console.log('Seeding SupportBot FAQ entries...');
+
+    for (const faq of FAQ_ENTRIES) {
+      await storage.createFaqEntry(faq);
+    }
+
+    console.log(`✓ Successfully seeded ${FAQ_ENTRIES.length} FAQ entries`);
+  } catch (error) {
+    console.error('Error seeding FAQ entries:', error);
+    throw error;
+  }
+}
+
+// Run if called directly (but NOT when bundled by esbuild)
+// Check both isMainModule AND that we're not in a bundled environment
+const isMainModule = !process.env.GEOWHISPER_EMBEDDED && import.meta.url === `file://${process.argv[1]}`;
+const isBundled = !import.meta.url.includes('/server/');
+
+if (isMainModule && !isBundled) {
+  seedSupportFaqsIfEmpty()
+    .then(() => {
+      console.log('Seeding complete!');
+      process.exit(0);
+    })
+    .catch((error) => {
+      console.error('Seeding failed:', error);
+      process.exit(1);
+    });
+}

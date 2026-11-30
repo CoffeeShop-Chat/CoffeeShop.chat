@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#F2EBDD"></rect>
+  <rect x="720" y="0" width="480" height="630" fill="#E8DEC9"></rect>
+  <line x1="720" y1="0" x2="720" y2="630" stroke="#D1C2A4"></line>
+  
+  <text x="80" y="120" font-family="JetBrains Mono, monospace" font-size="18" letter-spacing="3" fill="#C8623B">—— ANONYMOUS CAFÉ · EST. 2026 ——</text>
+  <text x="76" y="330" font-family="Playfair Display, Georgia, serif" font-size="150" font-weight="600" fill="#221912">Pull up</text>
+  <text x="76" y="470" font-family="Playfair Display, Georgia, serif" font-size="150" font-weight="600" fill="#221912">a chair.</text>
+  <text x="80" y="540" font-family="Geist, sans-serif" font-size="26" fill="#5A4A3C">Strangers, short notes, slow talk — over a warm cup.</text>
+  
+  <g transform="translate(840,150) scale(4.6)">
+    <g stroke="#C8623B" stroke-width="2.6" stroke-linecap="round">
+      <path d="M37 33 C32 27 43 23 37 15"></path><path d="M48 33 C43 26 54 22 48 13"></path><path d="M59 33 C54 27 65 23 59 15"></path>
+    </g>
+    <ellipse cx="48" cy="42" rx="15" ry="3.4" fill="#C8623B"></ellipse>
+    <g stroke="#221912" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="48" cy="42" rx="20" ry="5"></ellipse>
+      <path d="M29 43 L33 70 Q34 75 40 75 L56 75 Q62 75 63 70 L67 43"></path>
+      <path d="M67 48 Q80 48 80 58 Q80 67 64 67"></path>
+      <path d="M26 83 L70 83"></path>
+    </g>
+  </g>
+  <text x="80" y="590" font-family="JetBrains Mono, monospace" font-size="16" letter-spacing="2" fill="#8A7867">coffeeshop.chat · no email · anonymous by default</text>
+</svg>

@@ -1,0 +1,118 @@
+import React from 'react';
+import {StyleSheet} from 'react-native';
+import {Button, Dialog, Portal, useTheme} from 'react-native-paper';
+
+interface UserActionsMenuProps {
+  visible: boolean;
+  username: string;
+  userId: string;
+  onDismiss: () => void;
+  onMessage: () => void;
+  onChallenge: () => void;
+  onRate: () => void;
+  onReport: () => void;
+  onIgnore: () => void;
+}
+
+export function UserActionsMenu({
+  visible,
+  username,
+  userId: _userId,
+  onDismiss,
+  onMessage,
+  onChallenge,
+  onRate,
+  onReport,
+  onIgnore,
+}: UserActionsMenuProps) {
+  const theme = useTheme();
+
+  return (
+    <Portal>
+      <Dialog visible={visible} onDismiss={onDismiss} style={styles.dialog}>
+        <Dialog.Title>Actions for {username}</Dialog.Title>
+        <Dialog.Content style={styles.content}>
+          {/* Message */}
+          <Button
+            mode="contained"
+            icon="message-text"
+            onPress={() => {
+              onMessage();
+              onDismiss();
+            }}
+            style={styles.button}>
+            Send Message
+          </Button>
+
+          {/* Challenge to a duel */}
+          <Button
+            mode="outlined"
+            icon="sword-cross"
+            onPress={() => {
+              onChallenge();
+              onDismiss();
+            }}
+            style={styles.button}>
+            Challenge to a duel
+          </Button>
+
+          {/* Rate */}
+          <Button
+            mode="outlined"
+            icon="star"
+            onPress={() => {
+              onRate();
+              onDismiss();
+            }}
+            style={styles.button}>
+            Rate User
+          </Button>
+
+          {/* Report */}
+          <Button
+            mode="outlined"
+            icon="flag"
+            onPress={() => {
+              onReport();
+              onDismiss();
+            }}
+            style={styles.button}
+            textColor={theme.colors.error}>
+            Report User
+          </Button>
+
+          {/* Ignore */}
+          <Button
+            mode="outlined"
+            icon="block-helper"
+            onPress={() => {
+              onIgnore();
+              onDismiss();
+            }}
+            style={styles.button}
+            textColor={theme.colors.error}>
+            Ignore User
+          </Button>
+        </Dialog.Content>
+        <Dialog.Actions>
+          <Button onPress={onDismiss}>Cancel</Button>
+        </Dialog.Actions>
+      </Dialog>
+    </Portal>
+  );
+}
+
+const styles = StyleSheet.create({
+  dialog: {
+    maxWidth: 400,
+    alignSelf: 'center',
+  },
+  content: {
+    gap: 12,
+  },
+  button: {
+    borderRadius: 8,
+  },
+});
+
+export default UserActionsMenu;

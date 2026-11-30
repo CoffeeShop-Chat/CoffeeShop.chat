@@ -1,0 +1,312 @@
+import { useState, useEffect } from 'react';
+import { useLocation } from 'wouter';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Card } from '../components/ui/card';
+import { Button } from '../components/ui/button';
+import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail } from 'lucide-react';
+import { setCsrfTokenGetter, setCsrfTokenRefresher } from '../lib/queryClient';
+import ReportQueue from '../components/admin/ReportQueue';
+import UserManagement from '../components/admin/UserManagement';
+import PostModeration from '../components/admin/PostModeration';
+import PostReportsQueue from '../components/admin/PostReportsQueue';
+import ChangePasswordModal from '../components/admin/ChangePasswordModal';
+import BugReportsQueue from '../components/admin/BugReportsQueue';
+import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
+import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
+
+export default function AdminPanel() {
+  const [location, setLocation] = useLocation();
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminEmail, setAdminEmail] = useState<string>('');
+  const [adminRole, setAdminRole] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
+  const [csrfToken, setCsrfToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    checkAdminStatus();
+  }, []);
+
+  // Add noindex meta tag to prevent search engine indexing
+  useEffect(() => {
+    const metaTag = document.createElement('meta');
+    metaTag.name = 'robots';
+    metaTag.content = 'noindex, nofollow';
+    document.head.appendChild(metaTag);
+
+    return () => {
+      // Cleanup on unmount
+      if (document.head.contains(metaTag)) {
+        document.head.removeChild(metaTag);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    // Check if password change is required via query param
+    const params = new URLSearchParams(location.split('?')[1] || '');
+    if (params.get('changePassword') === 'required') {
+      setPasswordChangeRequired(true);
+      setShowPasswordModal(true);
+    }
+  }, [location]);
+
+  // Fetch and manage admin CSRF token
+  useEffect(() => {
+    async function fetchAdminCsrfToken() {
+      try {
+        const response = await fetch('/api/admin/csrf-token', {
+          credentials: 'include',
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          setCsrfToken(data.token);
+        } else {
+          console.error('Failed to fetch admin CSRF token');
+        }
+      } catch (error) {
+        console.error('Error fetching admin CSRF token:', error);
+      }
+    }
+
+    // Only fetch token if admin is authenticated
+    if (isAdmin) {
+      fetchAdminCsrfToken();
+    }
+  }, [isAdmin]);
+
+  // Register CSRF token getter and refresh function
+  useEffect(() => {
+    if (!csrfToken) return;
+
+    // Provide token to apiRequest helper
+    setCsrfTokenGetter(() => csrfToken);
+
+    // Provide refresh function
+    const refreshToken = async () => {
+      try {
+        const response = await fetch('/api/admin/csrf-token', {
+          credentials: 'include',
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          setCsrfToken(data.token);
+          return data.token;
+        }
+      } catch (error) {
+        console.error('Error refreshing admin CSRF token:', error);
+      }
+      return null;
+    };
+
+    setCsrfTokenRefresher(refreshToken);
+
+    // Cleanup on unmount - unregister token getter
+    return () => {
+      setCsrfTokenGetter(() => null);
+      setCsrfTokenRefresher(async () => {});
+    };
+  }, [csrfToken]);
+
+  async function checkAdminStatus() {
+    try {
+      const response = await fetch('/api/admin/check-auth', {
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        setLocation('/panel-m4g7r9k/login');
+        return;
+      }
+
+      const data = await response.json();
+
+      if (!data.isAdmin) {
+        setLocation('/panel-m4g7r9k/login');
+        return;
+      }
+
+      setIsAdmin(true);
+      setAdminEmail(data.admin?.email || '');
+      setAdminRole(data.admin?.role || '');
+
+      // Check if password change is required
+      if (data.admin?.mustChangePassword) {
+        setPasswordChangeRequired(true);
+        setShowPasswordModal(true);
+      }
+    } catch (error) {
+      console.error('Admin auth check failed:', error);
+      setLocation('/panel-m4g7r9k/login');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await fetch('/api/admin/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch (error) {
+      console.error('Logout error:', error);
+    } finally {
+      setLocation('/panel-m4g7r9k/login');
+    }
+  }
+
+  function handlePasswordModalClose() {
+    if (passwordChangeRequired) {
+      // Don't allow closing if password change is required
+      return;
+    }
+    setShowPasswordModal(false);
+  }
+
+  function handlePasswordChanged() {
+    setPasswordChangeRequired(false);
+    setShowPasswordModal(false);
+    // Refresh admin status
+    checkAdminStatus();
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <Shield className="w-10 h-10 mx-auto mb-4 text-primary animate-pulse" />
+          <p className="font-mono text-sm uppercase tracking-cap text-muted-foreground">Verifying admin access…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return null;
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      {/* Header */}
+      <div className="border-b border-border bg-card">
+        <div className="container mx-auto px-4 py-5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="grid h-11 w-11 flex-none place-items-center rounded-xl bg-secondary font-display text-xl text-secondary-foreground">c</span>
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-eyebrow text-crema-text">—— staff entrance ——</div>
+                <h1 className="font-display text-3xl leading-none">Mind the room.</h1>
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                  {adminEmail} · {adminRole === 'super_admin' ? 'super admin' : 'moderator'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowPasswordModal(true)}
+              >
+                <Key className="w-4 h-4 mr-2" />
+                Change Password
+              </Button>
+              <Button variant="outline" onClick={handleLogout}>
+                <LogOut className="w-4 h-4 mr-2" />
+                Logout
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Change Password Modal */}
+      <ChangePasswordModal
+        open={showPasswordModal}
+        onClose={handlePasswordModalClose}
+        required={passwordChangeRequired}
+      />
+
+      {/* Main Content */}
+      <div className="container mx-auto px-4 py-8">
+        <Tabs defaultValue="reports" className="w-full">
+          <TabsList className="grid w-full grid-cols-7 mb-8">
+            <TabsTrigger value="reports" className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4" />
+              User Reports
+            </TabsTrigger>
+            <TabsTrigger value="post-reports" className="flex items-center gap-2">
+              <Flag className="w-4 h-4" />
+              Post Reports
+            </TabsTrigger>
+            <TabsTrigger value="bugs" className="flex items-center gap-2">
+              <Bug className="w-4 h-4" />
+              Bug Reports
+            </TabsTrigger>
+            <TabsTrigger value="features" className="flex items-center gap-2">
+              <Lightbulb className="w-4 h-4" />
+              Features
+            </TabsTrigger>
+            <TabsTrigger value="users" className="flex items-center gap-2">
+              <Users className="w-4 h-4" />
+              Users
+            </TabsTrigger>
+            <TabsTrigger value="posts" className="flex items-center gap-2">
+              <FileText className="w-4 h-4" />
+              Posts
+            </TabsTrigger>
+            <TabsTrigger value="invites" className="flex items-center gap-2">
+              <Mail className="w-4 h-4" />
+              Invites
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="reports">
+            <Card className="p-6">
+              <ReportQueue />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="post-reports">
+            <Card className="p-6">
+              <PostReportsQueue />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="bugs">
+            <Card className="p-6">
+              <BugReportsQueue />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="features">
+            <Card className="p-6">
+              <FeatureRequestsQueue />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="users">
+            <Card className="p-6">
+              <UserManagement />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="posts">
+            <Card className="p-6">
+              <PostModeration />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="invites">
+            <Card className="p-6">
+              <InviteRequestsQueue />
+            </Card>
+          </TabsContent>
+        </Tabs>
+      </div>
+    </div>
+  );
+}

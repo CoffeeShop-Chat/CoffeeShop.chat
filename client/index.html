@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    
+    <!-- SEO Meta Tags -->
+    <title>Coffee Shop - Anonymous Location-Based Chat & Social Discovery</title>
+    <meta name="description" content="Connect anonymously with people nearby. Share interests, chat in real-time, and discover local conversations. No registration required. Join Coffee Shop today." />
+    <meta name="keywords" content="anonymous chat, location-based chat, local social, nearby people, anonymous social network, real-time messaging" />
+    <meta name="author" content="Coffee Shop" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://coffeeshop.chat/" />
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://coffeeshop.chat/" />
+    <meta property="og:title" content="Coffee Shop - Anonymous Location-Based Chat" />
+    <meta property="og:description" content="Connect anonymously with people nearby. Share interests, chat in real-time, and discover local conversations." />
+    <meta property="og:image" content="https://coffeeshop.chat/assets/og-card.png" />
+    <meta property="og:site_name" content="Coffee Shop" />
+    
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://coffeeshop.chat/" />
+    <meta name="twitter:title" content="Coffee Shop - Anonymous Location-Based Chat" />
+    <meta name="twitter:description" content="Connect anonymously with people nearby. Share interests, chat in real-time, and discover local conversations." />
+    <meta name="twitter:image" content="https://coffeeshop.chat/assets/og-card.png" />
+    
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    
+    <!-- DNS Prefetch for external resources -->
+    <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
+    
+    <!-- Preconnect to critical origins -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
+
+    <!-- Café Quotidien type system: Bricolage Grotesque (display), Geist (body), JetBrains Mono (utility) -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    
+    <!-- Defer Google Analytics to after page load -->
+    <script>
+      window.addEventListener('load', function() {
+        window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
+        if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+          var script = document.createElement('script');
+          script.async = true;
+          script.src = 'https://www.googletagmanager.com/gtag/js?id=' + window.GA4_MEASUREMENT_ID;
+          document.head.appendChild(script);
+
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          window.gtag = gtag;
+          gtag('js', new Date());
+          gtag('config', window.GA4_MEASUREMENT_ID, {
+            send_page_view: false
+          });
+        }
+      });
+    </script>
+  </body>
+</html>

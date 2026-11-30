@@ -1,0 +1,330 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Café Quotidien theme — warm paper, espresso ink, terracotta "crema" accent.
+   Values are bare HSL triplets (H S% L%) so Tailwind's `<alpha-value>` opacity
+   modifiers (e.g. bg-primary/10) work. Consume as hsl(var(--token)).
+   ───────────────────────────────────────────────────────────────────────── */
+:root {
+  --background: 40 45% 91%;
+  --foreground: 26 31% 10%;
+  --muted: 40 36% 78%;
+  --muted-foreground: 28 20% 29%;
+  --popover: 40 45% 91%;
+  --popover-foreground: 26 31% 10%;
+  --card: 41 40% 85%;
+  --card-foreground: 26 31% 10%;
+  --border: 40 33% 73%;
+  --input: 40 33% 73%;
+  --primary: 17 56% 51%;
+  --primary-foreground: 32 100% 97%;
+  --secondary: 26 31% 10%;
+  --secondary-foreground: 32 100% 97%;
+  --accent: 23 61% 86%;
+  --accent-foreground: 16 60% 36%;      /* a11y: 4.98:1 on --accent (was 16 59% 40% / 4.28) */
+  --destructive: 7 59% 44%;
+  --destructive-foreground: 32 100% 97%;
+  --ring: 17 56% 51%;
+  --radius: 0.75rem;
+  --success: 86 37% 35%;
+  --error: 7 59% 44%;
+  --warn: 36 62% 48%;
+  --warn-text: 34 65% 34%;              /* a11y: small warn text on paper, 4.68:1 (--warn is fill/large only) */
+  --crema-deep: 16 59% 40%;
+  --crema-text: 16 60% 38%;             /* a11y: small terracotta text on paper, 5.37:1 (--primary is fill/large only) */
+  --paper-grain: 40 45% 91%;
+  --chart-1: 17 56% 51%;
+  --chart-2: 53 17% 42%;
+  --chart-3: 86 37% 35%;
+  --chart-4: 36 62% 48%;
+  --chart-5: 216 21% 45%;
+  --sidebar-background: 41 40% 85%;
+  --sidebar-foreground: 28 20% 29%;
+  --sidebar-primary: 17 56% 51%;
+  --sidebar-primary-foreground: 32 100% 97%;
+  --sidebar-accent: 40 45% 91%;
+  --sidebar-accent-foreground: 26 31% 10%;
+  --sidebar-border: 40 33% 73%;
+  --sidebar-ring: 17 56% 51%;
+}
+
+.dark {
+  --background: 27 27% 8%;
+  --foreground: 39 49% 88%;
+  --muted: 29 30% 14%;
+  --muted-foreground: 36 25% 66%;
+  --popover: 27 27% 8%;
+  --popover-foreground: 39 49% 88%;
+  --card: 26 29% 11%;
+  --card-foreground: 39 49% 88%;
+  --border: 30 29% 18%;
+  --input: 30 29% 18%;
+  --primary: 18 73% 60%;
+  --primary-foreground: 27 27% 8%;
+  --secondary: 39 49% 88%;
+  --secondary-foreground: 27 27% 8%;
+  --accent: 21 42% 16%;
+  --accent-foreground: 18 73% 60%;
+  --destructive: 8 64% 58%;
+  --destructive-foreground: 27 27% 8%;
+  --ring: 18 73% 60%;
+  --radius: 0.75rem;
+  --success: 87 31% 51%;
+  --error: 8 64% 58%;
+  --warn: 38 71% 59%;
+  --warn-text: 38 71% 59%;             /* a11y: dark warn text already passes (~8.9:1) */
+  --crema-deep: 18 60% 48%;
+  --crema-text: 18 73% 60%;            /* a11y: dark terracotta text already passes (6.27:1) */
+  --paper-grain: 27 27% 8%;
+  --chart-1: 18 73% 60%;
+  --chart-2: 51 16% 54%;
+  --chart-3: 87 31% 51%;
+  --chart-4: 38 71% 59%;
+  --chart-5: 215 23% 59%;
+  --sidebar-background: 26 29% 11%;
+  --sidebar-foreground: 36 25% 66%;
+  --sidebar-primary: 18 73% 60%;
+  --sidebar-primary-foreground: 27 27% 8%;
+  --sidebar-accent: 27 27% 8%;
+  --sidebar-accent-foreground: 39 49% 88%;
+  --sidebar-border: 30 29% 18%;
+  --sidebar-ring: 18 73% 60%;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply font-sans antialiased text-foreground;
+    background: hsl(var(--background));
+    min-height: 100vh;
+  }
+
+  .dark body {
+    background: hsl(var(--background));
+  }
+
+  /* Keyboard focus indicators for accessibility */
+  *:focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px hsla(var(--primary) / 0.1);
+  }
+
+  .dark *:focus-visible,
+  .dark button:focus-visible,
+  .dark a:focus-visible,
+  .dark input:focus-visible,
+  .dark textarea:focus-visible,
+  .dark select:focus-visible {
+    outline-color: hsl(var(--primary));
+    box-shadow: 0 0 0 4px hsla(var(--primary) / 0.2);
+  }
+}
+
+/* Custom styles for coffeeshop chat app — token-driven (Café Quotidien) */
+.username-gradient {
+  background: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--crema-deep)));
+}
+
+.location-indicator {
+  color: hsl(var(--primary));
+}
+
+.message-bubble-sent {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.message-bubble-received {
+  background: hsl(var(--card));
+  color: hsl(var(--card-foreground));
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.05);
+}
+
+.dark .message-bubble-received {
+  background: hsl(var(--card));
+  color: hsl(var(--card-foreground));
+  border: 1px solid hsl(var(--border));
+}
+
+.interest-bubble {
+  transition: all 0.3s ease-in-out;
+}
+
+.interest-bubble:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px hsl(var(--primary) / 0.25);
+}
+
+.active-indicator {
+  background: hsl(var(--success));
+}
+
+.typing-indicator {
+  animation: typing 1.4s infinite ease-in-out;
+}
+
+@keyframes typing {
+  0%, 60%, 100% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  30% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+}
+
+.slider {
+  appearance: none;
+  background: hsl(var(--muted));
+  border: 2px solid hsl(var(--primary));
+  border-radius: 8px;
+  height: 8px;
+}
+
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: hsl(var(--primary));
+  cursor: pointer;
+  border: 2px solid hsl(var(--crema-deep));
+  box-shadow: 0 2px 6px hsl(var(--primary) / 0.3);
+}
+
+.slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: hsl(var(--primary));
+  cursor: pointer;
+  border: 2px solid hsl(var(--crema-deep));
+  box-shadow: 0 2px 6px hsl(var(--primary) / 0.3);
+}
+
+/* Coffee shop specific classes — token-driven (Café Quotidien) */
+.coffee-gradient {
+  background: hsl(var(--background));
+}
+
+.dark .coffee-gradient {
+  background: hsl(var(--background));
+}
+
+.username-coffee {
+  color: hsl(var(--foreground)) !important;
+  -webkit-text-fill-color: hsl(var(--foreground));
+}
+
+.dark .username-coffee {
+  color: hsl(var(--muted-foreground)) !important;
+  -webkit-text-fill-color: hsl(var(--muted-foreground));
+}
+
+/* Better contrast for outline buttons */
+.coffee-outline-button {
+  color: hsl(var(--foreground)) !important;
+  border-color: hsl(var(--border)) !important;
+  background-color: hsl(var(--card)) !important;
+}
+
+.coffee-outline-button:hover {
+  background-color: hsl(var(--accent)) !important;
+  color: hsl(var(--accent-foreground)) !important;
+  border-color: hsl(var(--accent)) !important;
+}
+
+.dark .coffee-outline-button {
+  color: hsl(var(--foreground)) !important;
+  border-color: hsl(var(--border)) !important;
+  background-color: hsl(var(--card)) !important;
+}
+
+.dark .coffee-outline-button:hover {
+  background-color: hsl(var(--accent)) !important;
+  color: hsl(var(--accent-foreground)) !important;
+  border-color: hsl(var(--accent)) !important;
+}
+
+/* Terms of Service text color */
+.terms-text {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.dark .terms-text {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.coffee-card {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  backdrop-filter: blur(10px);
+}
+
+.dark .coffee-card {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+}
+
+.coffee-button {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  transition: all 0.3s ease;
+}
+
+.coffee-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px hsl(var(--primary) / 0.4);
+  background: hsl(var(--crema-deep));
+}
+
+.dark .coffee-button {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.dark .coffee-button:hover {
+  box-shadow: 0 6px 20px hsl(var(--primary) / 0.4);
+  background: hsl(var(--crema-deep));
+}
+
+/* Coffee-cup logo (CoffeeMark) — animated steam wisps, staggered 0/0.5/1s */
+.cs-cup .cup-steam path {
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cs-cup .cup-steam path {
+    animation: cs-rise 3.4s ease-in-out infinite;
+  }
+  .cs-cup .cup-steam path:nth-child(1) { animation-delay: 0s; }
+  .cs-cup .cup-steam path:nth-child(2) { animation-delay: 0.5s; }
+  .cs-cup .cup-steam path:nth-child(3) { animation-delay: 1s; }
+  @keyframes cs-rise {
+    0%   { opacity: 0;    transform: translateY(4px) scaleY(0.82); }
+    35%  { opacity: 0.9; }
+    70%  { opacity: 0.55; }
+    100% { opacity: 0;    transform: translateY(-5px) scaleY(1.12); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-cup .cup-steam path { animation: none; opacity: 0.6; }
+}

@@ -1,0 +1,170 @@
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { StampAvatar } from '@/components/ui/StampAvatar';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Trash2, MoreHorizontal, UserX, Flag, MessageCircle } from 'lucide-react';
+import { CommentsList } from '@/components/comments/CommentsList';
+import { CommentInput } from '@/components/comments/CommentInput';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
+import type { PostWithAuthor, User, PostCommentWithAuthor } from '@shared/schema';
+import type { UseMutationResult } from '@tanstack/react-query';
+
+interface PostItemProps {
+  post: PostWithAuthor;
+  currentUser: User;
+  deletePostMutation: UseMutationResult<any, Error, string, unknown>;
+  onUserClick: (userId: string, username: string) => void;
+  onIgnoreUser: (userId: string) => void;
+  onReportPost: (postId: string) => void;
+}
+
+export function PostItem({ post, currentUser, deletePostMutation, onUserClick, onIgnoreUser, onReportPost }: PostItemProps) {
+  const [showComments, setShowComments] = useState(false);
+  const queryClient = useQueryClient();
+
+  const formatTimeAgo = (date: Date) => {
+    const now = new Date();
+    const diffInSeconds = Math.floor((now.getTime() - new Date(date).getTime()) / 1000);
+
+    if (diffInSeconds < 60) return `${diffInSeconds}s ago`;
+    if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+    if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+    return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  };
+
+  // Fetch comments for this post
+  const { data: comments = [] } = useQuery<PostCommentWithAuthor[]>({
+    queryKey: ['comments', post.id],
+    queryFn: async () => {
+      const response = await apiClient.get(`/api/posts/${post.id}/comments`);
+      return response.data;
+    },
+    enabled: showComments, // Only fetch when comments are shown
+  });
+
+  // Create comment mutation
+  const createCommentMutation = useMutation({
+    mutationFn: async ({ postId, content }: { postId: string; content: string }) => {
+      const response = await apiClient.post(`/api/posts/${postId}/comments`, { content });
+      return response.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
+    },
+  });
+
+  // Delete comment mutation
+  const deleteCommentMutation = useMutation({
+    mutationFn: async (commentId: string) => {
+      await apiClient.delete(`/api/posts/${post.id}/comments/${commentId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
+    },
+  });
+
+  const commentCount = post.commentCount || 0;
+
+  return (
+    <article className="rounded-xl border border-border bg-card p-4 shadow-paper-1" data-testid={`post-item-${post.id}`}>
+      <header className="mb-2.5 flex items-center gap-3">
+        <StampAvatar seed={post.author.username} size="sm" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <button
+              type="button"
+              className="truncate font-display text-lg leading-none text-foreground hover:underline"
+              onClick={() => onUserClick(post.author.id, post.author.username)}
+              data-testid={`link-user-${post.author.id}`}
+            >
+              {post.author.username}
+            </button>
+            <span className="font-mono text-[10.5px] text-muted-foreground" data-testid={`text-time-${post.id}`}>
+              · {formatTimeAgo(post.createdAt!)}
+            </span>
+          </div>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              aria-label="Post options"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 flex-none text-muted-foreground hover:text-foreground"
+              data-testid={`button-post-menu-${post.id}`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {post.author.id !== currentUser?.id && (
+              <>
+                <DropdownMenuItem
+                  onClick={() => onIgnoreUser(post.author.id)}
+                  data-testid={`menu-ignore-user-${post.author.id}`}
+                >
+                  <UserX className="w-4 h-4 mr-2" />
+                  Ignore this user
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => onReportPost(post.id)}
+                  data-testid={`menu-report-post-${post.id}`}
+                >
+                  <Flag className="w-4 h-4 mr-2" />
+                  Report this post
+                </DropdownMenuItem>
+              </>
+            )}
+            {post.author.id === currentUser?.id && (
+              <DropdownMenuItem
+                onClick={() => deletePostMutation.mutate(post.id)}
+                disabled={deletePostMutation.isPending}
+                className="text-destructive focus:text-destructive"
+                data-testid={`menu-delete-post-${post.id}`}
+              >
+                <Trash2 className="w-4 h-4 mr-2" />
+                Delete post
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
+      <p className="whitespace-pre-wrap break-words text-[15.5px] leading-relaxed text-foreground" data-testid={`text-post-content-${post.id}`}>{post.content}</p>
+
+      {/* Comments Section */}
+      <div className="mt-3 flex items-center gap-2.5 border-t border-dashed border-border pt-2.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-auto gap-1.5 rounded-stamp px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground hover:text-foreground"
+          onClick={() => setShowComments(!showComments)}
+          data-testid={`button-toggle-comments-${post.id}`}
+        >
+          <MessageCircle className="h-3 w-3" />
+          {commentCount === 0 ? 'Reply' : `${commentCount} ${commentCount === 1 ? 'reply' : 'replies'}`}
+        </Button>
+      </div>
+
+      {showComments && (
+          <div className="mt-3 space-y-3">
+            <CommentsList
+              comments={comments}
+              currentUser={currentUser}
+              deleteCommentMutation={deleteCommentMutation}
+              onUserClick={onUserClick}
+            />
+            <CommentInput
+              postId={post.id}
+              createCommentMutation={createCommentMutation}
+            />
+          </div>
+        )}
+    </article>
+  );
+}

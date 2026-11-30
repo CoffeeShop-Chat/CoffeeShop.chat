@@ -1,0 +1,126 @@
+import { Switch, Route, useLocation } from "wouter";
+import { useEffect } from "react";
+import { queryClient, setCsrfTokenGetter, setSessionExpiredHandler, setCsrfTokenRefresher } from "./lib/queryClient";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "@/components/ui/toaster";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { UserProvider, useUser } from "@/contexts/UserContext";
+import { WebSocketProvider } from "@/contexts/WebSocketContext";
+import { ThemeProvider } from "@/contexts/ThemeContext";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { OfflineBanner } from "@/components/OfflineBanner";
+import { trackPageView } from "@/lib/analytics";
+import { enableWebPush } from "@/lib/webPush";
+import { getNotificationSettings } from "@/lib/notificationSound";
+import Home from "@/pages/home";
+import Terms from "@/pages/terms";
+import Privacy from "@/pages/privacy";
+import ChildSafety from "@/pages/child-safety";
+import About from "@/pages/about";
+import AdminPanel from "@/pages/admin";
+import AdminLogin from "@/pages/adminLogin";
+import AdminPasswordResetRequest from "@/pages/adminPasswordResetRequest";
+import AdminPasswordResetForm from "@/pages/adminPasswordResetForm";
+import VerifyEmail from "@/pages/verifyEmail";
+import MagicLink from "@/pages/magicLink";
+import PasswordReset from "@/pages/passwordReset";
+import Friends from "@/pages/friends";
+import NotFound from "@/pages/not-found";
+
+// Duels now lives as a tab inside the app (Home #duels). Redirect any direct
+// /duels URL onto the tab so there's a single Duels surface (with the tab bar).
+function DuelsRedirect() {
+  useEffect(() => { window.location.replace('/#duels'); }, []);
+  return null;
+}
+
+// Component to setup CSRF token getter and session expiration handler
+function CsrfTokenSetup({ children }: { children: React.ReactNode }) {
+  const { csrfToken, logout, refreshCsrfToken, isAuthenticated } = useUser();
+
+  useEffect(() => {
+    // Provide CSRF token getter to the API client
+    setCsrfTokenGetter(() => csrfToken);
+    
+    // Setup session expiration handler
+    setSessionExpiredHandler(() => {
+      console.warn('Session expired detected, logging out...');
+      logout();
+    });
+    
+    // Setup CSRF token refresher
+    setCsrfTokenRefresher(refreshCsrfToken);
+  }, [csrfToken, logout, refreshCsrfToken]);
+
+  // When signed in and previously opted in, refresh/re-register the web push token
+  // (idempotent server-side; catches a rotated FCM token). No-op if web push is off.
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      getNotificationSettings().pushEnabled &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
+    ) {
+      void enableWebPush();
+    }
+  }, [isAuthenticated]);
+
+  return <>{children}</>;
+}
+
+function Router() {
+  const [location] = useLocation();
+
+  // Track page views on route changes
+  useEffect(() => {
+    trackPageView({
+      page_path: location,
+      page_location: window.location.href,
+      page_title: document.title,
+    });
+  }, [location]);
+
+  return (
+    <Switch>
+      <Route path="/" component={Home} />
+      <Route path="/terms" component={Terms} />
+      <Route path="/privacy" component={Privacy} />
+      <Route path="/child-safety" component={ChildSafety} />
+      <Route path="/about" component={About} />
+      <Route path="/verify-email/:token" component={VerifyEmail} />
+      <Route path="/magic-link/:token" component={MagicLink} />
+      <Route path="/password-reset/:token" component={PasswordReset} />
+      <Route path="/panel-m4g7r9k/login" component={AdminLogin} />
+      <Route path="/panel-m4g7r9k/reset-password/:token" component={AdminPasswordResetForm} />
+      <Route path="/panel-m4g7r9k/reset-password" component={AdminPasswordResetRequest} />
+      <Route path="/panel-m4g7r9k" component={AdminPanel} />
+      <Route path="/duels" component={DuelsRedirect} />
+      <Route path="/friends" component={Friends} />
+      <Route component={NotFound} />
+    </Switch>
+  );
+}
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <ErrorBoundary>
+          <TooltipProvider>
+            <UserProvider>
+              <CsrfTokenSetup>
+                <WebSocketProvider>
+                  <OfflineBanner />
+                  <Toaster />
+                  <Router />
+                </WebSocketProvider>
+              </CsrfTokenSetup>
+            </UserProvider>
+          </TooltipProvider>
+        </ErrorBoundary>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

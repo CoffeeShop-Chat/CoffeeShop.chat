@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="cupGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#8b9d83;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#6b5d52;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Rounded square background -->
+  <rect x="0" y="0" width="64" height="64" rx="12" ry="12" fill="#f5f3ef"/>
+  
+  <!-- Steam wisps -->
+  <path d="M 24 16 Q 24 12 26 10" stroke="#8b9d83" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.6"/>
+  <path d="M 32 14 Q 32 9 34 7" stroke="#8b9d83" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 40 16 Q 40 12 38 10" stroke="#8b9d83" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.6"/>
+  
+  <!-- Coffee cup -->
+  <path d="M 18 24 L 20 44 Q 20 48 24 48 L 40 48 Q 44 48 44 44 L 46 24 Z" fill="url(#cupGradient)"/>
+  
+  <!-- Cup handle -->
+  <path d="M 46 28 Q 52 28 52 34 Q 52 40 46 40" stroke="url(#cupGradient)" stroke-width="3" fill="none" stroke-linecap="round"/>
+  
+  <!-- Coffee surface -->
+  <ellipse cx="32" cy="24" rx="14" ry="3" fill="#5d4a3a"/>
+</svg>

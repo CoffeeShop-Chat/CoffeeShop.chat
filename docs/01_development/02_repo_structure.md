@@ -1,0 +1,321 @@
+# Repository Structure
+
+GeoWhisper is a Node.js monorepo. The server and the React web client share a single `package.json` at the root. The React Native mobile app lives in `mobile/` with its own `package.json`. Shared TypeScript types are published from `shared/`.
+
+```
+GeoWhisper/
+├── client/               # React / Vite web client
+├── server/               # Express backend (Node.js)
+├── shared/               # Code shared between client and server
+├── mobile/               # React Native mobile app
+├── tests/                # Vitest unit + integration tests + helpers
+├── migrations/           # Active Drizzle SQL migration files
+├── db/                   # Legacy SQL files (not used by drizzle-kit)
+├── scripts/              # Standalone Node utility + ops shell scripts
+├── docs/                 # This documentation tree
+├── .github/workflows/    # CI (ci.yml — build-test job)
+├── package.json          # Root — web dependencies + npm scripts
+├── tailwind.config.ts    # Tailwind v3 config with custom palette tokens
+├── vite.config.ts        # Vite config (client build + dev server)
+├── vitest.config.ts      # Vitest test runner config
+├── eslint.config.js      # ESLint flat config (web/server lint)
+├── drizzle.config.ts     # Drizzle Kit config pointing to shared/schema.ts
+├── Dockerfile            # Production container image
+├── docker-compose.yml    # App + PostgreSQL for local/containerised runs
+├── .dockerignore         # Build-context exclusions for Docker
+└── tsconfig.json         # Root TypeScript config
+```
+
+---
+
+## `client/`
+
+The Vite + React web application.
+
+```
+client/
+├── index.html            # Vite entry HTML; CSP nonce injection in production
+├── public/               # Static assets served as-is (incl. PRIVACY.md, TOS.md)
+│                         #   assets/ — Café Quotidien brand marks: icons/ (logo-cup, saucer, city-globe, local-rings, constellation), logo-cup-light/dark.svg, og-card.svg + og-card.png (1200×630 social card; referenced by index.html og:image)
+└── src/
+    ├── App.tsx            # Root component: providers + Wouter routes
+    ├── main.tsx           # ReactDOM.createRoot entry point
+    ├── index.css          # Tailwind directives + CSS custom properties (design tokens)
+    ├── contexts/          # React contexts: UserContext, WebSocketContext, ThemeContext
+    ├── pages/             # Top-level route components (home, admin, privacy, auth callbacks, …)
+                           #   duels.tsx — Trivia Duels surface (hub, finding, gameplay, waiting, results, expired, save-rank)
+                           #   friends.tsx — Friends surface (list / requests tabs, empty states; no location or presence)
+    ├── components/        # Feature component groups (auth, chat, feed, admin, …)
+                           #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
+                           #     approve/deny/delete actions), wired in pages/admin.tsx
+                           #   onboarding/InviteCard.tsx — invite-code input + validate + "Request an invitation" branch
+                           #     (email + optional message + 18+ attestation, posts to POST /api/invite/request); the
+                           #     reusable middle extracted from InviteStep.tsx (now a thin full-screen wrapper around it,
+                           #     used by OnboardingFlow's fallback invite step). LandingPage.tsx mounts InviteCard
+                           #     directly (fail-closed GET /api/invite/required check) in the profile form's place
+                           #     until a code validates, with an "INVITE ONLY" eyebrow in the marketing header; the
+                           #     validated code threads through home.tsx into OnboardingFlow, which then skips its
+                           #     own invite step.
+                           #   ui/ — shadcn primitives + brand marks: CoffeeMark.tsx (line-art cup + animated steam, on the landing/onboarding brand block), StampAvatar
+                           #   duels/ — StampAvatar, CountdownRing, VersusBlock (duel-screen primitives)
+                           #   friends/ — AddFriend.tsx (4-state inline add-friend affordance, status-driven)
+                           #   badges/ — BadgeChip.tsx (inline chip, active-users/chat-header/friend rows),
+                           #     BadgeProgress.tsx (own-progress cards; mounted in ActiveUsersTab, ChatWindow,
+                           #     user-action-dialog, ProfileTab)
+                           #   beans/ — atoms.tsx (BeanGlyph + shared Café Quotidien primitives)
+                           #   chat/voiceNote/ — VoiceNoteComposerButton.tsx (mic affordance + sender-state feedback),
+                           #     IncomingVoiceNoteBanner.tsx (app-wide accept/decline banner + receiver hook),
+                           #     VoiceNoteMarker.tsx (thread outcome bubble — accepted/declined/missed)
+    ├── hooks/             # Custom React hooks
+                           #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
+                           #     session + state machine + WebSocket signaling; one hook per open conversation
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers
+                           #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
+                           #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
+                           #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers
+                           #   voiceNote/ — recorder.ts (MediaRecorder wrapper; injectable deps),
+                           #     webrtcVoice.ts (RTCPeerConnection + RTCDataChannel blob transfer; injectable peer factory),
+                           #     voiceNoteMachine.ts (pure sender + receiver reducers; no browser/React deps)
+```
+
+See [Frontend](./04_frontend.md) for a full breakdown of pages, components, and contexts.
+
+---
+
+## `server/`
+
+The Express API and WebSocket server. All files are TypeScript; `tsx` is used as the dev runtime and `esbuild` for production bundling.
+
+```
+server/
+├── index.ts              # Thin bootstrap: imports ./instrument, builds the app via createApp(), starts listener + bots + intervals, graceful shutdown
+├── app.ts                # createApp() factory — builds the Express app (middleware + routes) without starting the listener (importable by tests)
+├── instrument.ts         # Sentry init (env-gated by SENTRY_DSN); imported first by index.ts
+├── routes.ts             # ~60 REST endpoints + /ws WebSocket handler
+├── adminRoutes.ts        # Admin-only REST endpoints (reports, users, content, trivia)
+├── adminAuth.ts          # requireAdmin middleware (admin session validation)
+├── storage.ts            # DatabaseStorage class — all data-access logic via Drizzle ORM
+├── db.ts                 # Database connection (auto-detects Neon vs standard pg)
+├── security.ts           # Rate limiters, CSRF, sanitization, IP helpers, ban check
+├── logger.ts             # Winston-based logger + security event logging
+├── emailService.ts       # Nodemailer / Resend transactional email
+├── matchService.ts       # Interest-based user scoring algorithm
+├── notificationService.ts# Firebase Admin SDK — FCM push notifications
+├── passwordUtils.ts      # bcrypt hashing, password strength validation
+├── ipPseudonymization.ts # GDPR-compliant IP hashing middleware
+├── loadEnv.ts            # Loads .env before any module is imported
+├── initializeTriviabot.ts# Seeds and warms the TriviaBot bot user on startup
+├── initializeSupportbot.ts# Seeds and warms the SupportBot bot user on startup
+├── initializeDuelBot.ts  # Seeds the rating-neutral DuelBot used as async fallback opponent
+├── duelConfig.ts         # Tunable duel constants (question count, timer, scoring weights, etc.)
+├── duelScoring.ts        # Speed-weighted point calculation for duel answers
+├── glickoRating.ts       # Glicko-2 rating algorithm wrapper
+├── duelEngine.ts         # Duel lifecycle orchestration (create, answer, complete, expire)
+├── duelMatchmaking.ts    # Human-first matchmaking with async bot fallback
+├── duelRoutes.ts         # Duel REST endpoints (mounted at /api/duels and /api/me/stats)
+├── duelWebSocket.ts      # WebSocket handlers for duelGetQuestion and duelAnswer events
+├── friendRoutes.ts       # Friends endpoints (mounted at /api/friends): mutual-consent request/accept/decline/list/status; sanitizeFriendUser strips location + presence
+├── inviteCodes.ts        # Closed-beta invite-code gate: isInviteGateEnabled(), generateCode/normalizeCode/formatCode, atomic claim
+├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
+├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
+├── badgeConfig.ts        # Env-tunable badge thresholds: BADGE_MIN_ANSWERS/BADGE_MIN_ACCURACY/BADGE_ACTIVE_WINDOW_DAYS
+├── badgeRoutes.ts        # GET /api/me/badges — own-progress endpoint (per-category answers/accuracy/state)
+├── appAttestVerifier.ts  # iOS App Attest assertion verifier (Phase 2c) behind the composite seam: key→user binding, ECDSA over SHA-256(nonce), signCount rollback
+├── appleAppAttest.ts     # Live-Apple glue: attestation cert-chain verify via node-app-attest + in-house assertion verify; get/setAppAttestConfig route-config singleton
+├── iosAttestationRoutes.ts # iOS App Attest endpoints: POST /api/attestation/ios/challenge + /register (auth+CSRF+rate-limited)
+├── voiceNoteWebSocket.ts # P2P voice-note signaling relay + outcome marker writer
+│                         #   (relays SDP/ICE between peers; no audio; deps injected for tests)
+├── voiceNoteIce.ts       # parseIceServers(): parses VOICE_ICE_SERVERS env → RTCIceServer[];
+│                         #   STUN-only default; fail-soft on malformed JSON
+├── triviaGameEngine.ts   # Trivia question selection, answer parsing, scoring
+├── triviaConfig.ts       # Shared trivia constants (min-per-cell threshold, status enums, etc.)
+├── triviaDeduplication.ts# Deduplication logic for trivia imports
+├── seedTriviaQuestions.ts # One-shot seed script (npm run seed:trivia)
+├── fetchTriviaFromAPI.ts  # Fetches trivia from Open Trivia DB (npm run fetch:trivia)
+├── fetchTriviaFromTheTriviaAPI.ts # Fetches all The Trivia API categories (npm run fetch:thetriviaapi)
+├── triviaImportStats.ts   # Prints trivia DB statistics (npm run trivia:stats)
+├── seedSupportFaqs.ts     # Seeds SupportBot FAQ entries
+├── moderationNotices.ts   # SupportBot moderation notices — warn/restrict DMs; DI-initialized from routes
+├── migrations/            # Idempotent, advisory-lock-guarded schema touch-ups run at startup
+│                          #   (self-heal what db:push can't apply cleanly on a populated DB; no-op once applied)
+│   ├── renameUserRatingsConstraints.ts # In-place RENAME of the two user_ratings unique constraints
+│   ├── addModerationSchema.ts          # Adds user_reports.context_type + report_evidence + moderation_actions
+│   │                                   #   (FK-less report_evidence; SET NULL report_id/created_by on moderation_actions)
+│   └── backfillCategoryStats.ts        # Creates user_category_stats (trivia badges) + one-time backfill from
+│                                       #   historical duel_answers when the table is empty
+└── ai/                    # AI question-generation pipeline (local developer tool; not deployed)
+    ├── questionProvider.ts   # QuestionProvider abstraction + metered-API hook for future server-side swap
+    ├── jsonExtract.ts        # Extracts + repairs JSON from freeform CLI output
+    ├── structuralChecks.ts   # Validates candidate question shape before scoring
+    ├── classify.ts           # Classifies candidate questions by confidence tier
+    ├── cliProviders.ts       # Claude CLI + Codex CLI providers with injectable runner (testable)
+    └── generateBatch.ts      # Orchestrator: drive both models, cross-verify, tier results, write batch JSON
+```
+
+See [Backend](./03_backend.md) and [API and WebSocket](./06_api_and_websocket.md) for deeper coverage.
+
+---
+
+## `shared/`
+
+TypeScript code imported by both `client/` and `server/` (and `mobile/`). The `tsconfig.json` path alias `@shared/*` resolves here.
+
+```
+shared/
+├── schema.ts         # Drizzle ORM table definitions, Zod schemas, and domain constants
+│                     # (INTERESTS, AGE_RANGES, GENDERS, BANGLADESH_DISTRICTS,
+│                     #  CITY_COORDINATES, and all insert/select types)
+├── avatarUtils.ts    # Deterministic DiceBear avatar URL generator
+├── matchConfig.ts    # Scoring weights for the interest-match algorithm
+└── voiceNote.ts      # P2P voice-note shared contract: VOICE_NOTE_WS signal type names,
+                      #   VOICE_NOTE_MESSAGE_TYPE, VoiceNoteOutcome, and all WS payload
+                      #   shapes (imported by both client and server; no audio flows here)
+```
+
+---
+
+## `mobile/`
+
+A bare React Native 0.82.1 app (not Expo). Its own `node_modules`, `package.json`, and build configs are fully isolated from the root.
+
+```
+mobile/
+├── package.json      # RN 0.82.1, @react-native-firebase/*, React Navigation, etc.
+├── app.json          # { name: "CoffeeShopMobile", displayName: "CoffeeShopMobile" }
+├── android/          # Android project files (Gradle, google-services.json goes here)
+├── ios/              # iOS project files (CocoaPods)
+├── assets/fonts/     # Bundled OFL font assets (Bricolage Grotesque SemiBold, Geist Regular+Medium,
+│                     #   JetBrains Mono Regular) — sources + licenses in OFL-LICENSES.md; linked via
+│                     #   react-native.config.js + react-native-asset (Android copy + iOS plist/pbxproj)
+└── src/
+    ├── theme/        # cafeQuotidien.ts — app-wide Café Quotidien light+dark MD3 themes (roundness: 3,
+                      #   three-font configureFonts map, typed useAppTheme() with custom roles
+                      #   cremaText/warn/warnText/success); see docs/01_development/05_mobile_app.md
+                      #   duelTokens.ts — Duels-only palette layered on the shared roles (replaced the
+                      #     retired screens/main/duelsTheme.ts; Duels now follows the light/dark toggle)
+    ├── screens/      # Feature screens grouped by flow (auth/, main/, onboarding/)
+                      #   auth/OnboardingScreen.tsx — welcome screen; "invite only" Eyebrow + note when
+                      #     inviteApi.requiredCached() resolves the gate on, nothing extra otherwise
+                      #   auth/InviteScreen.tsx — closed-beta invite gate, first gating screen of signup;
+                      #     fail-closed gate check (shares the cached result with the welcome screen),
+                      #     code entry, request-an-invitation form
+                      #   onboarding/TermsOfServiceScreen.tsx — renders the LIVE canonical ToS
+                      #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
+                      #   onboarding/LocationScreen.tsx — final signup step (GPS/city/anywhere via
+                      #     LocationSelector); account creation happens here (web parity)
+                      #   main/DuelsHubScreen.tsx — duel list, create challenge, leaderboard entry
+                      #   main/DuelScreen.tsx — in-progress duel question/answer flow
+                      #   main/FriendsScreen.tsx — friends list / requests tabs (no location/presence)
+    ├── components/   # Shared RN UI components
+                      #   CafeTabBar.tsx — custom bottom tab bar (crema active tint + top indicator,
+                      #     hairline, mono micro-labels, tabBarBadge dot); themes the 5 main tabs
+                      #   AddFriend.tsx — 4-state add-friend affordance (on discovery rows)
+                      #   BadgeChip.tsx — inline trivia-badge chip (UserCard, ProfileScreen)
+                      #   BadgeProgress.tsx — own-progress cards (react-native-paper idiom)
+                      #   AvatarTile.tsx — card avatar tile: resolveAvatarUrl → PNG proxy render with
+                      #     stamp-initial fallback (never blank)
+                      #   ui/ — Café Quotidien design primitives: Eyebrow.tsx (mono uppercase
+                      #     micro-label), WarnCallout.tsx (boxed warn-toned callout)
+    ├── contexts/     # UserContext, WebSocketContext, ThemeContext, NotificationContext
+    ├── navigation/   # React Navigation stacks (AppNavigator.tsx + navigationService.ts)
+    ├── config/       # devServer.ts — one-flip local-dev targeting (USE_PRODUCTION_SERVER,
+                      #     DEV_SERVER_PORT=5001); single source consumed by apiClient.ts + WebSocketContext.tsx
+    ├── services/     # apiClient.ts (exports API_BASE_URL), queryClient.ts
+                      #   authApi.ts — anonymous account creation (createAnonymousUser → POST /api/users/anonymous,
+                      #     sends ageAttested; establishes the session cookie)
+                      #   duelApi.ts — typed fetch helpers for the /api/duels endpoints (mobile)
+                      #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints (mobile)
+                      #   badgesApi.ts — typed fetch helper for GET /api/me/badges
+                      #   inviteApi.ts — closed-beta invite gate: fail-closed required() + its module-cached
+                      #     requiredCached() (one fetch/app-run, shared by OnboardingScreen + InviteScreen),
+                      #     validate(code), request({email,message?,ageAttested})
+                      #   tosApi.ts — fetchTos() GETs {API_BASE_URL}/TOS.md (live canonical ToS); throws on
+                      #     non-200/network/empty so the Terms screen owns the summary fallback
+    ├── types/        # Mobile-specific TypeScript types; also hand-mirrors @shared/* runtime VALUES for the
+                      #   @shared babel alias (see CLAUDE.md gotcha) — schema.ts mirrors INTERESTS/AGE_RANGES/GENDERS,
+                      #   constants.ts mirrors BADGE_NAMES
+    └── utils/        # Utility helpers
+                      #   avatarUrl.ts — absolutizes the server's relative avatar path as ?format=png
+                      #   botUtils.ts — isBot() predicate for identifying bot usernames
+```
+
+See [Mobile App](./05_mobile_app.md) for full coverage.
+
+---
+
+## `migrations/`
+
+Drizzle Kit manages the schema; running `npm run db:push` applies `shared/schema.ts` directly to the connected database. The SQL files in `migrations/` are reference snapshots of each incremental migration:
+
+- `0000_third_stark_industries.sql` — initial schema
+- `0001_add_performance_indexes.sql` — database indexes
+- `add_admin_tables.sql`, `add_email_auth.sql`, `add_triviabot_tables.sql`, `add_post_reports.sql`, `add_user_favorites.sql`, `add_admin_password_auth.sql` — incremental feature migrations
+
+---
+
+## `db/`
+
+Legacy SQL files kept for historical reference. Drizzle Kit does not read from this directory. Do not run these files against a live database.
+
+---
+
+## `scripts/`
+
+Standalone Node/TypeScript utility scripts (run with `tsx`) plus operational shell scripts.
+
+| File | Purpose |
+|------|---------|
+| `scripts/ensure-trivia-questions.ts` | Checks minimum trivia question count and seeds if below threshold (`npm run ensure:trivia`) |
+| `scripts/backfill-trivia-hash.ts` | Computes `normalized_hash` for all existing questions and NULLs the hash on deactivated duplicates — run before `db:push` on DBs that already have questions (`npm run backfill:trivia:hash`) |
+| `scripts/ensureAvatarsPopulated.ts` | Back-fills missing `avatarUrl` for existing users |
+| `scripts/populateAvatars.ts` | Bulk-generates avatars from DiceBear |
+| `scripts/verifyAvatars.ts` | Verifies avatar URL reachability |
+| `scripts/migrateToProxyUrls.ts` | Migrates avatar URLs to the `/api/avatars/` proxy format |
+| `scripts/seedMockUsers.ts` | Creates mock users for local development |
+| `scripts/createAdmin.ts` | Creates the first admin user in the database |
+| `scripts/setup-test-db.sh` | Provisions the dedicated `geowhisper_test` database used by the test suite |
+| `scripts/e2e/run.sh` | Live end-to-end feature-test orchestrator: boots the app against the test DB, seeds 50 users + 1 admin + 2 moderators, runs the harness, tears down |
+| `scripts/e2e/featureTest.ts` | The harness — drives every feature group over real HTTP + WebSocket + CSRF and writes `scripts/e2e/REPORT.md` |
+| `scripts/generate-trivia-ai.ts` | Drives the Claude + Codex CLIs to generate candidate questions for thin interest×difficulty cells; writes a reviewed `data/ai-trivia-*.json` batch (local dev only, not deployed) |
+| `scripts/import-ai-trivia.ts` | Imports a generated batch into `triviaQuestions`; sets `source`, `status`, and metadata; dedup-safe |
+| `scripts/backup-db.sh` | Dumps the PostgreSQL database (operational backup) |
+| `scripts/restore-db.sh` | Restores the database from a backup dump |
+| `scripts/launchd/` | macOS launchd plists for scheduling ops jobs (e.g. backups) |
+
+---
+
+## `tests/`
+
+Vitest test suite. Integration tests import the Express app via `server/app.ts`'s `createApp()` factory (no live listener) and run against the dedicated `geowhisper_test` database, provisioned by `scripts/setup-test-db.sh`. A guarded `resetDb()` helper refuses to run against a non-test database.
+
+```
+tests/
+├── unit/            # Unit tests
+├── integration/     # Route/integration tests against the test DB
+└── helpers/         # Shared test helpers (resetDb, app/request setup)
+```
+
+Coverage spans the anonymous-session lifecycle, CSRF enforcement, authorization/sanitization of `/api/users/:id`, password-reset session invalidation, GDPR export/erasure, and the request-id + `/api/health` plumbing. Run with `npm test` (or `npm run test:watch`).
+
+---
+
+## Key root config files
+
+| File | Purpose |
+|------|---------|
+| `package.json` | Root npm scripts and all web + server dependencies |
+| `tailwind.config.ts` | Tailwind v3 — fonts, palette tokens, box shadows, keyframes |
+| `vite.config.ts` | Vite build config — `@shared` and `@` path aliases, plugins |
+| `vitest.config.ts` | Vitest test runner config |
+| `eslint.config.js` | ESLint flat config for the web/server codebase |
+| `drizzle.config.ts` | Points Drizzle Kit at `shared/schema.ts` and `DATABASE_URL` |
+| `tsconfig.json` | Base TypeScript config — path aliases and strict settings |
+| `components.json` | shadcn/ui component registry config |
+| `postcss.config.js` | PostCSS with autoprefixer |
+| `LICENSE` | GNU AGPL-3.0 licence text (the code licence; see `README.md` for what it does and does not cover) |
+| `README.md` / `CONTRIBUTING.md` / `SECURITY.md` | Project front page, contribution guide, and vulnerability-reporting policy |
+| `Dockerfile` | Production container image build |
+| `docker-compose.yml` | App + PostgreSQL services for local/containerised runs |
+| `.dockerignore` | Files excluded from the Docker build context |
+| `.github/workflows/ci.yml` | CI pipeline — `build-test` job (check, lint, build, audit, tests) |
+| `ecosystem.config.js` | PM2 process config for production deployments |

@@ -1,0 +1,674 @@
+import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { StampAvatar } from '@/components/ui/StampAvatar';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
+import { apiRequest } from '@/lib/queryClient';
+import { useUser } from '@/contexts/UserContext';
+import { useWebSocket } from '@/contexts/WebSocketContext';
+import { botAvatar } from '@/lib/avatar';
+import { UserReportDialog } from '@/components/user-report-dialog';
+import { ClickableStarRating } from '@/components/clickable-star-rating';
+import { trackChatSessionStart, trackChatMessage } from '@/lib/analytics';
+import { isBot } from '@/lib/botUtils';
+import { TriviaTicket, parseTriviaQuestion } from '@/components/chat/TriviaTicket';
+import { AddFriend } from '@/components/friends/AddFriend';
+import { BadgeChip } from '@/components/badges/BadgeChip';
+import { VoiceNoteMarker } from '@/components/chat/voiceNote/VoiceNoteMarker';
+import { VoiceNoteComposerButton } from '@/components/chat/voiceNote/VoiceNoteComposerButton';
+import { isVoiceNotesEnabled } from '@/lib/voiceNote/voiceFeature';
+import { VOICE_NOTE_MESSAGE_TYPE } from '@shared/voiceNote';
+import type { Message, User, UserWithInterests } from '@shared/schema';
+
+interface ChatWindowProps {
+  userId: string;
+  onBack: () => void;
+}
+
+// Day separators between message groups (handoff screen-chat.jsx DayDivider).
+function sameDay(a: Date | string, b: Date | string) {
+  const da = new Date(a), db = new Date(b);
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
+}
+function dayLabel(d: Date | string) {
+  const date = new Date(d), now = new Date();
+  if (sameDay(date, now)) return 'Today';
+  const yest = new Date(now); yest.setDate(now.getDate() - 1);
+  if (sameDay(date, yest)) return 'Yesterday';
+  return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function DayDivider({ label }: { label: string }) {
+  return (
+    <div className="my-1.5 flex items-center gap-3">
+      <div className="h-px flex-1 bg-border" />
+      <span className="font-mono text-[9.5px] uppercase tracking-cap text-muted-foreground">{label}</span>
+      <div className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+export function ChatWindow({ userId, onBack }: ChatWindowProps) {
+  const [messageInput, setMessageInput] = useState('');
+  const [newMessages, setNewMessages] = useState<(Message & { sender?: User })[]>([]);
+  const [showDeleteAlert, setShowDeleteAlert] = useState(false);
+  const [showIgnoreAlert, setShowIgnoreAlert] = useState(false);
+  const [showReportDialog, setShowReportDialog] = useState(false);
+  const { user, authReady } = useUser();
+  const { sendMessage, onMessage, onMessageSent, isConnected, connectionStatus } = useWebSocket();
+  const queryClient = useQueryClient();
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Fetch conversation messages
+  const { data: conversationMessages = [] } = useQuery({
+    queryKey: ['/api/messages', userId],
+    queryFn: async () => {
+      const response = await apiRequest('GET', `/api/messages/${userId}`, undefined);
+      return response.json() as Promise<Message[]>;
+    },
+    enabled: authReady && !!user && !!userId,
+  });
+
+  // Get other user info from the server directly
+  const { data: otherUser, refetch: refetchUser } = useQuery({
+    queryKey: ['/api/users', userId],
+    queryFn: async () => {
+      const response = await apiRequest('GET', `/api/users/${userId}`, undefined);
+      return response.json() as Promise<UserWithInterests>;
+    },
+    enabled: authReady && !!user && !!userId,
+    staleTime: 60000, // Cache for 1 minute
+  });
+
+  // Get other user's interests
+  const { data: otherUserInterests = [], refetch: refetchInterests } = useQuery({
+    queryKey: ['/api/users', userId, 'interests'],
+    queryFn: async () => {
+      const response = await apiRequest('GET', `/api/users/${userId}/interests`, undefined);
+      return response.json();
+    },
+    enabled: authReady && !!user && !!userId,
+    staleTime: 60000, // Cache for 1 minute
+  });
+
+  // Force refresh user data when component mounts or userId changes
+  useEffect(() => {
+    if (userId && authReady && user) {
+      refetchUser();
+      refetchInterests();
+      // Track chat session start
+      trackChatSessionStart();
+    }
+  }, [userId, authReady, user, refetchUser, refetchInterests]);
+
+  // Combine conversation messages with new messages
+  const messages = useMemo(() => {
+    return [...conversationMessages, ...newMessages];
+  }, [conversationMessages, newMessages]);
+
+  // Store userId and user.id in refs to avoid effect dependencies
+  const userIdRef = useRef(userId);
+  const currentUserIdRef = useRef(user?.id);
+  
+  useEffect(() => {
+    userIdRef.current = userId;
+    currentUserIdRef.current = user?.id;
+  }, [userId, user?.id]);
+
+  // Set up WebSocket message handler
+  useEffect(() => {
+    if (!onMessage || !user) return;
+    
+    const cleanup = onMessage((newMessage) => {
+      console.log('Received WebSocket message:', newMessage);
+      // Use refs to avoid closure issues
+      const currentUserId = userIdRef.current;
+      const currentCurrentUserId = currentUserIdRef.current;
+      
+      // Check if this message is part of current conversation
+      // currentUserId is the other user we're chatting with
+      // currentCurrentUserId is the logged-in user
+      const isCurrentConversation = 
+        (newMessage.senderId === currentUserId && newMessage.receiverId === currentCurrentUserId) ||
+        (newMessage.senderId === currentCurrentUserId && newMessage.receiverId === currentUserId);
+      
+      console.log('Is current conversation:', isCurrentConversation, {
+        messageSenderId: newMessage.senderId,
+        messageReceiverId: newMessage.receiverId,
+        currentUserId,
+        currentCurrentUserId
+      });
+        
+      if (isCurrentConversation) {
+        // Always add new messages - duplicates will be handled by React keys
+        setNewMessages(prev => {
+          // Check if message already exists in current newMessages
+          const exists = prev.some(msg => msg.id === newMessage.id);
+          if (exists) return prev;
+          const updated = [...prev, newMessage];
+          console.log('Updated new messages:', updated);
+          return updated;
+        });
+        
+        // Mark incoming messages as read and invalidate queries
+        // Using setTimeout to avoid state update during render
+        if (newMessage.senderId === currentUserId) {
+          setTimeout(async () => {
+            // Mark this message as read since user is viewing the chat
+            try {
+              await apiRequest('PUT', `/api/messages/${newMessage.id}/read`, undefined);
+            } catch (error) {
+              console.error('Failed to mark message as read:', error);
+            }
+            
+            queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+            // Invalidate rating eligibility - user may now be able to rate the conversation partner
+            queryClient.invalidateQueries({ queryKey: ['/api/ratings/can-rate', userIdRef.current] });
+          }, 0);
+        }
+      }
+    });
+
+    return cleanup;
+  }, [onMessage]); // Only depend on onMessage
+
+  // Handle message sent confirmation
+  useEffect(() => {
+    if (!onMessageSent || !user) return;
+    
+    const cleanup = onMessageSent((sentMessage) => {
+      console.log('Message sent confirmation:', sentMessage);
+      // Replace optimistic message with real message
+      setNewMessages(prev => {
+        return prev.map(msg => {
+          // If it's a temp message with same content, replace it
+          if (msg.id.startsWith('temp-') && 
+              msg.senderId === sentMessage.senderId && 
+              msg.receiverId === sentMessage.receiverId &&
+              msg.content === sentMessage.content) {
+            return { ...sentMessage, sender: user };
+          }
+          return msg;
+        });
+      });
+      
+      // Refresh the chat list so a brand-new (sent-only) conversation appears immediately,
+      // without waiting for the recipient to reply or the 60s fallback refetch.
+      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+
+      // Invalidate rating eligibility when we send a message - may now meet criteria to rate
+      // userIdRef contains the conversation partner ID which matches ClickableStarRating's queryKey
+      queryClient.invalidateQueries({ queryKey: ['/api/ratings/can-rate', userIdRef.current] });
+    });
+
+    return cleanup;
+  }, [onMessageSent, user, queryClient]);
+
+  // Reset new messages when switching conversations and reload messages
+  useEffect(() => {
+    setNewMessages([]);
+    // Refetch messages when switching conversations
+    queryClient.invalidateQueries({ queryKey: ['/api/messages', userId] });
+  }, [userId, queryClient]);
+
+  // Scroll to bottom when messages update
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // Core send: optimistic add + WebSocket send. Shared by the composer and the
+  // TriviaBot ticket (tapping an answer key sends its number as a message).
+  const sendContent = (content: string) => {
+    if (!content || !isConnected) return;
+    const tempId = `temp-${Date.now()}`;
+
+    const optimisticMessage: Message & { sender?: User } = {
+      id: tempId,
+      senderId: user!.id,
+      receiverId: userId,
+      content,
+      messageType: 'text',
+      audioData: null,
+      audioDuration: null,
+      isRead: false,
+      createdAt: new Date(),
+      sender: user!
+    };
+
+    setNewMessages(prev => [...prev, optimisticMessage]);
+
+    trackChatMessage({
+      message_length: content.length,
+      has_location: !!(user?.latitude || user?.city),
+    });
+
+    sendMessage(userId, content);
+  };
+
+  const handleSendMessage = () => {
+    const content = messageInput.trim();
+    if (!content || !isConnected) return;
+    setMessageInput('');
+    sendContent(content);
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  };
+
+  const formatTime = (date: Date) => {
+    return new Date(date).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    });
+  };
+
+  const formatDistance = (distance?: number) => {
+    if (!distance) return null;
+    return distance < 1 ? '< 1 km' : `${distance.toFixed(1)} km`;
+  };
+
+  const getActivityStatus = (lastActive: string | Date | null) => {
+    if (!lastActive) return { status: 'offline', color: 'bg-muted-foreground' };
+    
+    const now = new Date();
+    const lastActiveDate = new Date(lastActive);
+    const diffInMinutes = Math.floor((now.getTime() - lastActiveDate.getTime()) / (1000 * 60));
+    
+    if (diffInMinutes < 1) {
+      return { status: 'online', color: 'bg-success' };
+    } else if (diffInMinutes <= 10) {
+      return { status: 'recent', color: 'bg-warn' };
+    } else {
+      return { status: 'offline', color: 'bg-muted-foreground' };
+    }
+  };
+
+  const handleDeleteConversation = async () => {
+    try {
+      await apiRequest('DELETE', `/api/conversations/${userId}`, undefined);
+      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      setShowDeleteAlert(false);
+      onBack();
+    } catch (error) {
+      console.error('Failed to delete conversation:', error);
+    }
+  };
+
+  const handleIgnoreUser = async () => {
+    try {
+      await apiRequest('POST', `/api/users/ignore`, { userId });
+      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      setShowIgnoreAlert(false);
+      onBack();
+    } catch (error) {
+      console.error('Failed to ignore user:', error);
+    }
+  };
+
+  const handleAddToFavorites = async () => {
+    try {
+      await apiRequest('POST', `/api/users/favorites`, { userId });
+      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+    } catch (error) {
+      console.error('Failed to add to favorites:', error);
+    }
+  };
+
+  const otherIsBot = isBot(otherUser?.username);
+  const otherBot = otherUser ? botAvatar(otherUser.username) : null;
+
+  // Shared interests between the current user and the other user (for the new-chat opener hint).
+  const sharedInterests = useMemo(() => {
+    if (otherIsBot) return [];
+    const mine = new Set((user?.interests ?? []).map(i => i.toLowerCase()));
+    return (otherUserInterests as string[]).filter(i => mine.has(i.toLowerCase()));
+  }, [user?.interests, otherUserInterests, otherIsBot]);
+
+  if (!user || !otherUser) {
+    return <div className="flex h-full items-center justify-center text-muted-foreground">Loading chat…</div>;
+  }
+
+  return (
+    <div className="flex h-[calc(100vh-8rem)] flex-col bg-background">
+      {/* Chat Header */}
+      <div className="flex items-center justify-between border-b border-border p-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <Button aria-label="Back" variant="ghost" size="icon" className="flex-none text-muted-foreground hover:text-foreground" onClick={onBack}>
+            <ArrowLeft className="h-5 w-5" />
+          </Button>
+          <StampAvatar
+            seed={otherUser.username}
+            size="sm"
+            pattern={otherBot?.pattern}
+            color={otherBot?.color}
+            online={!otherIsBot && getActivityStatus(otherUser.lastActive).status === 'online'}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h3 className="truncate font-display text-xl leading-none text-foreground">{otherUser.username}</h3>
+              {otherIsBot && (
+                <span className="rounded-stamp border border-primary px-1.5 py-px font-mono text-[9px] uppercase tracking-[0.1em] text-primary">Bot</span>
+              )}
+              {!otherIsBot && (
+                <BadgeChip
+                  interest={otherUser.primaryBadge}
+                  badgeCount={otherUser.badgeCount}
+                  size="sm"
+                />
+              )}
+            </div>
+            {!otherIsBot && (
+              <div className="mt-1.5">
+                <AddFriend userId={userId} size="sm" />
+              </div>
+            )}
+            <div className="mt-1 space-y-1 text-xs text-muted-foreground">
+              {/* Age and Gender line - Hidden for bots */}
+              {!isBot(otherUser.username) && (
+                <div className="flex items-center space-x-1">
+                  <span>{otherUser.ageRange || 'Unknown'}</span>
+                  <span>•</span>
+                  <span>{otherUser.gender || 'Unknown'}</span>
+                </div>
+              )}
+
+              {/* Rating */}
+              <div className="flex items-center">
+                <ClickableStarRating
+                  userId={otherUser.id}
+                  conversationPartnerId={otherUser.id}
+                  currentUserId={user.id}
+                  showCount={true}
+                  size="sm"
+                />
+              </div>
+
+              {/* Looking for line - Hidden for bots */}
+              {!isBot(otherUser.username) && otherUser.bio && (
+                <div className="text-muted-foreground">{otherUser.bio}</div>
+              )}
+
+              {/* Interests tags - Hidden for bots */}
+              {!isBot(otherUser.username) && otherUserInterests.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {otherUserInterests.map((interest: string, index: number) => (
+                    <span
+                      key={`${interest}-${index}`}
+                      className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground"
+                    >
+                      #{interest}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Distance info */}
+              {(otherUser as any).distance && (
+                <div className="mt-1 flex items-center gap-1">
+                  <MapPin className="h-3 w-3" />
+                  <span>{formatDistance((otherUser as any).distance)}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Connection status indicator */}
+        {!isConnected && (
+          <div className="flex items-center gap-2 text-sm mr-2">
+            {connectionStatus === 'reconnecting' && (
+              <div className="flex items-center gap-1.5 text-warn-text">
+                <WifiOff className="w-4 h-4 animate-pulse" />
+                <span className="hidden sm:inline">Reconnecting...</span>
+              </div>
+            )}
+            {connectionStatus === 'failed' && (
+              <div className="flex items-center gap-1.5 text-destructive">
+                <WifiOff className="w-4 h-4" />
+                <span className="hidden sm:inline">Disconnected</span>
+              </div>
+            )}
+            {connectionStatus === 'disconnected' && (
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <WifiOff className="w-4 h-4" />
+                <span className="hidden sm:inline">Offline</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button aria-label="Conversation options" variant="ghost" size="icon" className="flex-none text-muted-foreground hover:text-foreground">
+              <MoreVertical className="h-5 w-5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={handleAddToFavorites}>
+              <Star className="w-4 h-4 mr-2" />
+              Add to favorites
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setShowReportDialog(true)} data-testid="menuitem-report-user">
+              <Flag className="w-4 h-4 mr-2" />
+              Report User
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setShowIgnoreAlert(true)}>
+              <UserX className="w-4 h-4 mr-2" />
+              Ignore
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setShowDeleteAlert(true)}>
+              <Trash2 className="w-4 h-4 mr-2" />
+              Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* Messages Container — announce incoming messages to screen readers */}
+      <div
+        className="flex-1 space-y-3 overflow-y-auto p-4"
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-label="Messages"
+      >
+        {messages.length === 0 ? (
+          <div className="py-10 text-center">
+            <p className="font-display text-2xl text-foreground">Say hello to {otherUser.username}.</p>
+            <p className="mx-auto mt-2 max-w-[280px] text-sm text-muted-foreground">
+              {sharedInterests.length >= 2 ? (
+                <>You share {sharedInterests[0]} and {sharedInterests[1]}. Try opening with an observation — or just say hi.</>
+              ) : sharedInterests.length === 1 ? (
+                <>You both like {sharedInterests[0]}. Try opening with an observation — or just say hi.</>
+              ) : (
+                <>Try opening with an observation — or just say hi.</>
+              )}
+            </p>
+          </div>
+        ) : (
+          messages.map((message, idx) => {
+            const isSent = message.senderId === user.id;
+            const sender = (message as any).sender || (isSent ? user : otherUser);
+            // TriviaBot questions render as a tappable "perforated ticket"; the
+            // active question is the last message (older ones lock once answered).
+            const trivia = !isSent ? parseTriviaQuestion(message.content) : null;
+            const isLast = idx === messages.length - 1;
+            const prevMsg = idx > 0 ? messages[idx - 1] : null;
+            const showDay = message.createdAt != null && (!prevMsg?.createdAt || !sameDay(prevMsg.createdAt, message.createdAt));
+
+            return (
+              <Fragment key={message.id}>
+              {showDay && <DayDivider label={dayLabel(message.createdAt!)} />}
+              <div
+                className={`flex items-end gap-2 ${isSent ? 'justify-end' : 'items-end'}`}
+              >
+                {!isSent && (
+                  <StampAvatar
+                    seed={sender.username}
+                    size="sm"
+                    pattern={otherBot?.pattern}
+                    color={otherBot?.color}
+                    className="mb-4"
+                  />
+                )}
+
+                <div className={`max-w-[78%] ${isSent ? 'order-1' : ''} ${trivia ? 'w-full' : ''}`}>
+                  {trivia ? (
+                    <TriviaTicket data={trivia} disabled={!isLast} onAnswer={(n) => sendContent(String(n))} />
+                  ) : message.messageType === VOICE_NOTE_MESSAGE_TYPE ? (
+                    <div
+                      className={`overflow-hidden rounded-2xl px-3.5 py-2.5 ${
+                        isSent
+                          ? 'rounded-tr-sm bg-primary text-primary-foreground'
+                          : 'rounded-tl-sm border border-border bg-card text-card-foreground'
+                      }`}
+                    >
+                      <VoiceNoteMarker outcome={message.content as any} durationSec={message.audioDuration ?? null} />
+                    </div>
+                  ) : (
+                  <div
+                    className={`overflow-hidden rounded-2xl px-3.5 py-2.5 ${
+                      isSent
+                        ? 'rounded-tr-sm bg-primary text-primary-foreground'
+                        : 'rounded-tl-sm border border-border bg-card text-card-foreground'
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">
+                      {message.content || '[Message failed to load]'}
+                    </p>
+                  </div>
+                  )}
+                  <p className={`mt-1 font-mono text-[10px] text-muted-foreground ${isSent ? 'mr-1 text-right' : 'ml-1'}`}>
+                    {isSent && !message.id.startsWith('temp-') && (
+                      <span className={message.isRead ? 'text-primary' : ''}>
+                        {message.isRead ? 'read ✓✓' : 'delivered ✓'}
+                        <span className="mx-1">·</span>
+                      </span>
+                    )}
+                    {formatTime(message.createdAt!)}
+                  </p>
+                </div>
+              </div>
+              </Fragment>
+            );
+          })
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Message Input */}
+      <div className="border-t border-border bg-background p-4">
+        <div className="flex items-center gap-2">
+          <div className="flex-1">
+            <Input
+              value={messageInput}
+              onChange={(e) => setMessageInput(e.target.value)}
+              onKeyPress={handleKeyPress}
+              placeholder="Type a message…"
+              className="rounded-full border-border bg-card"
+            />
+          </div>
+          <Button
+            onClick={handleSendMessage}
+            disabled={!messageInput.trim() || !isConnected}
+            size="icon"
+            className="flex-none rounded-full bg-primary text-primary-foreground hover:bg-crema-deep"
+            title={
+              !isConnected
+                ? connectionStatus === 'reconnecting'
+                  ? 'Reconnecting to chat server...'
+                  : connectionStatus === 'failed'
+                  ? 'Connection failed - Refresh page'
+                  : 'Not connected to chat server'
+                : !messageInput.trim()
+                ? 'Type a message'
+                : 'Send message'
+            }
+          >
+            <Send className="w-4 h-4" />
+          </Button>
+          {!otherIsBot && isVoiceNotesEnabled() && <VoiceNoteComposerButton toUserId={otherUser.id} />}
+        </div>
+        <p className="mt-2 text-center font-mono text-[10px] tracking-[0.08em] text-muted-foreground">
+          be kind, this is anonymous
+        </p>
+      </div>
+
+      {/* Delete Conversation Alert */}
+      <AlertDialog open={showDeleteAlert} onOpenChange={setShowDeleteAlert}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Conversation</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete this conversation? This action cannot be undone and all messages will be permanently deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteConversation}
+              className="bg-destructive text-destructive-foreground hover:opacity-90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Ignore User Alert */}
+      <AlertDialog open={showIgnoreAlert} onOpenChange={setShowIgnoreAlert}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Ignore User</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to ignore this user? You will no longer see their messages and they will not be able to message you.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleIgnoreUser}
+              className="bg-secondary text-secondary-foreground hover:opacity-90"
+            >
+              Ignore
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Report User Dialog */}
+      {otherUser && user && (
+        <UserReportDialog
+          isOpen={showReportDialog}
+          onClose={() => setShowReportDialog(false)}
+          reportedUserId={otherUser.id}
+          reportedUserName={otherUser.username}
+          reporterUserId={user.id}
+          context="conversation"
+        />
+      )}
+    </div>
+  );
+}

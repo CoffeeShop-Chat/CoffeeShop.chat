@@ -1,0 +1,304 @@
+# Hetzner CX22 Deployment
+
+This is the pre-launch production host for GeoWhisper. The deployment vehicle is
+`docker-compose.prod.yml` (PostGIS Postgres + Caddy auto-HTTPS + the Node app), which
+runs as a four-service stack on a single **Hetzner CX22** VPS. For background on how
+the local and production container configurations relate, see
+[Running with Docker](./05_running_with_docker.md) and
+[Current Hosting](./02_current_hosting.md).
+
+## Prerequisites
+
+Before starting the server runbook you need:
+
+- Control of DNS for `coffeeshop.chat` (ability to create/change `A`/`AAAA` records).
+- An `rclone`-able OneDrive account for off-box backups.
+- An SSH key uploaded to the Hetzner Cloud console.
+- The `chore/production-hosting-hetzner` branch merged to `main` (so `docker-compose.prod.yml`, `deploy/Caddyfile`, and `deploy/backup.sh` are present on the box).
+
+## Gotchas
+
+Three things that have burned deployments before — read before starting:
+
+1. **`db:push` on a populated database** — the one-shot `migrate` service runs
+   `npm run db:push` non-interactively against a *fresh* database at first boot.
+   Never run it interactively against a populated production DB if it prompts to
+   truncate tables (see the CLAUDE.md migration gotchas). That prompt will hang
+   or destroy data. On a fresh VPS this is not a concern.
+
+2. **HSTS preload** — the app sends `Strict-Transport-Security: max-age=...; preload`.
+   Once HTTPS is live, browsers refuse plain HTTP to `coffeeshop.chat` for up to a
+   year. **Get working HTTPS (B6 → B7) before announcing the URL to anyone.**
+
+3. **Caddy ACME HTTP-01 challenge** — Caddy cannot obtain a Let's Encrypt certificate
+   unless ports 80 and 443 are reachable from the internet *and* DNS is resolving to
+   the server IP. Complete B2 (firewall) and B6 (DNS) before the first `compose up`
+   in B7, or Caddy will loop retrying the ACME challenge.
+
+---
+
+## Runbook
+
+Work through the tasks in order. Each group ends with a **Verify** line; do not
+proceed until the check passes.
+
+### B1 — Provision the CX22
+
+1. In the [Hetzner Cloud console](https://console.hetzner.cloud), create a **CX22**
+   (2 vCPU / 4 GB RAM / 40 GB SSD), image **Ubuntu 24.04**, in your preferred
+   datacenter (Nuremberg / Helsinki / Ashburn). Attach your SSH key during creation.
+   Note the public IPv4 address.
+
+**Verify:**
+
+```bash
+ssh root@<IP> 'echo connected && lsb_release -d'
+```
+
+Expected: prints `connected` and `Description: Ubuntu 24.04 ...`.
+
+---
+
+### B2 — Base hardening
+
+1. Create a non-root sudo user, copy your SSH key, and disable root SSH + password auth:
+
+```bash
+adduser --disabled-password --gecos "" deploy
+usermod -aG sudo deploy
+rsync --archive --chown=deploy:deploy ~/.ssh /home/deploy/
+sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin no/; s/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+systemctl restart ssh
+```
+
+2. Firewall — allow only SSH, HTTP, and HTTPS:
+
+```bash
+ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
+```
+
+**Verify:** from a *new* terminal `ssh deploy@<IP>` succeeds; `ssh root@<IP>` is
+refused; `ufw status` shows only ports 22, 80, and 443.
+
+---
+
+### B3 — Install Docker + rclone
+
+All subsequent steps run as `deploy` unless noted.
+
+```bash
+curl -fsSL https://get.docker.com | sh
+usermod -aG docker deploy
+apt-get install -y rclone
+```
+
+**Verify** (re-login as `deploy` so the docker group takes effect):
+
+```bash
+docker compose version
+rclone version
+```
+
+Both commands should print version strings without errors.
+
+---
+
+### B4 — Clone the repo
+
+```bash
+sudo mkdir -p /opt/geowhisper && sudo chown deploy:deploy /opt/geowhisper
+git clone <repo-url> /opt/geowhisper
+cd /opt/geowhisper && git checkout main
+```
+
+**Verify:**
+
+```bash
+ls /opt/geowhisper/docker-compose.prod.yml deploy/Caddyfile deploy/backup.sh
+```
+
+All three files must be listed.
+
+---
+
+### B5 — Configure production env + Caddy email
+
+1. Create the real env file from the template and fill in secrets:
+
+```bash
+cp .env.production.example .env.production
+chmod 600 .env.production
+# Generate secrets:
+openssl rand -hex 24   # -> POSTGRES_PASSWORD (use the SAME value inside DATABASE_URL)
+openssl rand -hex 32   # -> IP_HASH_SECRET
+# Edit .env.production: set POSTGRES_PASSWORD, the matching password in DATABASE_URL,
+# IP_HASH_SECRET, ALLOWED_ORIGINS=https://coffeeshop.chat, CANONICAL_HOST=coffeeshop.chat
+nano .env.production
+```
+
+2. Set the real ACME notification email in `deploy/Caddyfile` (replace the
+   placeholder `admin@coffeeshop.chat` with the actual address).
+
+**Verify:**
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production config -q
+grep -c CHANGE_ME .env.production
+```
+
+First command exits 0 (no output). Second returns `0` — no unreplaced placeholders.
+
+---
+
+### B6 — Point DNS
+
+1. At your DNS provider, create an `A` record: `coffeeshop.chat → <IP>`. Add an
+   `AAAA` record too if you are using IPv6.
+
+**Verify** (wait for propagation — usually minutes):
+
+```bash
+dig +short coffeeshop.chat
+```
+
+Must return `<IP>` before continuing. Caddy cannot complete the ACME HTTP-01 challenge
+until DNS resolves here.
+
+---
+
+### B7 — First deploy
+
+1. Build and start the full stack:
+
+```bash
+cd /opt/geowhisper
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
+
+2. Watch `migrate` and `app` come up:
+
+```bash
+docker compose -f docker-compose.prod.yml logs -f migrate app
+```
+
+Wait until `migrate` exits 0 and `app` logs `serving` (or equivalent startup
+message).
+
+**Verify TLS and app:**
+
+```bash
+curl -sSI https://coffeeshop.chat/api/health
+curl -sS  https://coffeeshop.chat/api/health
+```
+
+First command must return `HTTP/2 200` with a valid certificate (no `-k` flag).
+Second command must return health JSON.
+
+Also open `https://coffeeshop.chat` in a browser — the lock icon must be valid.
+
+**Verify WebSocket + PostGIS:** register a profile with a location, confirm
+nearby-user discovery returns results (exercises the PostGIS `ST_DWithin` path),
+and confirm a chat message delivers in real time (WebSocket through Caddy).
+
+> **Android App Links (assetlinks.json):** `GET /.well-known/assetlinks.json` is
+> served **by the Node app** (`server/wellKnown.ts`), not a static file — `deploy/Caddyfile`
+> is a bare `reverse_proxy app:5000` with no `file_server`/`root`, so every path (this one
+> included) reaches Node and nothing shadows it. Verify with
+> `curl -sS https://coffeeshop.chat/.well-known/assetlinks.json` (must be JSON `200` naming
+> package `com.coffeeshopmobile`). Default publishes the debug-signing fingerprint; when the
+> founder-held **upload keystore** is created, **APPEND** its SHA-256 fingerprint (and any
+> Play App Signing re-signing fingerprint) to `ANDROID_CERT_SHA256_FINGERPRINTS` in
+> `.env.production` — comma-separated, do **not** replace the debug one while debug installs
+> exist — then restart `app` and re-verify Android link opening.
+
+> **PostGIS auto-init note:** PostGIS is enabled automatically by the `postgis/postgis`
+> image on a fresh database init — no manual `CREATE EXTENSION` is needed. (Only an
+> imported dump into a plain Postgres would require running
+> `db/migrations/enable_postgis.sql` first.)
+
+> **If `migrate` or `app` fails on first boot** (fixed in-repo 2026-07-09, but know the shape):
+> the bundled prod stack had three deploy-only bugs — `db:push` needs `--force` in the no-TTY
+> migrate service (now in the compose command), the app needs `/app/logs` created + chowned to
+> `node` (now in the Dockerfile), and esbuild's single-file bundle made migration CLI-guards
+> self-`process.exit()` at startup (now gated by `GEOWHISPER_EMBEDDED`). See the "Production
+> Docker deploy" gotcha in `CLAUDE.md` for the full diagnosis. Debug tips: `app` exiting **0**
+> with no error = the bundling trap; a post-fix fatal error hides in `/app/logs/app.log`
+> (`docker cp geowhisper-app-1:/app/logs/app.log -`), not stdout.
+
+---
+
+### B8 — Schedule backups + prove restore
+
+1. Configure rclone for OneDrive (interactive; name the remote `onedrive`):
+
+```bash
+rclone config
+```
+
+2. Dry-run the backup script:
+
+```bash
+APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh
+```
+
+Expected output ends with `backup complete: … (<N> bytes)`. Confirm the file
+appears in OneDrive:
+
+```bash
+rclone ls onedrive:geowhisper-backups
+```
+
+3. Add a nightly cron (as `deploy`):
+
+```bash
+crontab -e
+```
+
+Add the line:
+
+```
+15 2 * * * APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh >> /opt/geowhisper/backups/backup.log 2>&1
+```
+
+4. **Prove restore** — a backup is not real until restore is proven. Pull the latest
+   dump into a scratch database, inspect it, then drop it:
+
+```bash
+cd /opt/geowhisper
+LATEST=$(ls -t backups/geowhisper-*.sql.gz | head -1)
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
+  psql -U geowhisper -d postgres -c "CREATE DATABASE gw_restore_test;"
+gunzip -c "$LATEST" | docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
+  psql -U geowhisper -d gw_restore_test >/dev/null
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
+  psql -U geowhisper -d gw_restore_test -c "SELECT count(*) FROM users;"
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
+  psql -U geowhisper -d postgres -c "DROP DATABASE gw_restore_test;"
+```
+
+**Verify:** restore loads without error and the `users` count looks sane.
+
+---
+
+### B9 — Update and rollback procedure
+
+**Updating** (future deploys):
+
+```bash
+cd /opt/geowhisper
+git pull
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
+
+The one-shot `migrate` service runs first; then the `app` container restarts on the
+new image. Smoke-test once now to confirm the update path is clean.
+
+**Rolling back:**
+
+```bash
+git checkout <previous-commit>
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
+
+The fastest cutover rollback when the app is unreachable is reverting the DNS `A`
+record to the previous host's IP. No code change needed for a pure DNS rollback.

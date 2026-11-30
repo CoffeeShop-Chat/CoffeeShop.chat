@@ -1,0 +1,468 @@
+# API and WebSocket Reference
+
+All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Both are served from the same Express process on port 5000.
+
+**Authentication**: Most endpoints require a valid `sessionToken` httpOnly cookie. Anonymous user creation (`POST /api/users/anonymous`) and the email auth login endpoints are the only publicly accessible state-changing routes. Requests with `credentials: "include"` (or the equivalent in React Native) automatically attach the cookie.
+
+**CSRF protection**: State-changing requests (POST/PUT/PATCH/DELETE) that require authentication also require an `X-CSRF-Token` header. Obtain a token from `GET /api/csrf-token` after logging in. The web client handles this automatically via `queryClient.ts`; the mobile app does so via its own `apiClient.ts`.
+
+**Rate limiting**: All endpoints pass through `apiLimiter` at minimum. Sensitive operations (login, magic link, password reset, rating, reporting) have tighter per-route limiters defined in `server/security.ts`.
+
+---
+
+## REST Endpoints
+
+### Auth / Users
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. |
+| `GET` | `/api/users/me` | Get the current authenticated user (with interests). |
+| `PATCH` | `/api/users/me` | Update own profile fields (username, location, age, gender, bio). CSRF required. Also the profile **location switcher** — the three-state (GPS / City / Anywhere) payload table is documented in [Feed / Posts](#feed--posts--comments) below. |
+| `PUT` | `/api/users/profile` | Full profile update including interests. CSRF required. `ageRange`/`gender` are enum-validated against `AGE_RANGES`/`GENDERS` (non-enum → `400`, mirroring `PATCH /api/users/me`); an explicit empty/null still clears the field. |
+| `POST` | `/api/users/location` | Update own GPS coordinates. CSRF required. No longer used by the profile location switcher (that goes through `PATCH /api/users/me`). |
+| `GET` | `/api/users/:id` | Get a user by ID (sanitized — no email or exact coordinates). Includes trivia-badge fields: `badges` (full array of active badge interest keys, primary first), `primaryBadge`, `badgeCount` — see [Trivia Badges](#trivia-badges) below. |
+| `GET` | `/api/users/:id/interests` | Get a user's interests array. |
+| `GET` | `/api/users/me/export` | GDPR data export. Returns the caller's own data (profile, account email, interests, posts, comments, messages, ratings) as a downloadable JSON file. |
+| `DELETE` | `/api/users/me` | GDPR account erasure. Permanently deletes the caller's own account and all associated data, then clears the session. CSRF required. |
+| `POST` | `/api/logout` | Invalidate session and clear cookie. |
+| `GET` | `/api/csrf-token` | Get a CSRF token for the authenticated session. |
+
+**Interests are de-duplicated on every write.** Both `POST /api/users/anonymous` and `PUT /api/users/profile` de-duplicate the submitted `interests` array (case-preserving, first-occurrence order via `Array.from(new Set(...))`) *before* the 10-interest cap check and before persisting/echoing it back — so a client resubmitting the same interest twice is never wrongly rejected as over-cap, and no response ever contains a repeated entry (a duplicate previously reached the client in the `POST /api/users/anonymous` response body, surfacing as a React duplicate-key warning on interest chips and inflating `matchPercentage` past 100 — see the next note). `storage.setUserInterests`/`updateUserInterests` already de-duplicated before insert, but the raw (undeduplicated) array was still being echoed straight back in the signup response.
+
+### Email authentication
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/users/email-credential` | Check if current user has an email linked and its verification status. |
+| `POST` | `/api/users/link-email` | Link an email (+ optional password or magic-link method) to an anonymous account. CSRF required. |
+| `POST` | `/api/users/resend-verification` | Resend the email verification link. CSRF required. |
+| `GET` | `/api/users/verify-email/:token` | Verify an email address using the token from the verification email. |
+| `POST` | `/api/auth/login` | Email + password login. Sets `sessionToken` cookie. No CSRF required. |
+| `POST` | `/api/auth/magic-link` | Request a magic-link email. Anti-enumeration: always returns success. |
+| `GET` | `/api/auth/magic-link/:token` | Authenticate with a magic-link token. Sets cookie. |
+| `POST` | `/api/auth/password-reset` | Request a password reset email. Anti-enumeration. |
+| `POST` | `/api/auth/password-reset/:token` | Set a new password using the reset token. |
+
+### Invite gate (closed beta)
+
+These endpoints are **public** (no session required) and support the closed-beta flow controlled by `INVITE_GATE_ENABLED`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/invite/required` | Returns `{ required: boolean }` — `true` when `INVITE_GATE_ENABLED=true`, `false` otherwise. UI uses this to decide whether to show the invite-code field. |
+| `POST` | `/api/invite/validate` | Body: `{ code: string }`. Returns `{ valid: boolean }`. Rate-limited. UX pre-check only — does **not** consume the code. |
+| `POST` | `/api/invite/request` | Self-serve "request an invitation" form, public (no auth). Body (`shared/schema.ts#requestInviteSchema`): `{ email: string (valid, ≤255), message?: string (≤500), ageAttested: true }`. **Always** returns `200 { message: "Thanks — if your request is approved you'll receive an invitation by email." }` for any well-formed submission, whether or not a row was written — a duplicate email is a silent no-op with the identical response (anti-enumeration; no signal about whether an email was seen before). Malformed body → `400`. Rate-limited by `inviteRequestLimiter` (3/hour/IP, `skipFailedRequests: true` — any 4xx/5xx response is excused, so only generic-200 submissions consume the budget). When the invite gate is **off** (`INVITE_GATE_ENABLED` unset), the identical generic `200` is returned but **nothing is stored** — signup is open, so the endpoint must not be a dormant email-collection surface. No email is ever sent at submission time — only an admin approval triggers one. |
+
+**Admin invite-request review queue** (`server/adminRoutes.ts`; all `requireAdmin` + `apiLimiter`, mutating ones also `csrfProtection`)
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/invite-requests?status=pending\|approved\|denied` | List requests by status (default `pending`), newest first, capped at the 200 newest rows per status. Each row is joined with its minted code (formatted `XXXX-XXXX`) where present, plus `codeStatus` (`unused` \| `used` \| `revoked` \| `null`) so the operator can see whether a code is still safe to hand out on the manual-delivery path. |
+| `POST` | `/api/admin/invite-requests/:id/approve` | Only from `pending` (else `409`); `404` on an unknown/malformed id. In one transaction: mints a single-use code via the existing `mintCodes`-equivalent path with label `invite-request` (no PII in the label), links it to the request, sets `status='approved'` + `reviewedAt`. After commit, if `isEmailConfigured()`, sends the code via `sendInviteCodeEmail` (fail-soft — a send failure does **not** roll back the approval). Returns `{ status: 'approved', code: 'XXXX-XXXX', emailSent: boolean }`; `emailSent: false` means the admin panel shows the code for manual delivery. |
+| `POST` | `/api/admin/invite-requests/:id/deny` | Only from `pending` (else `409`); `404` on unknown/malformed id. Sets `status='denied'` + `reviewedAt`. No email is sent on denial (silent, consistent with the generic public response). |
+| `DELETE` | `/api/admin/invite-requests/:id` | Erases the row (GDPR erasure of the requester's email; also frees that email for a fresh re-application). Does **not** revoke an already-minted code — revocation stays a separate, deliberate CLI action (`scripts/mintInviteCodes.ts --revoke`). |
+
+All three mutating endpoints write an audit row via `storage.logAdminAction` (`action`: `approve_invite_request` / `deny_invite_request` / `delete_invite_request`, `targetType: 'invite_request'`); the requester's email is deliberately **not** included in the audit details, so a later `DELETE` actually erases it (see [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md)).
+
+**`POST /api/users/anonymous` — 18+ attestation (required)**
+
+The request body **must** include `ageAttested: true`. If the field is absent or `false`, the endpoint returns `400 { message: "Age attestation is required." }` and no account is created. On success, the attestation timestamp is recorded in `users.age_attested_at` (set once at creation; never updated). This is a consent control, not an age-verification gate — it records that the user explicitly confirmed they are 18+.
+
+**`POST /api/users/anonymous` — invite gate behaviour**
+
+When `INVITE_GATE_ENABLED=true`, the request body must include a valid, unused `inviteCode`. It is checked before the account is created, then **atomically claimed** (`UPDATE ... WHERE claimable RETURNING`) immediately after creation and bound to the new account; if the claim loses a race the just-created user is rolled back. Returns `403 { message: "A valid invite code is required." }` when the gate is on and the code is missing, invalid, revoked, or already used. When the gate is off the field is ignored.
+
+**User payload notes (Pro tier fields)**
+
+- **Own-user responses** (`POST /api/users/anonymous`, `GET /api/users/me`): include `tier` (`'free'` | `'pro'`), `proExpiresAt` (ISO timestamp or null), and `ghostMode` (boolean).
+- **Other-user responses** (e.g., `/api/users/active`, `/api/matches`, chat participants, `GET /api/users/:id`): include a computed `isPro` boolean (true when the user currently has an active Pro subscription). Raw `tier`, `proExpiresAt`, and `ghostMode` are **never** exposed for other users.
+
+### Matching / Active users
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/users/active` | Get active nearby users. Priority: city → district → GPS (50 km radius) → global. Sorted **active trivia-badge holders first**, then by interest match %, then distance (see [Trivia Badges](#trivia-badges)). TriviaBot and SupportBot are injected at positions 0 and 1 (after sorting). Supports `?page`, `?limit`, `?interests`. Each row includes `primaryBadge`/`badgeCount`. |
+| `GET` | `/api/matches` | Get smart-ranked matches within 50 km radius using `matchService.ts` interest scoring. Requires GPS location. |
+| `GET` | `/api/users/ignored` | Get list of ignored user IDs. CSRF required. |
+| `POST` | `/api/users/ignore` | Ignore a user by `userId` in body. CSRF required. |
+| `POST` | `/api/users/:userId/ignore` | Ignore a user by URL param. CSRF required. |
+| `DELETE` | `/api/users/:userId/ignore` | Unignore a user. CSRF required. |
+| `POST` | `/api/users/favorites` | Add a user to favorites. CSRF required. |
+| `DELETE` | `/api/users/favorites/:userId` | Remove a user from favorites. CSRF required. |
+| `GET` | `/api/users/:id/reported-users` | Get IDs of users this user has reported (own data only). |
+
+**`matchPercentage` (on `GET /api/users/active` rows, TriviaBot/SupportBot included) is computed by `server/matchService.ts#calculateInterestMatchPercentage`** — Set-based intersection-over-union of the two users' interests, always bounded 0–100. It used to compute the shared-interest count with `Array.filter` over the raw (possibly duplicated) `interests` array while the denominator was a Set-based union size; a duplicate entry on either side (e.g. from stale `user_interests` rows predating the write-path de-dup above) could push the count over the union size and the percentage past 100 (observed in production as `match_percentage: 150`). The client's `client/src/lib/interestMatcher.ts#calculateInterestMatch` uses the same Set-based formula — keep both in sync if it ever changes.
+
+### Feed / Posts / Comments
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/posts` | Create a post (max 200 chars). CSRF required. **Snapshots** the author's location (all four of `latitude`/`longitude`/`city`/`country`) onto the post row at creation — see the snapshot note below. |
+| `GET` | `/api/posts/local` | Posts whose **own** snapshot is within 50 km or the same city as the caller (up to `?limit=100`). Coordinate-stripped (see below). |
+| `GET` | `/api/posts/global` | Posts whose **own** snapshot has no location (author was "Anywhere" when it was created). Coordinate-stripped (see below). |
+| `GET` | `/api/posts/:id` | Get one post with its author + comments — `{ post, comments }`. Powers the mobile post-details screen (Feed → comment icon). Applies the mutual-ignore filter to **both** the post's author (404 across an ignore) **and** the comment authors (an ignored user's comments are omitted). A non-uuid `:id` 404s (it would otherwise reach Postgres as a malformed uuid literal → 22P02 → 500). **Must stay registered after the literal `/local` and `/global` routes** — Express matches in order, so `:id` would otherwise swallow them. |
+| `DELETE` | `/api/posts/:id` | Delete own post. CSRF required. |
+| `POST` | `/api/posts/:id/like` | Like a post → `{ likeCount, liked: true }`. CSRF required. **Idempotent** — a repeat like is a no-op that neither moves the counter nor re-notifies. Anonymous sessions may like (no registration gate), exactly as they may post and comment. Notifies the post's author on a *new* like only (never on a repeat, never on an unlike, never on a self-like); the push is **anonymous** (see below) and fire-and-forget — it neither delays the response nor can fail the like. A post deleted between the visibility check and the insert (FK violation, SQLSTATE `23503`) is a **404**, not a 500. |
+| `DELETE` | `/api/posts/:id/like` | Unlike a post → `{ likeCount, liked: false }`. CSRF required. Idempotent; never notifies. |
+| `GET` | `/api/posts/:postId/comments` | Get a post's comments (the route the **web** feed reads comments through). Same visibility gate as `GET /api/posts/:id`: **404** `Post not found` if the post doesn't exist, if `:postId` isn't a uuid, or if the post's author is hidden from the viewer by an ignore in **either** direction; comments authored by a hidden user are filtered out of the response. |
+| `POST` | `/api/posts/:postId/comments` | Add a comment to a post (max 500 chars). CSRF required. Same gate as the read — a post you cannot see **404**s (previously a one-directional `403`, which both confirmed the post existed and let you comment on a post whose author *you* had ignored). |
+| `DELETE` | `/api/posts/:postId/comments/:commentId` | Delete own comment. CSRF required. Keyed by `(commentId, callerId)`, so it can only ever touch the caller's own comment — an ignore has no bearing on it. |
+
+Both like routes use the same middleware chain as the comment routes (`authenticateSession, csrfProtection, apiLimiter`) and the same visibility rule as `GET /api/posts/:id`: a post hidden by a mutual ignore (**either** direction) or named by a non-uuid `:id` is **404 Post not found** — you cannot interact with content you cannot see.
+
+**Ignore is mutual and hidden content 404s.** `getHiddenUserIds(viewerId)` (`server/routes.ts`) is the single source for "who is invisible to this viewer": the union of `storage.getUsersIgnoringMe` and `storage.getIgnoredUsers` — ignoring hides content in **both** directions. Every read path that surfaces user-authored content filters through it (`GET /api/users/active`, `/api/posts/local`, `/api/posts/global`, `/api/posts/:id`, `/api/posts/:postId/comments`), as do the like routes. Hidden content returns **404, never 403** — a 403 confirms the content exists, which is itself a leak to a blocked user.
+
+**Every post payload carries `likeCount` and `likedByMe`.** `/api/posts/local`, `/api/posts/global` and `/api/posts/:id` all send `likeCount` (integer, the public denormalised counter) and `likedByMe` (boolean, per-caller). `likedByMe` comes from ONE batched `storage.getLikedPostIds(userId, ids)` call per feed page, never one query per post. There is deliberately **no liker list** — liker identities are never sent, which is why a client must read `likedByMe` and never try to derive its own like state from an array. Both fields go out through `sanitizePostData`.
+
+**The like push is anonymous, on every channel.** Withholding the liker list from the API is only worth anything if the push doesn't hand it back: an author who received "*alice* liked your post" for each like could rebuild the complete liker list from notification history. So `sendPostLikeNotification(postAuthorId, postId)` is not even *given* the liker — it sends the fixed body **"Someone liked your post"** and a `data` payload of `{ type: 'post_like', postId }`, with no username and no user id. (The other notification helpers — messages, comments — do name the sender; only likes are anonymous, because only likes have no liker list to begin with.) Pinned by `tests/integration/postLikeNotification.test.ts`, which mocks `firebase-admin` and asserts on the multicast message itself.
+
+**The feed carries no `comments` array** — only the `commentCount` cache. The full comment list is a `GET /api/posts/:id` thing; a feed client must render its comment badge from `commentCount`.
+
+**Post coordinates — and city/country — are never sent to clients.** The `posts` table has its own `latitude`/`longitude`/`city`/`country` location snapshot (copied from the author at creation), so it is a *second* location channel alongside the author object — sanitizing only the author left it exposed. `sanitizePostData` (`server/routes.ts`) strips **all four** snapshot fields and sanitizes the embedded author; every post-returning client route (`POST /api/posts`, `/local`, `/global`, `/:id`) goes through it, so **no post payload carries any location field**. That includes the **create** response: those are the caller's *own* coordinates, but at full precision (self-coords are rounded to ~0.001° elsewhere via `sanitizeCurrentUser`), and the created post re-enters the client's post data path, so it is stripped like any other post payload. The row itself still stores the snapshot — only the response is stripped. Clients render only the server-computed `distance`. The admin route `/api/admin/posts` (`storage.getAllPosts`) is deliberately **not** covered — moderators do see coordinates.
+
+**Feeds route on the post's location snapshot, not the author's live location.** Each post carries `latitude`/`longitude`/`city`/`country` copied from the author **once, at creation** (`POST /api/posts`) — never updated afterward. `/api/posts/local` and `/api/posts/global` select which feed the *caller* sees from the caller's own live location, then match candidate posts against each post's **own** snapshot (`storage.getLocalPosts` filters by the `posts` snapshot columns, not the authors'). So when a user changes their location, their **existing posts stay where they were posted from** — only future posts and their own feed/discovery view move. (This also retires the `(0,0)` "Null Island" sentinel: a post is global iff its snapshot has no location, never because of a magic coordinate.)
+
+**Location switching is a `PATCH /api/users/me`, not `POST /api/users/location`.** The web + mobile profile "Location" control is a three-state chooser (GPS / City / Anywhere) that writes through `PATCH /api/users/me`. The three payloads:
+
+| Choice | Body | Effect |
+|--------|------|--------|
+| **GPS** | `{ latitude, longitude, city: null, country: null }` | Live coordinates; discoverable within 50 km. |
+| **City** | `{ city, country }` — latitude/longitude **omitted** (absent, *not* `null`) | Server fills the city's spoofed coordinates. **Omit** the coords: the handler's coordinate branches run *after* its city branch, so an explicit `null` would clobber the server-filled city coords. |
+| **Anywhere** | `{ latitude: null, longitude: null, city: null, country: null }` | No location; posts route to the global feed. |
+
+`POST /api/users/location` still exists (updates GPS coordinates only) but is no longer used by the profile location switcher on either platform.
+
+### Messaging / Conversations
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/conversations` | Get all conversation threads with latest message and unread count. |
+| `POST` | `/api/conversations` | Verify a conversation can be started (checks ignore status). |
+| `DELETE` | `/api/conversations/:userId` | Delete all messages in a conversation. CSRF required. |
+| `GET` | `/api/messages/:userId` | Get conversation history with a user; marks messages as read. |
+| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery and FCM push if receiver is offline. |
+| `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. |
+| `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. |
+| `GET` | `/api/messages/unread/count` | Get total unread message count. |
+
+### Ratings
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/ratings` | Submit a 1–5 star rating. CSRF required. Requires prior conversation. IP-hashed for duplicate detection. |
+| `GET` | `/api/users/:id/rating` | Get average rating and count for a user. |
+| `GET` | `/api/ratings/can-rate/:userId` | Check if the current user is eligible to rate another user. |
+
+### Friends (mutual-consent social graph)
+
+A friendship is a **mutual-consent** relationship (request → accept), distinct from the one-way `userFavorites` bookmark. All endpoints require the session cookie; POST/DELETE also require `X-CSRF-Token`. Friend payloads (`GET /api/friends`, `GET /api/friends/requests`) are sanitized via `sanitizeFriendUser` and contain **no location and no presence**: each entry is `{ id, username, avatarUrl, ageRange, gender, bio, city, country, averageRating, ratingCount, isPro, primaryBadge, badgeCount }` — latitude/longitude and `lastActive` are deliberately omitted. `primaryBadge`/`badgeCount` are the same registered-only trivia-badge fields described in [Trivia Badges](#trivia-badges).
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/friends/requests` | Send a friend request. Body: `{ addresseeId }`. CSRF + `friendRequestLimiter` (30/hr). See semantics below. |
+| `POST` | `/api/friends/requests/:userId/accept` | Accept the incoming pending request **from `:userId`** (the requester's user id — exactly the `id` returned in `GET /api/friends/requests`; caller is the addressee). Returns `200 { status: "friends" }`; `404` if no matching pending request from that user; `403` if the caller is already at `FRIENDS_CAP` (500). CSRF required. |
+| `POST` | `/api/friends/requests/:userId/decline` | Decline the incoming pending request **from `:userId`** (caller is the addressee). Returns `200 { status: "declined" }` and leaves a **silent tombstone** (`status='declined'`) — the requester gets no notification and a re-request is a silent no-op. `404` if no matching pending request from that user. CSRF required. |
+| `DELETE` | `/api/friends/:userId` | Remove a friendship (or any pending request) in either direction. Idempotent — returns `200 { ok: true }` even if none existed. CSRF required. |
+| `GET` | `/api/friends` | List accepted friends. Returns `{ friends: [ <friend profile> ] }`. |
+| `GET` | `/api/friends/requests` | List **incoming** pending requests. Returns `{ requests: [ <friend profile of the requester> ] }`. |
+
+> **Friend profile shape** (`sanitizeFriendUser` + per-row interests): `{ id, username, avatarUrl, ageRange, gender, bio, city, country, averageRating, ratingCount, isPro, interests[], primaryBadge, badgeCount }`. **No latitude/longitude, no distance, no presence/last-seen** — coarse `city`/`country` text only. `interests` is the user's public interest list (one query per row, bounded by `FRIENDS_CAP`).
+| `GET` | `/api/friends/status/:userId` | Directed friendship status from the caller's perspective. Returns `{ status: 'none' \| 'pending_out' \| 'pending_in' \| 'friends' }`. |
+
+**`POST /api/friends/requests` semantics** (body `{ addresseeId }`):
+
+- `400 { message: "addresseeId required" }` — missing/invalid (non-UUID) body.
+- `400 { message: "Cannot friend yourself" }` — `addresseeId === self`.
+- `400 { message: "User not found" }` — unknown `addresseeId`.
+- `403 { message: "Register to add friends" }` — either party (caller **or** addressee) is an anonymous/unregistered user. Friends are registered-only on both ends.
+- `403 { message: "Unable to friend this user" }` — an ignore exists in **either direction** (caller ignores addressee or addressee ignores caller).
+- `409 { message: "Already friends" }` — already friends (`status='friends'`).
+- `409 { message: "Request already sent" }` — a pending outbound request already exists (`pending_out`).
+- `200 { status: "friends" }` — a **reverse** pending request existed (`pending_in`); sending one back **auto-accepts** it.
+- `200 { status: "pending" }` (silent) — a prior **declined** tombstone from the caller to this addressee exists; the call is a silent no-op (no new request, no re-ping).
+- `403 { message: "Friends limit reached" }` — the caller is already at `FRIENDS_CAP` (500).
+- `200 { status: "pending" }` — otherwise a new pending request is created.
+
+### Reports
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/users/report` | Report a user with reasons array and optional custom text. Optional `contextType: 'profile' \| 'conversation'` (default `'profile'`); `'conversation'` triggers server-side capture of an immutable evidence snapshot (last 20 messages, both directions, no `audioData`) into `reportEvidence` — see [Content Moderation](../08_security/05_content_moderation.md). CSRF required. |
+| `POST` | `/api/posts/:id/report` | Report a post with reasons from a predefined list. CSRF required. |
+
+### Notifications
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/notifications/register` | Register an FCM device token for push notifications. CSRF required. `{ fcmToken, platform: "android" \| "ios" \| "web", deviceInfo }`. |
+| `POST` | `/api/notifications/unregister` | Deactivate an FCM token (sets it inactive). Auth + CSRF required. Body: `{ fcmToken }`. Used by web opt-out and logout; also available to mobile for logout cleanup. |
+
+### Web push — manual on-device verification
+
+Real service-worker delivery cannot run in the test env, so verify by hand once
+the 7 `VITE_FIREBASE_*` vars are set and the app is served over HTTPS (or
+http://localhost):
+
+1. Sign in, open Settings → enable the notifications toggle, grant permission.
+2. Confirm a `device_tokens` row exists with `platform='web'`, `is_active=true`.
+3. **Close the tab** (or fully background the browser).
+4. From another account, send the user a message.
+5. Expect an OS notification within a few seconds; clicking it focuses/opens the app.
+6. Toggle off (or log out) → confirm the row flips to `is_active=false`.
+
+### Misc / System
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/health` | Liveness + DB connectivity probe. No auth. Returns `{ status: "ok" \| "degraded", db, timestamp }`. |
+| `GET` | `/api/interests/available` | Get interests that have ≥10 active trivia questions. |
+| `GET` | `/api/health/trivia` | Check trivia system health; returns question count and per-interest coverage. |
+| `GET` | `/api/avatars/:userId/:style/:seed?format=svg\|png` | Proxy DiceBear avatars through the server (avoids client-side CORS/firewall issues). `format` defaults to `svg` (unchanged web behavior); `png` was added for mobile — RN's `Image` cannot render SVG, so `mobile/src/utils/avatarUrl.ts#resolveAvatarUrl` requests `?format=png` (DiceBear `size=200`). An unrecognized `format` value returns `400`. Cached for 1 year. |
+| `GET` | `/api/voice/ice-servers` | Returns `{ iceServers: RTCIceServer[] }` for bootstrapping WebRTC peer connections. Authenticated (so anonymous scrapers cannot harvest TURN credentials). STUN-only by default; TURN is configured via `VOICE_ICE_SERVERS`. Rate-limited. |
+
+### Trivia Duels
+
+All duel endpoints require the session cookie. POST endpoints also require `X-CSRF-Token`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/duels` | Create a duel. Body: `{ category?, opponentId?, allowBot?, vsBot? }`. With `opponentId` it's a direct challenge; without, matchmaking runs (human-first, async fallback, rating-neutral bot if `allowBot: true`). `vsBot: true` **forces** a practice duel against the DuelBot — it skips matchmaking entirely (no human candidate is ever considered, live or async) and is distinct from `allowBot`, which only *permits* the bot as a last-resort matchmaking fallback; `400` if `vsBot` is combined with `opponentId`. Returns `{ duel }`. An explicit `category` is **strict** — questions come only from that category (no cross-category backfill); `400 { message: "Not enough trivia questions in this category to start a duel" }` if the category pool is below `DUEL_QUESTION_COUNT`. Anti-spam: at most `DUEL_MAX_OPEN_PER_OPPONENT` (default 3) open (non-terminal) duels per challenger→opponent pair; exceeding it returns `429`. Bot/practice duels are exempt. |
+| `GET` | `/api/duels` | List the caller's duels (all statuses), enriched for the UI: `{ duels }` where each row has `opponentUsername`, `yourScore`, `opponentScore` (null until the duel is terminal — fairness), `uiStatus` (`your-turn`/`waiting`/`won`/`lost`/`draw`/`expired`), and a display `meta` string. |
+| `GET` | `/api/duels/:id/next` | Reveal the caller's next question (server-timestamped; correct answer excluded). Returns `{ question }` (incl. `difficulty` and `interest`) or `{ question: null }` when the run is complete. |
+| `POST` | `/api/duels/:id/answer` | Submit an answer. Body: `{ questionId, selectedAnswer }`. Server-authoritative timing + speed scoring; one answer per question enforced. Returns `{ accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` — `pointsAwarded = basePoints + speedBonus` (the split + `secondsLeft` on the timer drive the "{base} base + {bonus} speed bonus · {n}s left" feedback line; all zero on a wrong/timeout/rejected submit); `correctAnswer` is the just-answered question's answer (safe to reveal; the answer is now locked), or `""` when the submit is rejected. CSRF required. |
+| `POST` | `/api/duels/:id/rematch` | Re-challenge the same opponent with a new duel. CSRF required. Caller must be a participant. |
+| `GET` | `/api/duels/:id/detail` | Participant-only duel summary: `{ detail }` with the caller's rating/finished flag and the opponent's username, isBot flag, rating, and finished flag. Opponent **rating** is exposed but opponent **score** is deliberately omitted (fairness). |
+| `GET` | `/api/duels/:id/result` | Head-to-head result for the caller: `{ result }` with outcome, your/opponent score, per-question breakdown, and `yourRatingBefore`/`yourRatingAfter` (the caller's rating delta — non-null only for a completed rated/non-bot duel; null for bot/expired/in-progress). Opponent score and answers are revealed only once the duel is terminal (completed/expired). Also returns `opponentId` (the human opponent's user id, or `null` for a bot duel) — used by the web/mobile "Add friend" affordance on the results screen. **Expiry forfeit:** when a duel expires (24h window) with exactly one player having completed their run and the other never playing, the finisher is recorded as `winnerId` (a *forfeit win* — outcome `won`/`lost`, not `draw`). Forfeits change the displayed outcome only: Glicko ratings and W/L/D stats are **not** touched on expiry (so an absent opponent can't be farmed for rating). A genuine no-contest (neither or both unfinished) stays `winnerId: null` → `draw`. Bot duels never award a forfeit. |
+| `GET` | `/api/me/stats` | Caller's Glicko rating plus W/L/D/streak/totalDuels aggregate. |
+
+### Trivia Badges
+
+Per-category titles (e.g. "Tech Genius") earned by skill + regular play in **human** trivia duels (bot-duel answers never count). Badge status is derived **at read time** from `user_category_stats` rows — never stored — via `server/badges.ts#computeBadges`, so a threshold change or a lapsed activity window takes effect immediately with no migration or recompute job. Criteria (env-overridable, see `CLAUDE.md` → Environment Variables): `answerCount >= BADGE_MIN_ANSWERS` (default 100) AND accuracy `>= BADGE_MIN_ACCURACY` (default 0.8) AND `lastQualifyingDuelAt` within `BADGE_ACTIVE_WINDOW_DAYS` (default 30). Badges are **registered-only** — an anonymous (unregistered) user's badges never appear on public surfaces.
+
+The API always carries the `interest` key (e.g. `Technology`), never the display title — `BADGE_NAMES` (`shared/constants.ts`) maps interest → display name client-side.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/me/badges` | Session required. Own-progress view: `{ thresholds: { minAnswers, minAccuracy, activeWindowDays }, isRegistered, categories: [{ interest, answerCount, correctCount, accuracy, duelsPlayed, lastQualifyingDuelAt, state }] }` where `state` is `"active"` \| `"dormant"` \| `"none"`. Unlike public surfaces, this endpoint ignores registration on the per-category `state` (an anonymous user sees honest progress; the client shows a "Register to display badges" hint using the top-level `isRegistered` flag). |
+
+**Public badge fields**: `primaryBadge` (string \| null — the highest-ranked active badge's interest key) and `badgeCount` (integer) appear on `GET /api/users/active` rows and friend payloads; `GET /api/users/:id` additionally includes the full `badges` array (all active interest keys, primary first). All three are computed by the fail-soft `getBadgesForUsers` batch lookup — on any DB error it logs and returns an empty map so discovery/profile/friends requests degrade gracefully instead of 500ing.
+
+**Discovery sort**: `GET /api/users/active` sorts active badge-holders before non-holders, then by interest match %, then by distance (TriviaBot/SupportBot are still injected at fixed positions 0/1 after this sort).
+
+### Pro Tier / Ghost Mode / Beans
+
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `POST` | `/api/users/me/ghost-mode` | Session + CSRF | Toggle Ghost Mode. Body: `{ enabled: boolean }`. Returns `200 { ghostMode }` on success. Returns `403 { message: "Pro required" }` when `enabled: true` and caller is not Pro. Disabling is always allowed (any tier). |
+| `POST` | `/api/me/pro/redeem` | Session + CSRF | Redeem Beans to extend a Pro subscription. Body: `{ plan: 'day' \| 'month' \| 'year', idempotencyKey: string }`. Debits the caller's Bean balance and extends `proExpiresAt`. Returns `{ tier, proExpiresAt, beanBalance }`. Costs: `day` 10 / `month` 300 / `year` 3,600 Beans (`PRO_PLAN_COST_CB`). Returns `402` when the caller has insufficient Beans. The `idempotencyKey` makes the operation safe to retry — a duplicate key with the same `plan` returns the original result without re-debiting. |
+
+**User payload notes (Beans)**
+
+- **Own-user responses** (`POST /api/users/anonymous`, `GET /api/users/me`): include `beanBalance` (centibeans; 1 Bean = 100 centibeans).
+- **Other-user responses**: `beanBalance` is **never** included; Bean balances are private to the owner.
+
+### Beans are earn-only
+
+Beans are **never sold** — there is no purchase endpoint (the SSLCommerz order/IPN endpoints were removed 2026-11-29). The only credit path is the duel-finalise earn hook: human duels only, attestation-gated, 0.25 Bean per question attempted + 1 Bean per win, capped at 50 Beans per rolling 24 h. Attestation is available only to store-installed Android/iOS builds, so web clients and third-party clients cannot earn.
+
+**Duel answer attestation headers** (`POST /api/duels/:id/answer`)
+
+Two optional request headers enable the Bean-earning attestation gate:
+
+| Header | Values | Purpose |
+|--------|--------|---------|
+| `x-attestation-token` | opaque token string | Device integrity token. On Android (Phase 2b): a real Play Integrity token whose `nonce` field must equal `base64url(SHA-256("<userId>:<duelId>"))`. On iOS (Phase 2c, server): `base64(JSON{keyId, assertion})` where `assertion` is the App Attest CBOR assertion signed over `SHA-256(nonce)` by the registered device key. |
+| `x-attestation-platform` | `android` \| `ios` | Identifies the attestation stack to verify against |
+
+When a valid token is presented, the participant row is flagged `earnAttested = true`, which gates Bean earning at duel finalisation. Unattested answers are accepted and scored normally — attestation only affects whether Beans are awarded. The nonce is computed server-side via `attestationNonce(userId, duelId)` in `server/duelRoutes.ts`. Android: a nonce mismatch, expired timestamp (>5 min), incorrect package name, or missing verdict fails closed. iOS: the assertion is verified against the device's registered public key (key→user binding enforced), and a non-monotonic signCount (rollback) fails closed.
+
+**Android mobile client (Phase 2b):** the React Native app sends these headers automatically on `POST /api/duels/:id/answer`. `mobile/src/services/attestation.ts#getAttestationToken(userId, duelId)` calls the `PlayIntegrityModule` Kotlin native module, which computes `nonce = base64url(SHA-256("<userId>:<duelId>"))` natively and requests the token from Google Play. `mobile/src/services/duelApi.ts#answer()` attaches the resulting headers via the `extraHeaders` parameter of `apiClient`.
+
+**iOS (Phase 2c):** the server side is shipped (`AppAttestVerifier` + the registration endpoints below). The RN iOS mobile client now lazily registers a device key via `POST /api/attestation/ios/challenge` + `/register` (once per device key, on the first earn) and attaches `x-attestation-token` + `x-attestation-platform: ios` on `POST /api/duels/:id/answer`. iOS Bean earning fires once the App Attest entitlement / `APP_ATTEST_APP_ID` + on-device verification are configured (see `mobile/ios/CoffeeShopMobile/APP_ATTEST_SETUP.md`).
+
+**iOS App Attest registration endpoints**
+
+The device registers its App Attest key once before it can produce per-duel assertions. Both endpoints require an authenticated session + CSRF and are rate-limited; both return `503` when `APP_ATTEST_APP_ID` is unset.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/api/attestation/ios/challenge` | Issue a one-time server challenge. Returns `{ challenge }` (5-min TTL, single-use, bound to the calling user). |
+| `POST` | `/api/attestation/ios/register` | Verify an App Attest attestation and bind the device key to the user. Body: `{ keyId, attestation, challenge }` → `{ registered: true }`. `400` on an invalid/expired challenge or an invalid attestation; `409` when the `keyId` is already owned by another user. |
+
+### Admin endpoints (`/api/admin/*`)
+
+All admin endpoints require the `adminSessionToken` httpOnly cookie (set after `POST /api/admin/auth/login`).
+
+**Authentication**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/admin/auth/login` | Admin login. Rate limited. Sets `adminSessionToken` cookie. |
+| `POST` | `/api/admin/auth/logout` | Admin logout. CSRF required. |
+| `GET` | `/api/admin/check-auth` | Check if current admin session is valid. |
+| `GET` | `/api/admin/csrf-token` | Get a CSRF token for the admin session. |
+| `POST` | `/api/admin/auth/change-password` | Change admin password. CSRF required. |
+| `POST` | `/api/admin/auth/request-reset` | Request admin password reset email. Rate limited. |
+| `POST` | `/api/admin/auth/reset-password` | Reset admin password with token. |
+
+**User management**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/users` | List all users with ban status. Supports `?limit`, `?offset`, `?search`. |
+| `POST` | `/api/admin/users/:id/ban` | Ban a user. CSRF required. `{ reason, duration? }` (duration in hours; null = permanent). |
+| `POST` | `/api/admin/users/:id/unban` | Unban a user. CSRF required. |
+| `DELETE` | `/api/admin/users/:id` | Hard-delete a user and all associated data. CSRF required. |
+| `POST` | `/api/admin/users/:id/pro` | Grant Pro tier to a user. CSRF required. Body: `{ days: integer 1..3650 }`. Sets `tier='pro'` and `proExpiresAt`. Audit-logged. Phase-1 billing stand-in. |
+| `DELETE` | `/api/admin/users/:id/pro` | Revoke Pro tier from a user. CSRF required. Resets `tier='free'`, clears `proExpiresAt`, and disables Ghost Mode (`ghostMode=false`). Audit-logged. |
+
+**Content moderation**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/posts` | List all posts with pagination. |
+| `DELETE` | `/api/admin/posts/:id` | Delete any post. CSRF required. |
+
+**User reports**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/reports` | List user reports. Supports `?status`, `?limit`, `?offset`. |
+| `GET` | `/api/admin/reports/:id/evidence` | Fetch the conversation-evidence transcript for a report (`{ evidence: ReportEvidence[] }`; empty for `contextType: 'profile'` reports). Every view is audit-logged via `logAdminAction` — see [Content Moderation](../08_security/05_content_moderation.md). |
+| `PATCH` | `/api/admin/reports/:id/action` | Take action on a user report: `dismiss`, `warn_user`, `restrict_user`, or `ban_user`. `warn_user`/`restrict_user` record a `moderationActions` row (audit-logged) and send the user a SupportBot DM; `restrict_user` additionally time-boxes a 72h can't-DM-strangers restriction. `ban_user` additionally force-closes the user's live WebSocket. CSRF required. |
+
+**Post reports**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/post-reports` | List post reports. Supports `?status`, `?limit`, `?offset`. |
+| `PATCH` | `/api/admin/post-reports/:id/action` | Take action: `dismiss` or `delete_post`. CSRF required. |
+
+**Trivia management**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/trivia/questions` | List trivia questions with filtering (`?interest`, `?difficulty`, `?isActive`, `?status` ∈ `published`/`pending_review`/`rejected`, `?page`, `?limit`). |
+| `GET` | `/api/admin/trivia/questions/:id` | Get a single trivia question. |
+| `POST` | `/api/admin/trivia/questions` | Create a trivia question. CSRF required. |
+| `PUT` | `/api/admin/trivia/questions/:id` | Update a trivia question. CSRF required. |
+| `POST` | `/api/admin/trivia/questions/:id/review` | Review queue: approve (→`published`) or reject (→`rejected`) an AI-generated question via `{ decision: 'approve' \| 'reject' }`. Logs `trivia_approve`/`trivia_reject` admin action. CSRF required. |
+| `DELETE` | `/api/admin/trivia/questions/:id` | Soft-delete a question; `?permanent=true` for hard delete (requires `super_admin`). CSRF required. |
+| `POST` | `/api/admin/trivia/questions/bulk` | Bulk-import an array of trivia questions. CSRF required. |
+| `GET` | `/api/admin/trivia/stats` | Get question count statistics grouped by interest/difficulty. |
+
+**SupportBot management**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/admin/support/bug-reports` | List bug reports. Supports `?status`, `?priority`, `?page`, `?limit`. |
+| `PATCH` | `/api/admin/support/bug-reports/:id` | Update a bug report (status, priority, admin notes). CSRF required. |
+| `GET` | `/api/admin/support/feature-requests` | List feature requests. |
+| `PATCH` | `/api/admin/support/feature-requests/:id` | Update a feature request. CSRF required. |
+| `GET` | `/api/admin/support/faqs` | List all FAQ entries. |
+| `PATCH` | `/api/admin/support/faqs/:id` | Update a FAQ entry. CSRF required. |
+
+---
+
+## WebSocket Protocol
+
+### Endpoint
+
+```
+ws://localhost:5000/ws        (development)
+wss://yourdomain.com/ws       (production)
+```
+
+### Authentication
+
+The WebSocket connection is authenticated using the `sessionToken` httpOnly cookie. Browsers automatically include cookies in the WebSocket upgrade request. The server parses the `Cookie` header on upgrade, validates the session token against the database, and checks if the user is banned. If any check fails, the connection is closed with code `1008`.
+
+In production, the server also validates the `Origin` header against `runtimeOrigins`. In development, unrecognised origins are logged but allowed.
+
+### Connection lifecycle
+
+1. Client opens `new WebSocket(wsUrl)` — no explicit auth parameters needed.
+2. Server validates session cookie and ban status.
+3. If valid, server sends `{ type: "authenticated", userId }`.
+4. Client starts using the connection.
+5. On disconnect, client reconnects with exponential back-off (max 10 attempts, base 1 s, max 60 s, ±25% jitter).
+
+### Heartbeat
+
+The client sends `{ type: "ping", timestamp: <ms> }` every 30 seconds. The server responds with `{ type: "pong", timestamp: <ms> }`. If 3 consecutive pings go unanswered the client closes the connection to trigger reconnection.
+
+The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`CLOSING` entries from the in-memory `wsConnections` map.
+
+### Client → Server message types
+
+| `type` | Payload | Description |
+|--------|---------|-------------|
+| `ping` | `{ timestamp }` | Heartbeat ping |
+| `sendMessage` | `{ receiverId: string, content: string }` | Send a chat message (max 5 000 chars). Rate-limited. Delivers to receiver if online; triggers FCM push if offline. Also handles TriviaBot and SupportBot commands. |
+| `duelGetQuestion` | `{ duelId: string }` | Request the caller's next unanswered duel question (mirrors `GET /api/duels/:id/next`). **Participant-only** — a non-participant gets `{ type: "error", message: "Not your duel" }` (parity with the REST 403). |
+| `duelAnswer` | `{ duelId: string, questionId: string, selectedAnswer: string }` | Submit a duel answer over WebSocket (mirrors `POST /api/duels/:id/answer`). **Participant-only** (same error as above). Both duel WS messages are throttled by the per-user WebSocket rate limiter (30/min), matching the REST `duelLimiter`. |
+| `voiceNoteOffer` | `{ toUserId, offerId, durationSec, sdp }` | Initiate a P2P voice-note call. The server relays the SDP offer to the recipient if they are online; replies `voiceNoteUnavailable` otherwise. **No audio ever passes through the server.** **Phase 1 note:** voice is disabled server-side (see below). |
+| `voiceNoteAnswer` | `{ toUserId, offerId, sdp }` | Receiver accepts and sends back their SDP answer; relayed to the sender. |
+| `voiceNoteReject` | `{ toUserId, offerId }` | Receiver declines; the server relays the rejection and writes a `declined` outcome marker. |
+| `voiceNoteCancel` | `{ toUserId, offerId }` | Sender cancels before the receiver answers; relayed to the receiver, no marker written. |
+| `voiceNoteIce` | `{ toUserId, offerId, candidate }` | Relay an ICE candidate to the other peer (opaque to the server). |
+| `voiceNoteResolve` | `{ offerId, outcome }` | Sent by the **receiver only** once the transfer is complete (outcome `accepted`) or definitively failed (outcome `missed`); the server writes the terminal outcome marker. The server derives sender and receiver from its short-lived offer registry. |
+
+### Server → Client message types
+
+| `type` | Payload | Description |
+|--------|---------|-------------|
+| `authenticated` | `{ userId }` | Sent once after successful connection authentication |
+| `pong` | `{ timestamp }` | Heartbeat response |
+| `newMessage` | `{ message: Message & { sender: User } }` | Incoming chat message (real-time delivery to recipient) |
+| `messageSent` | `{ message: Message }` | Confirmation to the sender that their message was persisted |
+| `error` | `{ message: string }` | Error response (rate limit, invalid content, auth failure, etc.) |
+| `duelQuestion` | `{ duel, question }` | Response to `duelGetQuestion` — the next question with server-set reveal timestamp. |
+| `duelAnswerResult` | `{ accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` | Response to `duelAnswer` (same shape as the REST `POST /api/duels/:id/answer`). |
+| `duelChallenge` | `{ duel }` | Pushed to the opponent when a new direct challenge is created, or when it becomes their turn in an async duel. |
+| `duelOpponentProgress` | `{ duelId, completedQuestions }` | Pushed when the opponent finishes their run so the waiting player can see progress. |
+| `duelComplete` | `{ duel, result }` | Pushed to both players when a duel reaches final state (winner, draw, or expired). |
+| `voiceNoteOffer` | `{ fromUserId, offerId, durationSec, sdp }` | Relayed to the intended recipient; `fromUserId` is set by the server. |
+| `voiceNoteAnswer` | `{ fromUserId, offerId, sdp }` | Relayed to the sender after receiver accepts. |
+| `voiceNoteReject` | `{ fromUserId, offerId }` | Relayed to the sender when the receiver declines. |
+| `voiceNoteCancel` | `{ fromUserId, offerId }` | Relayed to the receiver when the sender cancels. |
+| `voiceNoteIce` | `{ fromUserId, offerId, candidate }` | ICE candidate relayed between peers. |
+| `voiceNoteUnavailable` | `{ offerId, reason: "offline" \| "busy" }` | Sent back to the **sender** when the recipient is not connected. |
+
+> **Phase 1 — Voice disabled (fail-closed):** `server/entitlements.ts#hasVoiceAccess` returns `false` for all users in Phase 1. While this is the case: a `voiceNoteOffer` is answered immediately with `voiceNoteUnavailable` (no offer is relayed); a `sendMessage` carrying `audioData` (legacy audio-message path) is rejected with an `error` response. No voice audio flows — the signaling and audio-message paths both fail closed. Voice turns on in Phase 2 when SSLCommerz fiat payment wires the `voiceUnlocked` entitlement (see `docs/superpowers/specs/2026-07-03-tiered-access-voice-monetization-design.md` §4a).
+
+> **Offline nudges**: When the target player is not connected, `duelChallenge` and `duelComplete` events are delivered via FCM push notification instead.
+
+> **Voice-note audio routing**: Audio bytes travel exclusively peer-to-peer over a WebRTC `RTCDataChannel`. The server only relays SDP/ICE signaling messages and writes a no-audio outcome marker (a `messages` row with `messageType='voice-note'`, `content` = `accepted`|`declined`|`missed`, `audioDuration` set, `audioData` null). Audio is never stored server-side or in browser storage and plays exactly once — there is no replay after a page refresh.
+
+### Message routing
+
+When the server receives a `sendMessage` event:
+
+1. Validates content (not empty, max 5 000 chars).
+2. Applies per-user rate limiting (`checkWebSocketRateLimit`).
+3. Checks if receiver is a bot (`isBotUser`). If so, routes to `handleTriviaBotMessage` or `handleSupportBotMessage`.
+4. Checks if receiver has ignored the sender.
+5. Sanitises and persists the message via `storage.createMessage`.
+6. Looks up the receiver in the in-memory `wsConnections` map:
+   - **Online**: sends `{ type: "newMessage", message }` directly.
+   - **Offline**: calls `sendMessageNotification` (FCM push notification).
+7. Sends `{ type: "messageSent", message }` back to the sender.
+
+### Unread count
+
+Unread message counts are not pushed over WebSocket in real time. The client polls `GET /api/messages/unread/count` and marks conversations as read by calling `POST /api/messages/:userId/read` when a chat is opened.
+
+---
+
+## Error codes
+
+Standard HTTP status codes are used throughout. Common patterns:
+
+- `400` — validation failure (invalid input, missing required fields)
+- `401` — not authenticated (no session cookie or expired session)
+- `403` — forbidden (banned user, CSRF failure, insufficient permissions)
+- `404` — resource not found
+- `409` — conflict (duplicate username, already reported)
+- `500` — internal server error (sanitised message in production)

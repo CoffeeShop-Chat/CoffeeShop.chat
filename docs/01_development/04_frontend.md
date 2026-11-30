@@ -1,0 +1,212 @@
+# Frontend
+
+The web client is a React 18 single-page application built with Vite. In development, Vite's dev server middleware is mounted directly inside the Express app (`server/vite.ts`), so both API and client are served from the same origin on port 5000. The production build lands in `dist/public/` and is served as static files by Express.
+
+---
+
+## Entry points
+
+| File | Purpose |
+|------|---------|
+| `client/index.html` | Vite HTML template; in production the server injects a per-request CSP nonce into inline `<script>` and `<style>` tags |
+| `client/src/main.tsx` | `ReactDOM.createRoot` entry point |
+| `client/src/App.tsx` | Root component: wraps the tree with all providers, mounts the Wouter router |
+
+---
+
+## Wouter routes (`client/src/App.tsx`)
+
+| Path | Component | Notes |
+|------|-----------|-------|
+| `/` | `Home` (pages/home.tsx) | Main authenticated app shell — renders tabs |
+| `/terms` | `Terms` | Terms of service page |
+| `/verify-email/:token` | `VerifyEmail` | Email verification callback |
+| `/magic-link/:token` | `MagicLink` | Magic-link login callback |
+| `/password-reset/:token` | `PasswordReset` | Password reset form |
+| `/panel-m4g7r9k/login` | `AdminLogin` | Admin login (obscured URL) |
+| `/panel-m4g7r9k/reset-password/:token` | `AdminPasswordResetForm` | Admin password reset |
+| `/panel-m4g7r9k/reset-password` | `AdminPasswordResetRequest` | Admin reset request form |
+| `/panel-m4g7r9k` | `AdminPanel` | Full admin dashboard |
+| `*` | `NotFound` | 404 fallback |
+
+All routes are declared in the `Router` component inside `App.tsx`. GA4 page-view events are fired on every route change via `trackPageView`.
+
+---
+
+## Pages (`client/src/pages/`)
+
+| File | Description |
+|------|-------------|
+| `home.tsx` | Main shell: conditionally renders `OnboardingFlow` or the tab-based app UI |
+| `admin.tsx` | Admin dashboard panel |
+| `adminLogin.tsx` | Admin login form |
+| `adminPasswordResetRequest.tsx` | Admin password reset request |
+| `adminPasswordResetForm.tsx` | Admin new-password form |
+| `verifyEmail.tsx` | Reads the token from the URL, calls `/api/users/verify-email/:token` |
+| `magicLink.tsx` | Reads the token from the URL, calls `/api/auth/magic-link/:token` |
+| `passwordReset.tsx` | Password reset form; calls `/api/auth/password-reset/:token` |
+| `terms.tsx` | Static terms of service |
+| `not-found.tsx` | 404 page |
+
+---
+
+## Component groups (`client/src/components/`)
+
+| Directory | Contents |
+|-----------|----------|
+| `auth/` | `LoginModal.tsx`, `PasswordResetModal.tsx` — email/password and magic-link login flows |
+| `chat/` | `ChatTab.tsx`, `ChatWindow.tsx` — conversation list and the real-time chat view |
+| `feed/` | `FeedTab.tsx`, `FeedList.tsx`, `PostItem.tsx`, `PostReportDialog.tsx` — local/global post feed |
+| `comments/` | `CommentsList.tsx`, `CommentInput.tsx` — post comments |
+| `admin/` | `PostReportsQueue.tsx`, `ChangePasswordModal.tsx` — admin-specific UI |
+| `onboarding/` | `OnboardingFlow.tsx`, `LandingPage.tsx`, `LocationPermissionModal.tsx` — first-run experience |
+| `profile/` | `ProfileTab.tsx`, `LinkEmailModal.tsx` — user profile view and email linking |
+| `users/` | `ActiveUsersTab.tsx` — nearby/active users list with interest-match percentages |
+| `main/` | `AppHeader.tsx` — top navigation bar |
+| `ui/` | shadcn/Radix primitive wrappers + custom atoms (`StampAvatar.tsx`, etc.) |
+| Root components | `clickable-star-rating.tsx`, `user-report-dialog.tsx` — shared interactive components; `ErrorBoundary.tsx` — top-level backstop (mounted in `App.tsx` inside `ThemeProvider`) that catches uncaught render errors and shows a recover/reload screen; `OfflineBanner.tsx` — app-wide `navigator.onLine` heads-up |
+
+---
+
+## Contexts (`client/src/contexts/`)
+
+### `UserContext.tsx`
+
+Central auth context. Holds the authenticated `user` object, the `csrfToken` string, and methods `login`, `logout`, `refreshCsrfToken`. On every mount it calls `GET /api/users/me` to rehydrate a session from the existing httpOnly cookie, even when no user is cached in `localStorage`; this is what restores password and magic-link sign-ins on a returning device. The check is bounded to 5 seconds. The home route waits for it only when no cached user can be rendered immediately, preserving the existing stale-cache trade-off. CSRF tokens are fetched from `GET /api/csrf-token` and refreshed automatically on expiry. The context is consumed throughout the app via `useUser()`.
+
+### `WebSocketContext.tsx`
+
+Manages the single WebSocket connection to `wss://<host>/ws`. Authentication is implicit — the browser automatically sends the `sessionToken` httpOnly cookie on the WebSocket upgrade request. Key behaviour:
+
+- Connects when `user` is set; disconnects and cleans up when `user` is null.
+- Heartbeat: sends `{ type: "ping" }` every 30 seconds; closes the connection if 3 consecutive pongs are missed.
+- Reconnects with exponential back-off (base 1 s, max 60 s, ±25% jitter) for up to 10 attempts, then sets `connectionStatus` to `"failed"`.
+- Exposes `sendMessage(receiverId, content)`, `onMessage(cb)` (returns unsubscribe), `onMessageSent(cb)`, `isConnected`, and `connectionStatus`.
+
+Consumed via `useWebSocket()`.
+
+### `ThemeContext.tsx`
+
+Light/dark mode toggle backed by `next-themes`. Consumed via the standard `useTheme()` hook.
+
+---
+
+## Data fetching (`client/src/lib/`)
+
+### `queryClient.ts`
+
+Creates the TanStack Query `QueryClient` with global defaults:
+
+- `staleTime: Infinity` — data is never considered stale without an explicit invalidation.
+- `refetchOnWindowFocus: false`, `refetchInterval: false`.
+- Mutations have no automatic retry.
+
+Also exports `apiRequest(method, url, data?)` — the central fetch wrapper. It:
+
+1. Reads the current CSRF token from the `UserContext` getter registered via `setCsrfTokenGetter`.
+2. For `POST`/`PUT`/`PATCH`/`DELETE` requests (except CSRF-exempt endpoints such as `/api/users/anonymous` and `/api/auth/login`), adds `X-CSRF-Token` to the request headers. If no token is available, it attempts a refresh before throwing.
+3. Sends all requests with `credentials: "include"` so the httpOnly session cookie is attached.
+4. Detects `401` responses and calls the session-expired handler (triggers logout).
+
+`getQueryFn` (the default query fetcher) applies the same `401` handling: `returnNull`-mode queries (optional-auth reads) resolve to `null`, while `throw`-mode queries also trigger the session-expired handler — so a background GET hitting an expired session logs the user out consistently with mutations, rather than leaving a stale half-authed state.
+
+### `lib/apiClient.ts`
+
+Higher-level typed API helper functions that call `apiRequest` and return typed responses. Imported by components instead of calling `apiRequest` directly.
+
+---
+
+## Design System
+
+### Philosophy
+
+The design system is named "Café Quotidien" — a warm, paper-and-espresso aesthetic that avoids generic purple-gradient UI patterns. The visual identity is grounded in muted terracotta primary tones against a warm parchment background.
+
+> Note: The legacy root file `DESIGN_SYSTEM.md` describes a "Café Brutalist" system with terracotta/rust tokens. The actual implementation in `tailwind.config.ts` and `client/src/index.css` uses a refined palette described below. The DESIGN_SYSTEM.md document is a design-intent reference, not the canonical source of truth for implemented tokens.
+
+### Palette (verified against `client/src/index.css`)
+
+All colour tokens are bare HSL triplets consumed as `hsl(var(--token) / <alpha-value>)`.
+
+**Light mode**
+
+| Token | HSL | Role |
+|-------|-----|------|
+| `--background` | 40 45% 91% | Warm parchment page background |
+| `--foreground` | 26 31% 10% | Near-black espresso text |
+| `--card` | 41 40% 85% | Card surface, slightly darker than background |
+| `--primary` | 17 56% 51% | Terracotta — primary interactive colour |
+| `--primary-foreground` | 32 100% 97% | Off-white on primary backgrounds |
+| `--secondary` | 26 31% 10% | Espresso — high-contrast secondary |
+| `--accent` | 23 61% 86% | Pale crema accent surface |
+| `--accent-foreground` | 16 59% 40% | Deep crema text on accent surfaces |
+| `--muted` | 40 36% 78% | Muted sand |
+| `--muted-foreground` | 28 20% 29% | Subdued text |
+| `--border` / `--input` | 40 33% 73% | Warm clay borders |
+| `--destructive` | 7 59% 44% | Error red |
+| `--success` | 86 37% 35% | Forest green |
+| `--warn` | 36 62% 48% | Amber warning |
+| `--crema-deep` | 16 59% 40% | Deep crema accent |
+| `--radius` | 0.75rem | Global border radius base |
+
+**Dark mode** (`.dark` class, toggled by `ThemeContext`)
+
+| Token | HSL | Role |
+|-------|-----|------|
+| `--background` | 27 27% 8% | Very dark espresso background |
+| `--foreground` | 39 49% 88% | Warm cream text |
+| `--card` | 26 29% 11% | Slightly lighter card surface |
+| `--primary` | 18 73% 60% | Brighter terracotta in dark context |
+| `--muted` | 29 30% 14% | Dark muted surface |
+
+### Typography (verified against `tailwind.config.ts`)
+
+```typescript
+fontFamily: {
+  display: ["Geist", "ui-sans-serif", "system-ui", "sans-serif"],  // Headings / display
+  sans:    ["Geist", "ui-sans-serif", "system-ui", "sans-serif"], // Body / UI
+  mono:    ['"JetBrains Mono"', "ui-monospace", "Menlo", "monospace"],
+}
+```
+
+The type system is sans-serif throughout: both `display` (headings) and `sans` (body/UI) use **Geist** — `display` differs only by larger size/weight, not typeface. Serif (Playfair Display) was removed on 2026-06-06. The legacy `DESIGN_SYSTEM.md` specifies Fraunces + Outfit; always trust `tailwind.config.ts`.
+
+### Custom Tailwind tokens (verified against `tailwind.config.ts`)
+
+**Box shadows** — evoke layered paper:
+
+```
+shadow-paper-1  0 1px 0 + 0 1px 2px  (subtle lift)
+shadow-paper-2  0 1px 0 + 0 4px 14px (card elevation)
+shadow-paper-3  0 2px 0 + 0 12px 32px (modal elevation)
+```
+
+**Letter spacing:**
+
+```
+tracking-eyebrow  0.16em
+tracking-cap      0.12em
+```
+
+**Border radius:**
+
+```
+rounded-stamp  6px
+rounded-xl     18px
+```
+
+**Keyframes / animations:**
+
+```
+animate-typing   — typing-bounce dots (1.2 s, ease-in-out, infinite)
+animate-shimmer  — loading skeleton shimmer (1.6 s, linear, infinite)
+animate-accordion-down / up — Radix Accordion open/close (0.2 s, ease-out)
+```
+
+### shadcn/ui and Radix
+
+Components are scaffolded with shadcn/ui (see `components.json`). All Radix UI primitives are listed in `package.json` under `@radix-ui/*`. Custom component wrappers live in `client/src/components/ui/`.
+
+### Light / dark theming
+
+Theme is managed by `next-themes` wrapped in `ThemeContext`. The `.dark` class is applied to the `<html>` element by `next-themes`. All colour tokens are redefined under `.dark` in `client/src/index.css`, so switching the class is sufficient to retheme the entire application without JavaScript intervention.

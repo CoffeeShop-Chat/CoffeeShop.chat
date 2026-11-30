@@ -1,0 +1,621 @@
+import React, {useState, useEffect, useRef, useCallback, useMemo} from 'react';
+import {
+  View,
+  StyleSheet,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+} from 'react-native';
+import {Appbar, ActivityIndicator, Text} from 'react-native-paper';
+import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
+import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
+import type {Message} from '../../types/schema';
+import apiClient from '@services/apiClient';
+import {useWebSocket} from '@contexts/WebSocketContext'; // For receiving messages
+import {useUser} from '@contexts/UserContext';
+import {MessageBubble} from '@components/MessageBubble';
+import {MessageInput} from '@components/MessageInput';
+import {TypingIndicator} from '@components/TypingIndicator';
+import {ClickableStarRating} from '@components/ClickableStarRating';
+import {TriviaTicket} from '@components/TriviaTicket';
+import {isBot, isTriviaBot} from '@utils/botUtils';
+import {parseTriviaQuestion} from '@utils/triviaTicket';
+import {useAudioPlayer} from '../../hooks/useAudioPlayer';
+import {
+  trackScreenView,
+  trackChatSessionStart,
+  trackChatMessage,
+} from '@services/analytics';
+
+type ChatScreenRouteProp = RouteProp<
+  {Chat: {userId: string; username: string}},
+  'Chat'
+>;
+
+// API returns array directly, not wrapped in object
+type MessagesResponse = Message[];
+
+// Merge a server-authoritative message into the cached list, reconciling it with
+// any optimistic temp echo of the same outgoing message so the two never coexist
+// and a message is never inserted twice — whether the server copy arrives via the
+// HTTP send-response or a WebSocket frame.
+function mergeMessage(
+  list: MessagesResponse | undefined,
+  incoming: Message,
+  tempId?: string,
+): MessagesResponse {
+  const current = list ?? [];
+  // The authoritative copy is already present (a repeated WS frame, or the HTTP
+  // copy after a WS copy): keep one, and drop any lingering temp row.
+  if (current.some(m => m.id === incoming.id)) {
+    return tempId ? current.filter(m => m.id !== tempId) : current;
+  }
+  // Reconcile the optimistic echo in place (preserving its position). Prefer the
+  // exact temp id from the send; otherwise match an own-message temp by
+  // sender/receiver/content (covers a WS self-echo, mirroring the web client).
+  const tempIndex = current.findIndex(m =>
+    tempId
+      ? m.id === tempId
+      : typeof m.id === 'string' &&
+        m.id.startsWith('temp-') &&
+        m.senderId === incoming.senderId &&
+        m.receiverId === incoming.receiverId &&
+        m.content === incoming.content,
+  );
+  if (tempIndex !== -1) {
+    const next = current.slice();
+    next[tempIndex] = incoming;
+    return next;
+  }
+  return [...current, incoming];
+}
+
+// Render messages in honest chronological order. The server orders by createdAt,
+// but WS frames and the HTTP send-response can land out of order (a bot's reply is
+// pushed before the POST /api/messages response returns), so sort client-side.
+// Stable on exact-timestamp ties and on missing/invalid dates: both fall back to
+// the original insertion order via a decorated index, so ordering never depends on
+// a NaN comparison.
+function sortByCreatedAt(list: MessagesResponse): MessagesResponse {
+  const timeOf = (m: Message): number | null => {
+    if (m.createdAt == null) return null;
+    const t = new Date(m.createdAt).getTime();
+    return Number.isNaN(t) ? null : t;
+  };
+  return list
+    .map((message, index) => ({message, index}))
+    .sort((a, b) => {
+      const ta = timeOf(a.message);
+      const tb = timeOf(b.message);
+      if (ta === null || tb === null || ta === tb) {
+        return a.index - b.index;
+      }
+      return ta - tb;
+    })
+    .map(entry => entry.message);
+}
+
+export function ChatScreen() {
+  const theme = useAppTheme();
+  const route = useRoute<ChatScreenRouteProp>();
+  const navigation = useNavigation();
+  const queryClient = useQueryClient();
+  const {onMessage} = useWebSocket();
+  const {user} = useUser();
+
+  const {userId, username} = route.params;
+  const flatListRef = useRef<FlatList>(null);
+
+  const [isOtherUserTyping, _setIsOtherUserTyping] = useState(false);
+  const [, setIsTyping] = useState(false);
+
+  // Audio player hook
+  const {
+    isPlaying: audioIsPlaying,
+    currentPosition: audioCurrentPosition,
+    play: playAudio,
+    pause: pauseAudio,
+    currentlyPlayingId,
+  } = useAudioPlayer();
+
+  // Track screen view and chat session start on mount
+  useEffect(() => {
+    trackScreenView({screen_name: 'Chat', screen_class: 'ChatScreen'});
+    trackChatSessionStart(userId);
+  }, [userId]);
+
+  // Fetch message history
+  const {
+    data: messagesData,
+    isLoading,
+    isError,
+    error,
+  } = useQuery({
+    queryKey: ['messages', userId],
+    queryFn: async () => {
+      return await apiClient.get<MessagesResponse>(
+        `/api/messages/${userId}`,
+      );
+    },
+    staleTime: 0, // Always fetch fresh data
+  });
+
+  // Send message mutation
+  const sendMessageMutation = useMutation<
+    Message,
+    Error,
+    string,
+    {tempId: string}
+  >({
+    mutationFn: async (content: string) => {
+      return await apiClient.post<Message>('/api/messages', {
+        receiverId: userId,
+        content,
+      });
+    },
+    onMutate: content => {
+      // Optimistic echo: show the user's own message immediately, in order.
+      // Waiting for the HTTP response (as this used to) let the bot's WebSocket
+      // reply — pushed by the server before that response returns — render first.
+      const tempId = `temp-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}`;
+      const optimisticMessage: Message = {
+        id: tempId,
+        senderId: user?.id ?? '',
+        receiverId: userId,
+        content,
+        messageType: 'text',
+        audioData: null,
+        audioDuration: null,
+        isRead: false,
+        createdAt: new Date().toISOString(),
+      };
+      queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
+        old ? [...old, optimisticMessage] : [optimisticMessage],
+      );
+
+      // Scroll to bottom
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({animated: true});
+      }, 100);
+
+      return {tempId};
+    },
+    onSuccess: (newMessage, _content, context) => {
+      // Reconcile: swap the temp echo for the server copy in place (never both).
+      queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
+        mergeMessage(old, newMessage, context?.tempId),
+      );
+
+      // Scroll to bottom
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({animated: true});
+      }, 100);
+
+      // Note: REST endpoint handles WebSocket delivery to online receivers
+      // and push notifications for offline receivers - no need to call wsSendMessage
+    },
+    onError: (_error, _content, context) => {
+      // The send failed: drop the optimistic echo. (Text sends showed no alert
+      // before this change — that behaviour is preserved; only the temp row is
+      // cleaned up.)
+      if (context?.tempId) {
+        queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
+          old ? old.filter(m => m.id !== context.tempId) : old,
+        );
+      }
+    },
+  });
+
+  // Send audio message mutation
+  const sendAudioMessageMutation = useMutation({
+    mutationFn: async ({
+      audioBase64,
+      duration,
+    }: {
+      audioBase64: string;
+      duration: number;
+    }) => {
+      return await apiClient.post<Message>('/api/messages', {
+        receiverId: userId,
+        content: '[Voice Message]',
+        messageType: 'audio',
+        audioData: audioBase64,
+        audioDuration: duration,
+      });
+    },
+    onSuccess: newMessage => {
+      // Optimistically update the message list
+      queryClient.setQueryData<MessagesResponse>(
+        ['messages', userId],
+        old => {
+          if (!old) return [newMessage];
+          return [...old, newMessage];
+        },
+      );
+
+      // Scroll to bottom
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({animated: true});
+      }, 100);
+    },
+    onError: (error: any) => {
+      Alert.alert('Error', error.message || 'Failed to send voice message');
+    },
+  });
+
+  // Mark messages as read mutation
+  const markAsReadMutation = useMutation({
+    mutationFn: async () => {
+      return await apiClient.post(`/api/messages/${userId}/read`);
+    },
+    onSuccess: () => {
+      // Invalidate conversations query to update unread count
+      queryClient.invalidateQueries({queryKey: ['conversations']});
+    },
+  });
+
+  // Delete conversation mutation
+  const deleteConversationMutation = useMutation({
+    mutationFn: async () => {
+      return await apiClient.delete(`/api/conversations/${userId}`);
+    },
+    onSuccess: () => {
+      // Navigate back and invalidate conversations list
+      navigation.goBack();
+      queryClient.invalidateQueries({queryKey: ['conversations']});
+    },
+    onError: (err: any) => {
+      Alert.alert('Error', err.message || 'Failed to delete conversation');
+    },
+  });
+
+  // WebSocket: Listen for new messages
+  useEffect(() => {
+    const unsubscribe = onMessage((messageData) => {
+      const message = messageData as unknown as Message;
+
+      // Only add if message is from/to the current chat
+      if (
+        message.senderId === userId ||
+        (message.senderId === user?.id && message.receiverId === userId)
+      ) {
+        queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
+          // Dedups by id and reconciles a still-pending optimistic echo, so a
+          // server copy arriving here can never coexist with its temp row.
+          mergeMessage(old, message),
+        );
+
+        // Scroll to bottom
+        setTimeout(() => {
+          flatListRef.current?.scrollToEnd({animated: true});
+        }, 100);
+
+        // Mark as read if received
+        if (message.senderId === userId) {
+          markAsReadMutation.mutate();
+        }
+      }
+    });
+
+    return unsubscribe;
+  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage]);
+
+  // Mark messages as read when entering chat
+  useEffect(() => {
+    if (messagesData && messagesData.length > 0) {
+      markAsReadMutation.mutate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messagesData?.length]);
+
+  // Render list in chronological order regardless of WS-vs-HTTP arrival order.
+  // Must run before any early return so hook order stays stable.
+  const messages = useMemo(
+    () => sortByCreatedAt(messagesData ?? []),
+    [messagesData],
+  );
+
+  // Handle send message
+  const handleSendMessage = (content: string) => {
+    trackChatMessage({
+      message_length: content.length,
+      recipient_id: userId,
+    });
+    sendMessageMutation.mutate(content);
+  };
+
+  // Handle send audio message
+  const handleSendAudio = (audioBase64: string, duration: number) => {
+    trackChatMessage({
+      message_length: 0,
+      recipient_id: userId,
+      message_type: 'audio',
+      audio_duration: duration,
+    });
+    sendAudioMessageMutation.mutate({audioBase64, duration});
+  };
+
+  // Handle typing status
+  const handleTyping = (typing: boolean) => {
+    setIsTyping(typing);
+
+    // TODO: Emit typing status via WebSocket when supported
+    // For now, typing indicators are only shown locally
+  };
+
+  // Handle audio play/pause for a specific message
+  const handleAudioPlayPause = useCallback(
+    (message: Message) => {
+      if (!message.audioData) return;
+
+      if (currentlyPlayingId === message.id && audioIsPlaying) {
+        pauseAudio();
+      } else {
+        playAudio(message.audioData, message.id);
+      }
+    },
+    [currentlyPlayingId, audioIsPlaying, pauseAudio, playAudio],
+  );
+
+  // Handle report user (conversation context — server attaches an evidence snapshot)
+  const handleReportUser = () => {
+    Alert.prompt(
+      'Report User',
+      `Why are you reporting ${username}? The last messages of this conversation will be attached as evidence.`,
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Submit',
+          onPress: async (reason?: string) => {
+            if (!reason || !reason.trim()) return;
+            try {
+              await apiClient.post('/api/users/report', {
+                reportedUserId: userId,
+                reasons: [reason.trim().slice(0, 100)],
+                customReason: null,
+                timestamp: new Date().toISOString(),
+                contextType: 'conversation',
+              });
+              Alert.alert('Thank you', 'Your report has been submitted for review.');
+            } catch (err: any) {
+              Alert.alert('Error', err.message || 'Failed to submit report');
+            }
+          },
+        },
+      ],
+      'plain-text',
+      '',
+    );
+  };
+
+  // Handle delete conversation
+  const handleDeleteConversation = () => {
+    Alert.alert(
+      'Delete Conversation',
+      `Are you sure you want to delete this conversation with ${username}? This action cannot be undone.`,
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => deleteConversationMutation.mutate(),
+        },
+      ],
+    );
+  };
+
+  // Render message item
+  const renderMessage = ({item, index}: {item: Message; index: number}) => {
+    const isThisPlaying = currentlyPlayingId === item.id && audioIsPlaying;
+    const isOwnMessage = item.senderId === user?.id;
+
+    // TriviaBot questions render as a tappable "perforated ticket"; the
+    // active question is the last message (older ones lock once answered).
+    // Gated on isTriviaBot(username) (this chat's other party) for tighter
+    // matching than the web parser alone.
+    const trivia =
+      !isOwnMessage && isTriviaBot(username)
+        ? parseTriviaQuestion(item.content)
+        : null;
+
+    if (trivia) {
+      const isLast = index === messages.length - 1;
+      return (
+        <View style={styles.triviaContainer}>
+          <TriviaTicket
+            data={trivia}
+            disabled={!isLast}
+            onAnswer={n => handleSendMessage(String(n))}
+          />
+        </View>
+      );
+    }
+
+    return (
+      <MessageBubble
+        message={item}
+        isOwnMessage={isOwnMessage}
+        isPlaying={isThisPlaying}
+        currentPosition={isThisPlaying ? audioCurrentPosition : 0}
+        onPlayPause={() => handleAudioPlayPause(item)}
+      />
+    );
+  };
+
+  // Render empty state
+  const renderEmptyState = () => {
+    if (isLoading) return null;
+
+    return (
+      <View style={styles.emptyState}>
+        <Text variant="bodyLarge" style={styles.emptyText}>
+          No messages yet
+        </Text>
+        <Text
+          variant="bodySmall"
+          style={[styles.emptySubtext, {color: theme.colors.onSurfaceVariant}]}>
+          Start a conversation with {username}
+        </Text>
+      </View>
+    );
+  };
+
+  // Error state
+  if (isError) {
+    return (
+      <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
+        <Appbar.Header
+          style={[styles.header, {borderBottomColor: theme.colors.outline}]}>
+          <Appbar.BackAction onPress={() => navigation.goBack()} />
+          <Appbar.Content title={username} />
+        </Appbar.Header>
+        <View style={styles.centerContainer}>
+          <Text
+            variant="bodyLarge"
+            style={[styles.errorText, {color: theme.colors.error}]}>
+            Error loading messages
+          </Text>
+          <Text
+            variant="bodySmall"
+            style={[styles.errorSubtext, {color: theme.colors.onSurfaceVariant}]}>
+            {error?.message || 'Something went wrong'}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={0}>
+      {/* Header */}
+      <Appbar.Header
+        style={[styles.header, {borderBottomColor: theme.colors.outline}]}>
+        <Appbar.BackAction onPress={() => navigation.goBack()} />
+        <Appbar.Content
+          title={username}
+          subtitle={
+            !isBot(username) ? (
+              <ClickableStarRating
+                userId={userId}
+                conversationPartnerId={userId}
+                currentUserId={user?.id || ''}
+                showCount={true}
+                size="small"
+              />
+            ) : undefined
+          }
+        />
+        <Appbar.Action icon="flag" onPress={handleReportUser} />
+        <Appbar.Action
+          icon="delete"
+          onPress={handleDeleteConversation}
+          disabled={deleteConversationMutation.isPending}
+        />
+      </Appbar.Header>
+
+      {/* Messages List */}
+      <View style={[styles.messagesContainer, {backgroundColor: theme.colors.background}]}>
+        {isLoading ? (
+          <View style={styles.centerContainer}>
+            <ActivityIndicator size="large" />
+            <Text
+              variant="bodyMedium"
+              style={[styles.loadingText, {color: theme.colors.onSurfaceVariant}]}>
+              Loading messages...
+            </Text>
+          </View>
+        ) : (
+          <>
+            <FlatList
+              ref={flatListRef}
+              data={messages}
+              keyExtractor={item => item.id}
+              renderItem={renderMessage}
+              contentContainerStyle={styles.messagesList}
+              ListEmptyComponent={renderEmptyState}
+              onContentSizeChange={() =>
+                flatListRef.current?.scrollToEnd({animated: false})
+              }
+              onLayout={() =>
+                flatListRef.current?.scrollToEnd({animated: false})
+              }
+            />
+
+            {/* Typing Indicator */}
+            {isOtherUserTyping && <TypingIndicator username={username} />}
+          </>
+        )}
+      </View>
+
+      {/* Message Input */}
+      <MessageInput
+        onSend={handleSendMessage}
+        onSendAudio={handleSendAudio}
+        onTyping={handleTyping}
+        disabled={
+          isLoading ||
+          sendMessageMutation.isPending ||
+          sendAudioMessageMutation.isPending
+        }
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  header: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  messagesContainer: {
+    flex: 1,
+  },
+  messagesList: {
+    paddingVertical: 8,
+    flexGrow: 1,
+  },
+  triviaContainer: {
+    marginVertical: 4,
+    marginHorizontal: 12,
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  loadingText: {
+    marginTop: 16,
+  },
+  emptyState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 48,
+  },
+  emptyText: {
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  emptySubtext: {
+    textAlign: 'center',
+  },
+  errorText: {
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  errorSubtext: {
+    textAlign: 'center',
+  },
+});
+
+export default ChatScreen;

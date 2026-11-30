@@ -1,0 +1,289 @@
+# Mobile App
+
+The mobile application is a bare React Native 0.82.1 project (not Expo) located in `mobile/`. It has its own `package.json`, `node_modules`, and build toolchain, entirely independent of the root monorepo. The app connects to the same Express backend as the web client.
+
+---
+
+## Tech stack
+
+| Library | Version | Role |
+|---------|---------|------|
+| `react-native` | 0.82.1 | Core framework |
+| `react` | 19.1.1 | UI runtime |
+| `@react-navigation/native` | ^7.1.22 | Navigation container |
+| `@react-navigation/stack` | ^7.6.8 | Stack navigator |
+| `@react-navigation/bottom-tabs` | ^7.8.7 | Bottom tab navigator |
+| `@react-native-firebase/app` | ^23.5.0 | Firebase core |
+| `@react-native-firebase/messaging` | ^23.5.0 | FCM push notifications |
+| `@tanstack/react-query` | ^5.90.11 | Server state management |
+| `react-native-paper` | ^5.14.5 | Material Design UI components |
+| `react-native-geolocation-service` | ^5.3.1 | GPS location |
+| `react-native-keychain` | ^10.0.0 | Secure credential storage |
+| `@react-native-async-storage/async-storage` | ^1.24.0 | Local persistence |
+| `react-native-permissions` | ^5.4.4 | Runtime permission requests |
+| `react-native-markdown-display` | ^7.0.2 | Renders the live canonical ToS markdown on the Terms screen |
+| `react-native-nitro-modules` | ^0.31.10 | Direct dep required by `react-native-audio-recorder-player`'s autolinking (Gradle needs it as a direct project dependency — see mobile/README "Known unknowns") |
+| `zod` | ^4.1.13 | Runtime schema validation |
+| TypeScript | ^5.8.3 | Type-checking |
+
+---
+
+## Theme — Café Quotidien (`mobile/src/theme/`)
+
+The app renders in the **Café Quotidien** design system — the same warm-paper/crema system
+as the web client — via `mobile/src/theme/cafeQuotidien.ts`, generated from the vendored
+design export (`docs/design/2026-07-11-mobile-auth-tokens.md`, the binding token sheet;
+implementation spec: `docs/superpowers/specs/2026-07-11-mobile-cafe-quotidien-theme-design.md`).
+
+- `cafeLightTheme` / `cafeDarkTheme` — full `MD3Theme` objects (spread over
+  `MD3LightTheme`/`MD3DarkTheme`), `roundness: 3`, plus four custom color roles
+  (`cremaText`, `warn`, `warnText`, `success`) not part of stock MD3.
+- A `configureFonts` map assigns the three bundled typefaces to MD3 variants:
+  `displayLarge`/`headlineMedium` → Bricolage Grotesque SemiBold, `titleMedium` → Geist
+  Medium, `bodyMedium` → Geist Regular, `labelSmall` → JetBrains Mono Regular (the mono
+  eyebrow labels). MD3 variants not listed here (e.g. `displaySmall`) silently fall back to
+  the system font — map a variant (or avoid it for themed headings) rather than using an
+  unmapped one.
+- `useAppTheme()` — a typed wrapper around Paper's `useTheme()` (`AppTheme = MD3Theme &
+  {colors: MD3Theme['colors'] & {cremaText, warn, warnText, success}}`) so the four custom
+  roles are usable without a per-call cast.
+- Wired into `App.tsx`'s existing `ThemeContext` light/dark switch — `cafeLightTheme`/
+  `cafeDarkTheme` replace the stock `MD3LightTheme`/`MD3DarkTheme`.
+- **Convention (required):** every screen/component reads color via `useAppTheme()` — never
+  a hardcoded hex outside `cafeQuotidien.ts` (and `theme/duelTokens.ts`, below).
+  `LocationSelector`, the five auth/onboarding screens (Onboarding, Invite, Landing, Terms,
+  Location), the six legacy auth/onboarding screens
+  (`Login`/`Register`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup`, themed in
+  the v1.2 feedback wave) **and all five main tabs** (Discover, Chats, Feed, Profile, Duels)
+  are fully converted; treat any new hex literal outside the theme modules as a bug. (The
+  `BadgeChip` fixed palette in `components/badgeTheme.ts` is a documented exception.)
+- Design primitives: `components/ui/Eyebrow.tsx` (mono uppercase micro-label, e.g.
+  `INVITE ONLY`, `STEP 02 / 04`) and `components/ui/WarnCallout.tsx` (boxed warn-toned
+  callout for rate-limits/permission-denied hints — inline field-validation errors stay in
+  the plain `error` color, not `WarnCallout`).
+- **Custom tab bar** — `components/CafeTabBar.tsx` themes the five main tabs (design sheet
+  §0): a drop-in `Tab.Navigator` `tabBar` prop with a crema active tint + 2px top indicator,
+  a hairline top border, JetBrains-Mono uppercase micro-labels, and a `tabBarBadge`
+  notification dot. Built custom (not Paper's `BottomNavigation`) so the treatment is exact.
+  *Follow-up:* the dot renders when a tab sets `tabBarBadge`, but no live count (unread /
+  Duels-challenge) is wired into it yet. The dot size is resolved to 11px-total (a 7px
+  `primary` core + a 2px `surface` ring, per sheet §0); on-device visual confirmation is
+  still pending.
+- **Duels follow the theme toggle** — `theme/duelTokens.ts` (a small Duels-only palette
+  layered on the shared roles) replaced the retired `screens/main/duelsTheme.ts`. Its fixed
+  palette meant `DuelsHubScreen`/`DuelScreen` ignored dark mode; they now render correctly in
+  both light and dark. Deliberate light-mode deltas from the consolidation: four soft-tint
+  rgba washes flattened to flat hexes and pine-tinted opponent avatars.
+- **Accepted deviation:** Paper's MD3 `Checkbox`/`Checkbox.Item` draws a library-controlled
+  ripple/check shape that isn't a true radius-6 square even with `theme.colors.primary`
+  applied — a known `react-native-paper` limitation, shipped as-is; see `mobile/README.md`
+  → "Visual verification — Café Quotidien theming".
+- **Accepted deviation:** Paper's MD3 `Checkbox`/`Checkbox.Item` draws a library-controlled
+  ripple/check shape that isn't a true radius-6 square even with `theme.colors.primary`
+  applied — a known `react-native-paper` limitation, shipped as-is; see `mobile/README.md`
+  → "Visual verification — Café Quotidien theming".
+
+### Fonts (`mobile/assets/fonts/`)
+
+Bundled as OFL-licensed assets (sources + licenses in
+`mobile/assets/fonts/OFL-LICENSES.md`): Bricolage Grotesque SemiBold, Geist Regular +
+Medium, JetBrains Mono Regular. Linked via `mobile/react-native.config.js`
+(`assets: ['./assets/fonts']`) + `react-native-asset` — Android copies the `.ttf` files into
+`android/app/src/main/assets/fonts/`; iOS registers them in `Info.plist` (`UIAppFonts`) and
+the Xcode project (`project.pbxproj`).
+
+---
+
+## Source structure (`mobile/src/`)
+
+### Screens
+
+Screens are organised into three sub-directories that mirror the navigation flows:
+
+**`screens/auth/`**
+
+| File | Description |
+|------|-------------|
+| `OnboardingScreen.tsx` | Welcome screen — first screen of the unauthenticated stack; shows an `Eyebrow` "invite only" + a one-line note when the gate is on (via `inviteApi.requiredCached()`), nothing extra when off/unresolved; see "Closed-beta invite gate" below |
+| `InviteScreen.tsx` | Closed-beta invite gate — first gating screen of the signup flow (reached from Onboarding's "Start Brewing"); see "Closed-beta invite gate" below |
+| `LoginScreen.tsx` | Email + password login |
+| `RegisterScreen.tsx` | Account registration |
+| `ForgotPasswordScreen.tsx` | Password reset request |
+| `ResetPasswordScreen.tsx` | New-password form (token from deep link) |
+| `MagicLinkScreen.tsx` | Magic-link login callback |
+
+**`screens/onboarding/`**
+
+| File | Description |
+|------|-------------|
+| `OnboardingScreen.tsx` | First-run onboarding flow |
+| `ProfileSetupScreen.tsx` | Profile creation (username, age, gender, interests, location) |
+| `TermsOfServiceScreen.tsx` | Terms of service — renders the LIVE canonical ToS (via `tosApi.fetchTos()` + `react-native-markdown-display`), falling back to a built-in summary + visible notice if the fetch fails; on accept, pre-auth signups navigate to `LocationScreen` |
+| `LocationScreen.tsx` | Final pre-auth signup step (mirrors web): choose GPS / a city / anywhere via `LocationSelector`, then create the account — "anywhere" omits location fields |
+
+**`screens/main/`**
+
+| File | Description |
+|------|-------------|
+| `ActiveUsersScreen.tsx` | Nearby/active users list |
+| `ChatScreen.tsx` | Real-time chat with a user |
+| `ConversationsScreen.tsx` | Conversation inbox |
+| `FeedScreen.tsx` | Local/global post feed |
+| `CreatePostScreen.tsx` | New post form |
+| `PostDetailsScreen.tsx` | Post with comments |
+| `ProfileScreen.tsx` | Own profile view |
+| `EditProfileScreen.tsx` | Profile editor — age/gender are **select-only** (picked from `AGE_RANGES`/`GENDERS`, no free text, so the submitted value always satisfies the server enum) and Save enables only when a field is actually dirty (a location-only edit now enables Save); the `InterestsSelector` min is scoped to 2 here vs 3 in `ProfileSetup`. Landed in the v1.2 feedback wave |
+| `SettingsScreen.tsx` | App settings |
+| `IgnoredUsersScreen.tsx` | Manage ignored users |
+
+### Components (`mobile/src/components/`)
+
+Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom tab bar — see "Theme — Café Quotidien" above), `UserCard`, `MessageBubble`, `PostCard`, `ConversationCard`, `ProfileHeader`, `AvatarSelector`, `InterestsSelector`, `LocationSelector`, `FilterSheet`, `CommentBubble`, `CommentInput`, `MessageInput`, `TypingIndicator`, `UserActionsMenu`, `UserProfileSheet`, `SettingsOption`, `PostActions`, `MatchPercentage`, and an `index.ts` barrel export.
+
+`components/ui/` — Café Quotidien design primitives: `Eyebrow.tsx` (mono uppercase micro-label) and `WarnCallout.tsx` (boxed warn-toned callout). See "Theme — Café Quotidien" above.
+
+### Navigation (`mobile/src/navigation/`)
+
+| File | Description |
+|------|-------------|
+| `AppNavigator.tsx` | Root navigator: authentication gate switches between Auth stack and the main Bottom Tab + Stack navigator |
+| `navigationService.ts` | Imperative navigation helper (navigate without access to a component ref) |
+
+### Contexts (`mobile/src/contexts/`)
+
+| File | Description |
+|------|-------------|
+| `UserContext.tsx` | Auth state and user profile; hydrates AsyncStorage first, then performs a bounded cookie-session check even when no user was cached |
+| `WebSocketContext.tsx` | WebSocket connection lifecycle and message dispatch |
+| `ThemeContext.tsx` | Light/dark mode toggle |
+| `NotificationContext.tsx` | FCM token registration and foreground notification handling |
+
+### Services (`mobile/src/services/`)
+
+| File | Description |
+|------|-------------|
+| `apiClient.ts` | Typed fetch helpers that target the same REST API as the web client; exports `API_BASE_URL` (derived from `config/devServer.ts`) |
+| `queryClient.ts` | TanStack Query client configured for mobile (appropriate stale times and retry behaviour) |
+| `inviteApi.ts` | Closed-beta invite gate: fail-closed `required()`, its module-cached wrapper `requiredCached()` (one fetch per app run, shared by `OnboardingScreen` and `InviteScreen`), `validate(code)`, `request({email, message?, ageAttested})`; see "Closed-beta invite gate" below |
+| `tosApi.ts` | `fetchTos()` GETs `{API_BASE_URL}/TOS.md` — the same static asset the web client renders; throws on a non-200, network failure, or empty body so the Terms screen owns the summary fallback |
+
+### Config (`mobile/src/config/`)
+
+| File | Description |
+|------|-------------|
+| `devServer.ts` | One-flip local-dev server targeting — `USE_PRODUCTION_SERVER` (default `true`) and `DEV_SERVER_PORT` (`5001`, matching the server `.env` `PORT`). The single source consumed by both `apiClient.ts` (which exports `API_BASE_URL`) and `WebSocketContext.tsx`; release builds always hit production regardless of these values. |
+
+---
+
+## Closed-beta invite gate
+
+`InviteScreen.tsx` is the first gating screen of the unauthenticated signup stack (Onboarding →
+**Invite** → Landing → Terms → Location), mirroring the web invite card (landing-page gate, with
+web's standalone `InviteStep` as fallback):
+
+- The welcome screen (`OnboardingScreen.tsx`), one tap before it, already signals the beta is
+  invite-only: on mount it calls `inviteApi.requiredCached()` and, when the gate is on, renders
+  an `Eyebrow` "invite only" above the title plus a one-line note under Quick Start ("The beta
+  is invitation-only — you'll enter your code next, or you can request one."). Nothing extra
+  renders while the check is unresolved or when the gate is off — the welcome screen never
+  blocks on the network.
+- `InviteScreen` calls the same cached helper, `inviteApi.requiredCached()` (`GET
+  /api/invite/required`, fetched once per app run and shared with the welcome screen), showing
+  a loading spinner while it resolves. The check is **fail-closed** — any error (network,
+  malformed body) reports the gate as required, so the screen never silently opens because the
+  flag was unreadable.
+- If the server reports the gate off, the screen self-skips via
+  `navigation.replace('Landing', {})` so the back stack doesn't return to it.
+- If the gate is on, the screen offers code entry (`inviteApi.validate(code)`, copy mirrors the
+  web verbatim) and a "request an invitation" form (email + optional message ≤ 500 chars + an
+  18+ checkbox, generic confirmation copy, a distinct message for the 429 rate-limit response —
+  `InviteRequestRateLimitError`).
+- On successful validation, `inviteCode` threads through `AnonymousSignupData` → the `Landing`
+  route param → `Terms` → `Location`, where accepting the location step fires the
+  `POST /api/users/anonymous` request body. A creation-time 403 whose message contains "invite
+  code" alerts and routes the user back to `Invite`; a 409 (username just taken) routes back to
+  `Landing`.
+- `apiClient.ts`'s `csrfExemptEndpoints` list includes `/api/invite/validate` and
+  `/api/invite/request` — both are POSTs the unauthenticated client must be able to reach
+  before any session/CSRF token exists.
+
+See [09 Play Store Release](./09_play_store_release.md) for the closed-beta Play Console
+process this gate supports, and `mobile/README.md` → "Invite gate — on-device verification"
+for the manual local-testing checklist.
+
+---
+
+## Shared types from `shared/`
+
+The mobile app imports domain types directly from the monorepo root's `shared/schema.ts` via a Babel module-resolver alias (`@shared`). This ensures the same `User`, `Message`, `Post`, `INTERESTS`, and `AGE_RANGES` types are used across web and mobile without duplication.
+
+---
+
+## Firebase push notifications
+
+The mobile app uses `@react-native-firebase/messaging` to receive FCM push notifications. The integration has two sides.
+
+### Mobile app side
+
+1. On first authenticated launch, `NotificationContext` requests notification permission via `react-native-permissions`.
+2. If granted, it calls `messaging().getToken()` to obtain the device's FCM registration token.
+3. The token is sent to the backend: `POST /api/notifications/register` with `{ fcmToken, platform: "android" | "ios", deviceInfo }`.
+4. Foreground messages are intercepted by `messaging().onMessage()` and displayed as in-app alerts.
+5. Background/quit-state messages are handled natively by the `@react-native-firebase/messaging` background handler registered in `index.js`.
+
+### Backend side
+
+The backend uses `firebase-admin` (version ^13.6.0). Initialisation is handled lazily in `server/notificationService.ts`. Two credential strategies are supported:
+
+- **Development**: set `FIREBASE_SERVICE_ACCOUNT_PATH` to the absolute path of a service account JSON file downloaded from Firebase Console → Project Settings → Service Accounts. Permissions: `chmod 600 /path/to/serviceAccountKey.json`.
+- **Production / cloud**: set `FIREBASE_PROJECT_ID` only. Application Default Credentials (ADC) are used automatically on Google Cloud Run, Cloud Functions, and similar managed environments.
+
+If neither variable is set, the service logs a warning and push notifications are silently skipped — all other functionality continues normally.
+
+When a message is sent to an offline user, `sendMessageNotification(receiverId, senderUsername, content, senderId)` is called. The service fetches all active `device_tokens` for `receiverId` and sends via `admin.messaging().sendEachForMulticast()`. Tokens that FCM reports as invalid (`messaging/registration-token-not-registered`) are automatically deactivated in the `device_tokens` table.
+
+Device tokens are stored in the `device_tokens` table:
+
+```sql
+CREATE TABLE device_tokens (
+  id           UUID PRIMARY KEY,
+  user_id      UUID NOT NULL REFERENCES users(id),
+  fcm_token    TEXT NOT NULL UNIQUE,
+  platform     VARCHAR(20) NOT NULL,   -- 'android' or 'ios'
+  device_info  JSONB,
+  is_active    BOOLEAN DEFAULT true,
+  created_at   TIMESTAMP DEFAULT NOW(),
+  updated_at   TIMESTAMP DEFAULT NOW()
+);
+```
+
+See `FIREBASE_SETUP_BACKEND.md` (root) for end-to-end setup, testing instructions, and cost notes (FCM is free with no usage limits).
+
+---
+
+## Running the mobile app locally
+
+```bash
+cd mobile
+npm install
+
+# Android
+npm run android    # react-native run-android
+
+# iOS (macOS only)
+npm run ios        # react-native run-ios
+```
+
+By default a dev build targets production (`USE_PRODUCTION_SERVER = true` in
+`mobile/src/config/devServer.ts`) so an unconfigured checkout behaves like the shipped app. To
+target a local backend instead: set `USE_PRODUCTION_SERVER = false` in that file, then start the
+server on `DEV_SERVER_PORT` (`5001`) from the repo root — `PORT=5001 INVITE_GATE_ENABLED=true npm run dev`. The Android
+emulator reaches the host as `10.0.2.2`; the iOS simulator as `localhost`; `apiClient.ts`
+(`API_BASE_URL`) and `WebSocketContext.tsx` both derive their base URL from this single config.
+Revert before committing.
+
+---
+
+## Backend API compatibility
+
+The mobile app talks to the same REST endpoints as the web client. Session authentication uses httpOnly cookies (`@react-native-cookies/cookies` provides cookie storage for React Native). CSRF tokens are fetched and attached to state-changing requests identically to the web client pattern described in [API and WebSocket Reference](./06_api_and_websocket.md).

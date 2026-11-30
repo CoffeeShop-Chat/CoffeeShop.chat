@@ -1,0 +1,1209 @@
+import { sql } from "drizzle-orm";
+import {
+  INTERESTS, DIFFICULTIES, TIERS, BEAN_REASONS,
+  AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, BANGLADESH_DISTRICTS,
+} from './constants';
+import type { Country, City } from './constants';
+import { pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, primaryKey } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  username: varchar("username", { length: 50 }).notNull().unique(),
+  email: varchar("email"),
+  firstName: varchar("first_name"),
+  lastName: varchar("last_name"),
+  profileImageUrl: varchar("profile_image_url"),
+  avatarUrl: varchar("avatar_url", { length: 255 }),
+  replitAuthId: varchar("replit_auth_id").unique(),
+  ageRange: varchar("age_range", { length: 20 }),
+  gender: varchar("gender", { length: 20 }),
+  bio: varchar("bio", { length: 200 }),
+  latitude: real("latitude"),
+  longitude: real("longitude"),
+  district: varchar("district", { length: 50 }), // Deprecated - kept for backwards compatibility
+  country: varchar("country", { length: 50 }),
+  city: varchar("city", { length: 50 }),
+  isRegistered: boolean("is_registered").default(false),
+  lastActive: timestamp("last_active").defaultNow(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+  averageRating: integer("average_rating").default(0),
+  ratingCount: integer("rating_count").default(0),
+  tier: varchar("tier", { length: 10 }).notNull().default("free"),       // 'free' | 'pro'
+  proExpiresAt: timestamp("pro_expires_at"),                              // null unless Pro
+  ghostMode: boolean("ghost_mode").notNull().default(false),             // hide from discovery
+  beanBalance: integer("bean_balance").notNull().default(0), // cached balance in centibeans (1 Bean = 100); ledger is source of truth
+  ageAttestedAt: timestamp("age_attested_at"),               // set at creation when the user confirms 18+; null on legacy/fixture rows
+}, (table) => [
+  index("users_location_idx").on(table.latitude, table.longitude),
+  index("users_last_active_idx").on(table.lastActive),
+]);
+
+export const inviteCodes = pgTable("invite_codes", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  code: varchar("code", { length: 16 }).notNull().unique(),
+  label: text("label"),
+  usedByUserId: uuid("used_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  usedAt: timestamp("used_at"),
+  revoked: boolean("revoked").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export type InviteCode = typeof inviteCodes.$inferSelect;
+
+export const inviteRequests = pgTable("invite_requests", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  email: varchar("email", { length: 255 }).notNull().unique(), // stored lowercased/trimmed
+  message: text("message"),                                    // requester note, sanitized, ≤500 chars
+  status: varchar("status", { length: 16 }).notNull().default("pending"), // 'pending' | 'approved' | 'denied'
+  inviteCodeId: uuid("invite_code_id").references(() => inviteCodes.id, { onDelete: "set null" }),
+  emailSent: boolean("email_sent").notNull().default(false),   // approval email actually went out
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  reviewedAt: timestamp("reviewed_at"),
+});
+
+export type InviteRequest = typeof inviteRequests.$inferSelect;
+
+export const userInterests = pgTable("user_interests", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  interest: varchar("interest", { length: 50 }).notNull(),
+}, (table) => [
+  index("user_interests_user_id_idx").on(table.userId),
+  index("user_interests_interest_idx").on(table.interest),
+]);
+
+export const posts = pgTable("posts", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  content: varchar("content", { length: 200 }).notNull(),
+  latitude: real("latitude"),
+  longitude: real("longitude"),
+  // Locale snapshot, set once at creation from the author's account location and
+  // never updated — a post belongs to the locale it was created in (snapshot model).
+  city: varchar("city"),
+  country: varchar("country"),
+  createdAt: timestamp("created_at").defaultNow(),
+  commentCount: integer("comment_count").default(0),
+  // Denormalised cache of post_likes rows. Moved only when a row actually moves
+  // (see storage.likePost / unlikePost). NOTE the one path that bypasses those:
+  // `post_likes.user_id` is ON DELETE CASCADE, so erasing a user would silently
+  // drop their like rows off other people's posts with nothing decrementing this
+  // counter — `storage.deleteUserCompletely` therefore decrements it explicitly
+  // before deleting the user. Same story for `comment_count` above.
+  likeCount: integer("like_count").default(0),
+}, (table) => [
+  index("posts_location_idx").on(table.latitude, table.longitude),
+  index("posts_created_at_idx").on(table.createdAt),
+  index("posts_city_country_idx").on(table.country, table.city),
+]);
+
+// One-shot data-migration markers. A row means the named migration has fully
+// applied; startup migrations that must never re-run (e.g. backfills that would
+// mis-stamp later data) check this before doing anything.
+export const appMigrations = pgTable("app_migrations", {
+  name: varchar("name").primaryKey(),
+  appliedAt: timestamp("applied_at").defaultNow().notNull(),
+});
+
+// One like per user per post — enforced by the DB, not by application code:
+// post_likes_post_user_uq is what makes a concurrent double-like impossible.
+export const postLikes = pgTable("post_likes", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  unique("post_likes_post_user_uq").on(table.postId, table.userId),
+  index("post_likes_post_id_idx").on(table.postId),
+  index("post_likes_user_id_idx").on(table.userId),
+]);
+
+export const postComments = pgTable("post_comments", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  content: text("content").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("post_comments_post_id_idx").on(table.postId),
+  index("post_comments_user_id_idx").on(table.userId),
+  index("post_comments_created_at_idx").on(table.createdAt),
+]);
+
+export const messages = pgTable("messages", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  senderId: uuid("sender_id").notNull().references(() => users.id),
+  receiverId: uuid("receiver_id").notNull().references(() => users.id),
+  content: text("content").notNull(),
+  messageType: varchar("message_type", { length: 10 }).default("text").notNull(), // 'text' | 'audio'
+  audioData: text("audio_data"), // Base64 encoded audio for voice messages
+  audioDuration: integer("audio_duration"), // Duration in seconds for voice messages
+  isRead: boolean("is_read").default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("messages_sender_receiver_idx").on(table.senderId, table.receiverId),
+  index("messages_receiver_read_idx").on(table.receiverId, table.isRead),
+  index("messages_created_at_idx").on(table.createdAt),
+]);
+
+// Anonymous sessions for non-registered users
+export const anonymousSessions = pgTable("anonymous_sessions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  sessionToken: varchar("session_token", { length: 255 }).notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const ignoredUsers = pgTable("ignored_users", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  ignoredUserId: uuid("ignored_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("ignored_users_user_id_idx").on(table.userId),
+  index("ignored_users_composite_idx").on(table.userId, table.ignoredUserId),
+]);
+
+export const userFavorites = pgTable("user_favorites", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  favoriteUserId: uuid("favorite_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("user_favorites_user_id_idx").on(table.userId),
+  index("user_favorites_composite_idx").on(table.userId, table.favoriteUserId),
+]);
+
+export const FRIENDSHIP_STATUSES = ['pending', 'accepted', 'declined'] as const;
+
+// Mutual-consent friendship graph (request -> accept). One row per ordered pair;
+// a friendship is a row in EITHER direction with status 'accepted'. Separate from
+// the one-way userFavorites bookmark.
+export const friendships = pgTable("friendships", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  requesterId: uuid("requester_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  addresseeId: uuid("addressee_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|accepted|declined
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  respondedAt: timestamp("responded_at"),
+}, (t) => [
+  unique("friendships_pair_uq").on(t.requesterId, t.addresseeId),
+  index("friendships_addressee_idx").on(t.addresseeId),
+  index("friendships_requester_idx").on(t.requesterId),
+]);
+
+export const sendFriendRequestSchema = z.object({ addresseeId: z.string().uuid() });
+
+export const requestInviteSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(255),
+  message: z.string().max(500).optional(),
+  ageAttested: z.literal(true),
+});
+
+export type Friendship = typeof friendships.$inferSelect;
+
+export const userRatings = pgTable("user_ratings", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  raterId: uuid("rater_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  ratedUserId: uuid("rated_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  conversationPartnerId: uuid("conversation_partner_id").notNull().references(() => users.id),
+  rating: integer("rating").notNull(),
+  submittedAt: timestamp("submitted_at").defaultNow().notNull(),
+  processedAt: timestamp("processed_at"),
+  ipAddress: text("ip_address").notNull(),
+}, (table) => ({
+  // Explicit short, stable names — the auto-generated names exceed Postgres's
+  // 63-char identifier limit and get truncated in the DB, so these are clearer
+  // and deterministic. NOTE: `drizzle-kit push` still re-emits these composite
+  // unique constraints on every run (a known drizzle-kit limitation diffing
+  // multi-column `unique().on(...)` — same for `bean_tx_idem_uq` and array
+  // defaults); the drop+add nets to the same state and is harmless.
+  uniqueIpUser: unique("user_ratings_ip_user_uq").on(table.ipAddress, table.ratedUserId),
+  uniqueConversationRating: unique("user_ratings_convo_uq").on(table.conversationPartnerId, table.raterId, table.ratedUserId),
+}));
+
+export const userReports = pgTable("user_reports", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  reporterId: uuid("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  reportedUserId: uuid("reported_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  reasons: jsonb("reasons").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  customReason: text("custom_reason"),
+  reportTimestamp: timestamp("report_timestamp").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  status: varchar("status", { length: 20 }).default("pending").notNull(), // pending, reviewed, dismissed
+  reviewedBy: uuid("reviewed_by").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at"),
+  adminNotes: text("admin_notes"),
+  contextType: varchar("context_type", { length: 20 }).default("profile").notNull(), // 'profile' | 'conversation' — conversation reports carry a reportEvidence snapshot
+}, (table) => [
+  index("user_reports_status_idx").on(table.status),
+  index("user_reports_reported_user_idx").on(table.reportedUserId),
+]);
+
+// Post reports for content moderation
+export const postReports = pgTable("post_reports", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  reporterId: uuid("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  reasons: jsonb("reasons").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  customReason: text("custom_reason"),
+  reportTimestamp: timestamp("report_timestamp").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  status: varchar("status", { length: 20 }).default("pending").notNull(), // pending, reviewed, dismissed
+  reviewedBy: uuid("reviewed_by").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at"),
+  adminNotes: text("admin_notes"),
+}, (table) => [
+  index("post_reports_status_idx").on(table.status),
+  index("post_reports_post_id_idx").on(table.postId),
+  index("post_reports_reporter_id_idx").on(table.reporterId),
+]);
+
+// Immutable evidence snapshot for conversation reports. Server-captured copy of
+// the last messages between reporter and reported at report time; survives
+// message deletion AND account erasure — the report_id column deliberately
+// carries no FK, so evidence outlives its parent user_reports row if the
+// reported (or reporting) account is deleted (legal-obligation retention).
+// Purged 90 days after the report reaches a terminal status, or — for
+// evidence orphaned by a cascaded-away report — 90 days after capturedAt
+// (see storage.ts#purgeExpiredReportEvidence). audioData is never copied.
+export const reportEvidence = pgTable("report_evidence", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  reportId: uuid("report_id").notNull(), // no FK — evidence must survive report/account deletion (see purge fallback)
+  messageId: uuid("message_id").notNull(), // no FK — snapshot must survive message deletion
+  senderId: uuid("sender_id").notNull(),   // no FK — snapshot must survive account deletion
+  content: text("content").notNull(),
+  messageType: varchar("message_type", { length: 10 }).notNull(),
+  messageCreatedAt: timestamp("message_created_at").notNull(),
+  capturedAt: timestamp("captured_at").defaultNow().notNull(),
+}, (table) => [
+  index("report_evidence_report_idx").on(table.reportId),
+]);
+
+// Enforcement ladder actions (warn/restrict/ban records). Bans also keep their
+// row in bannedUsers (source of truth for ban enforcement); this table is the
+// user's moderation history / strike record. Automation may only insert
+// 'restrict' rows (source='auto'); bans are always human.
+export const moderationActions = pgTable("moderation_actions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  action: varchar("action", { length: 20 }).notNull(),  // 'warn' | 'restrict' | 'ban'
+  reason: text("reason").notNull(),
+  source: varchar("source", { length: 10 }).notNull().default("admin"), // 'admin' | 'auto'
+  reportId: uuid("report_id").references(() => userReports.id, { onDelete: "set null" }), // optional provenance; nulls on report deletion (history row survives)
+  expiresAt: timestamp("expires_at"),   // restrict only; null otherwise
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),      // admin user id; null for 'auto'; nulls on admin account deletion (history row survives)
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("moderation_actions_user_idx").on(table.userId),
+  index("moderation_actions_created_at_idx").on(table.createdAt),
+]);
+
+// Admin users with role-based access and password authentication
+export const admins = pgTable("admins", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  role: varchar("role", { length: 20 }).notNull().default("moderator"), // super_admin, moderator
+  email: varchar("email", { length: 255 }).notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  mustChangePassword: boolean("must_change_password").default(true).notNull(),
+  failedLoginAttempts: integer("failed_login_attempts").default(0).notNull(),
+  lockedUntil: timestamp("locked_until"),
+  lastLogin: timestamp("last_login"),
+  createdAt: timestamp("created_at").defaultNow(),
+  createdBy: uuid("created_by").references(() => users.id),
+}, (table) => [
+  index("admins_user_id_idx").on(table.userId),
+  index("admins_role_idx").on(table.role),
+  index("admins_email_idx").on(table.email),
+]);
+
+// Banned users tracking
+export const bannedUsers = pgTable("banned_users", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  bannedBy: uuid("banned_by").notNull().references(() => users.id),
+  reason: text("reason").notNull(),
+  bannedAt: timestamp("banned_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at"), // null = permanent ban
+  isActive: boolean("is_active").default(true).notNull(),
+}, (table) => [
+  index("banned_users_user_id_idx").on(table.userId),
+  index("banned_users_is_active_idx").on(table.isActive),
+]);
+
+// Admin action logs for audit trail
+export const adminActionLogs = pgTable("admin_action_logs", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  adminId: uuid("admin_id").notNull().references(() => users.id),
+  action: varchar("action", { length: 50 }).notNull(), // ban_user, delete_post, delete_user, review_report
+  targetType: varchar("target_type", { length: 20 }).notNull(), // user, post, report
+  targetId: uuid("target_id").notNull(),
+  details: jsonb("details").$type<Record<string, any>>(),
+  ipAddress: text("ip_address"), // hashed IP for security
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("admin_action_logs_admin_id_idx").on(table.adminId),
+  index("admin_action_logs_action_idx").on(table.action),
+  index("admin_action_logs_created_at_idx").on(table.createdAt),
+]);
+
+// Admin sessions (separate from regular user sessions, 24-hour duration)
+export const adminSessions = pgTable("admin_sessions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  adminId: uuid("admin_id").notNull().references(() => admins.id, { onDelete: "cascade" }),
+  sessionToken: text("session_token").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("admin_sessions_admin_id_idx").on(table.adminId),
+  index("admin_sessions_session_token_idx").on(table.sessionToken),
+  index("admin_sessions_expires_at_idx").on(table.expiresAt),
+]);
+
+// Admin password reset tokens
+export const adminPasswordResetTokens = pgTable("admin_password_reset_tokens", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  adminId: uuid("admin_id").notNull().references(() => admins.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("admin_password_reset_tokens_admin_id_idx").on(table.adminId),
+  index("admin_password_reset_tokens_token_idx").on(table.token),
+  index("admin_password_reset_tokens_expires_at_idx").on(table.expiresAt),
+]);
+
+// User credentials for email-based authentication (password or passwordless)
+export const userCredentials = pgTable("user_credentials", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 255 }).notNull().unique(),
+  passwordHash: text("password_hash"), // nullable for passwordless-only accounts
+  emailVerified: boolean("email_verified").default(false),
+  verificationToken: varchar("verification_token", { length: 64 }).unique(),
+  verificationTokenExpiresAt: timestamp("verification_token_expires_at"),
+  passwordResetToken: varchar("password_reset_token", { length: 64 }).unique(),
+  passwordResetTokenExpiresAt: timestamp("password_reset_token_expires_at"),
+  failedLoginAttempts: integer("failed_login_attempts").default(0),
+  lockedUntil: timestamp("locked_until"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("user_credentials_email_idx").on(table.email),
+  index("user_credentials_user_id_idx").on(table.userId),
+  index("user_credentials_verification_token_idx").on(table.verificationToken),
+  index("user_credentials_password_reset_token_idx").on(table.passwordResetToken),
+]);
+
+// Magic link tokens for passwordless authentication
+export const magicLinkTokens = pgTable("magic_link_tokens", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("magic_link_tokens_token_idx").on(table.token),
+  index("magic_link_tokens_user_id_idx").on(table.userId),
+  index("magic_link_tokens_expires_at_idx").on(table.expiresAt),
+]);
+
+// CSRF tokens - replaces in-memory storage
+export const csrfTokens = pgTable("csrf_tokens", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  token: varchar("token", { length: 64 }).notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("csrf_tokens_user_id_idx").on(table.userId),
+  index("csrf_tokens_expires_at_idx").on(table.expiresAt),
+]);
+
+// Rate limiting - replaces in-memory storage for both HTTP and WebSocket rate limits
+export const rateLimits = pgTable("rate_limits", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  key: varchar("key", { length: 255 }).notNull().unique(),
+  count: integer("count").notNull().default(1),
+  resetAt: timestamp("reset_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("rate_limits_key_idx").on(table.key),
+  index("rate_limits_reset_at_idx").on(table.resetAt),
+]);
+
+// Bot users - track which users are bots
+export const botUsers = pgTable("bot_users", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  botType: varchar("bot_type", { length: 50 }).notNull(),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("bot_users_bot_type_active_idx").on(table.botType, table.isActive),
+]);
+
+// Trivia questions - organized by interest and difficulty
+export const triviaQuestions = pgTable("trivia_questions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  interest: varchar("interest", { length: 50 }).notNull(),
+  difficulty: varchar("difficulty", { length: 10 }).notNull(),
+  question: text("question").notNull(),
+  correctAnswer: text("correct_answer").notNull(),
+  wrongAnswers: jsonb("wrong_answers").$type<string[]>().notNull(),
+  isActive: boolean("is_active").default(true),
+  source: varchar("source", { length: 40 }),
+  normalizedHash: varchar("normalized_hash", { length: 64 }),
+  status: varchar("status", { length: 20 }).notNull().default('published'),
+  lastServedAt: timestamp("last_served_at"),
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+  meta: jsonb("meta"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("trivia_questions_interest_difficulty_idx").on(table.interest, table.difficulty, table.isActive),
+  index("trivia_questions_status_idx").on(table.status),
+  index("trivia_questions_last_served_idx").on(table.lastServedAt),
+  unique("trivia_questions_normalized_hash_uq").on(table.normalizedHash),
+]);
+
+// Trivia game sessions - track active and completed games
+export const triviaGameSessions = pgTable("trivia_game_sessions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  currentDifficulty: varchar("current_difficulty", { length: 10 }).notNull().default('easy'),
+  currentQuestionId: uuid("current_question_id").references(() => triviaQuestions.id),
+  currentAnswerOrder: text("current_answer_order").array(),
+  activeInterests: text("active_interests").array(),  // Filter questions by specific interests (null = use all user interests)
+  score: integer("score").default(0),
+  correctStreak: integer("correct_streak").default(0),
+  totalQuestionsAnswered: integer("total_questions_answered").default(0),
+  status: varchar("status", { length: 20 }).notNull().default('active'),
+  startedAt: timestamp("started_at").defaultNow(),
+  lastActivityAt: timestamp("last_activity_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+}, (table) => [
+  index("trivia_game_sessions_user_status_idx").on(table.userId, table.status),
+  index("trivia_game_sessions_last_activity_idx").on(table.lastActivityAt),
+]);
+
+// Trivia answers - record each answer for progression tracking
+export const triviaAnswers = pgTable("trivia_answers", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  sessionId: uuid("session_id").notNull().references(() => triviaGameSessions.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull().references(() => triviaQuestions.id),
+  userAnswer: text("user_answer").notNull(),
+  isCorrect: boolean("is_correct").notNull(),
+  difficultyAtTime: varchar("difficulty_at_time", { length: 10 }).notNull(),
+  answeredAt: timestamp("answered_at").defaultNow(),
+}, (table) => [
+  index("trivia_answers_session_idx").on(table.sessionId),
+]);
+
+export const userQuestionHistory = pgTable("user_question_history", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull().references(() => triviaQuestions.id, { onDelete: "cascade" }),
+  timesSeen: integer("times_seen").notNull().default(1),
+  lastSeenAt: timestamp("last_seen_at").defaultNow(),
+}, (table) => [
+  unique("user_question_history_user_question_uq").on(table.userId, table.questionId),
+  index("user_question_history_user_idx").on(table.userId),
+]);
+
+// ─── Trivia Duels (Phase 1) ──────────────────────────────────────────────
+// All FKs reference users.id, which is immutable across the anonymous→registered
+// upgrade, so duel history and rating carry over for free (spec §4.7).
+
+export const duels = pgTable("duels", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  category: varchar("category", { length: 50 }),
+  questionIds: text("question_ids").array().notNull(),
+  challengerId: uuid("challenger_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  opponentId: uuid("opponent_id").references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  winnerId: uuid("winner_id").references(() => users.id, { onDelete: "set null" }),
+  isBotOpponent: boolean("is_bot_opponent").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+  expiresAt: timestamp("expires_at").notNull(),
+  completedAt: timestamp("completed_at"),
+}, (table) => [
+  index("duels_challenger_status_idx").on(table.challengerId, table.status),
+  index("duels_opponent_status_idx").on(table.opponentId, table.status),
+  index("duels_status_expires_idx").on(table.status, table.expiresAt),
+]);
+
+export const duelParticipants = pgTable("duel_participants", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  duelId: uuid("duel_id").notNull().references(() => duels.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  score: integer("score").notNull().default(0),
+  finishedAt: timestamp("finished_at"),
+  ratingBefore: integer("rating_before"),
+  ratingAfter: integer("rating_after"),
+  earnAttested: boolean("earn_attested").notNull().default(false), // set true when this participant submitted an answer with a valid attestation token
+}, (table) => [
+  unique("duel_participants_duel_user_uq").on(table.duelId, table.userId),
+  index("duel_participants_user_idx").on(table.userId),
+]);
+
+export const duelAnswers = pgTable("duel_answers", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  duelId: uuid("duel_id").notNull().references(() => duels.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull().references(() => triviaQuestions.id),
+  selectedAnswer: text("selected_answer"),
+  isCorrect: boolean("is_correct").notNull().default(false),
+  serverRevealedAt: timestamp("server_revealed_at").notNull(),
+  answeredAt: timestamp("answered_at"),
+  pointsAwarded: integer("points_awarded").notNull().default(0),
+}, (table) => [
+  unique("duel_answers_duel_user_question_uq").on(table.duelId, table.userId, table.questionId),
+]);
+
+export const userGameStats = pgTable("user_game_stats", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  glickoRating: integer("glicko_rating").notNull().default(1500),
+  glickoRd: integer("glicko_rd").notNull().default(350),
+  glickoVolatility: real("glicko_volatility").notNull().default(0.06),
+  wins: integer("wins").notNull().default(0),
+  losses: integer("losses").notNull().default(0),
+  draws: integer("draws").notNull().default(0),
+  currentWinStreak: integer("current_win_streak").notNull().default(0),
+  bestWinStreak: integer("best_win_streak").notNull().default(0),
+  totalDuels: integer("total_duels").notNull().default(0),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// ─── Trivia Badges ───────────────────────────────────────────────────────────
+// Per-user-per-interest duel performance aggregates (spec:
+// docs/superpowers/specs/2026-07-06-trivia-badges-design.md). Incremented in the
+// duel settlement/expiry write path — human-vs-human duels only. Badge status is
+// DERIVED at read time (server/badges.ts), never stored, so threshold changes
+// and 30-day dormancy need no migration or scheduler.
+export const userCategoryStats = pgTable("user_category_stats", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  interest: varchar("interest", { length: 50 }).notNull(),
+  answerCount: integer("answer_count").notNull().default(0),
+  correctCount: integer("correct_count").notNull().default(0),
+  duelsPlayed: integer("duels_played").notNull().default(0),
+  lastQualifyingDuelAt: timestamp("last_qualifying_duel_at").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ name: "user_category_stats_pk", columns: [t.userId, t.interest] }),
+]);
+
+export type UserCategoryStats = typeof userCategoryStats.$inferSelect;
+
+// ─── Beans Economy ───────────────────────────────────────────────────────────
+export const beanTransactions = pgTable("bean_transactions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  amount: integer("amount").notNull(),
+  reason: varchar("reason", { length: 20 }).notNull(),
+  refType: varchar("ref_type", { length: 20 }).notNull(),
+  refId: varchar("ref_id", { length: 64 }).notNull(),
+  balanceAfter: integer("balance_after").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("bean_tx_user_idx").on(t.userId),
+  index("bean_tx_user_reason_created_idx").on(t.userId, t.reason, t.createdAt),
+  unique("bean_tx_idem_uq").on(t.refType, t.refId, t.reason, t.userId),
+]);
+
+// Apple App Attest registered device keys (Phase 2c). One row per attested key;
+// a keyId is device-bound (globally unique). publicKey + signCount are extracted
+// from the verified attestation and used to verify per-duel assertions.
+export const appAttestKeys = pgTable("app_attest_keys", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  keyId: varchar("key_id", { length: 256 }).notNull(),
+  publicKey: text("public_key").notNull(),
+  signCount: integer("sign_count").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at"),
+}, (t) => [
+  unique("app_attest_keys_key_id_uq").on(t.keyId),
+  index("app_attest_keys_user_idx").on(t.userId),
+]);
+
+// One-time server-issued challenges binding an App Attest attestation to this user.
+// Consumed (deleted) on register; short TTL.
+export const appAttestChallenges = pgTable("app_attest_challenges", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  challenge: varchar("challenge", { length: 128 }).notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  unique("app_attest_challenges_challenge_uq").on(t.challenge),
+  index("app_attest_challenges_user_idx").on(t.userId),
+]);
+
+export type AppAttestKey = typeof appAttestKeys.$inferSelect;
+export type AppAttestChallenge = typeof appAttestChallenges.$inferSelect;
+
+// Device tokens for push notifications (FCM)
+export const deviceTokens = pgTable("device_tokens", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  fcmToken: text("fcm_token").notNull().unique(),
+  platform: varchar("platform", { length: 20 }).notNull(), // 'android', 'ios', or 'web'
+  deviceInfo: jsonb("device_info").$type<{ os: string; osVersion: string | number }>(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("device_tokens_user_id_idx").on(table.userId),
+  index("device_tokens_fcm_token_idx").on(table.fcmToken),
+  index("device_tokens_active_idx").on(table.isActive),
+]);
+
+// SupportBot FAQ entries
+export const supportFaqEntries = pgTable("support_faq_entries", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  question: text("question").notNull(),
+  answer: text("answer").notNull(),
+  category: varchar("category", { length: 50 }).notNull(),
+  keywords: text("keywords").array().notNull(),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("faq_category_idx").on(table.category, table.isActive),
+]);
+
+// SupportBot bug reports
+export const supportBugReports = pgTable("support_bug_reports", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  status: varchar("status", { length: 20 }).default("pending"),
+  priority: varchar("priority", { length: 20 }).default("medium"),
+  adminNotes: text("admin_notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+}, (table) => [
+  index("bug_reports_user_idx").on(table.userId),
+  index("bug_reports_status_idx").on(table.status, table.createdAt),
+]);
+
+// SupportBot feature requests
+export const supportFeatureRequests = pgTable("support_feature_requests", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  status: varchar("status", { length: 20 }).default("pending"),
+  priority: varchar("priority", { length: 20 }).default("medium"),
+  votes: integer("votes").default(0),
+  adminNotes: text("admin_notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+}, (table) => [
+  index("feature_requests_user_idx").on(table.userId),
+  index("feature_requests_status_idx").on(table.status, table.createdAt),
+]);
+
+// Enums and constants (definitions live in ./constants; re-exported here for server imports)
+export { INTERESTS, DIFFICULTIES, TIERS, BEAN_REASONS, AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, BANGLADESH_DISTRICTS } from './constants';
+export type { Country, City } from './constants';
+
+export const BEAN_REF_TYPES = ['duel', 'pro'] as const;
+
+// SupportBot enums
+export const FAQ_CATEGORIES = ['account', 'features', 'privacy', 'technical', 'general'] as const;
+export const BUG_REPORT_STATUSES = ['pending', 'in_progress', 'resolved', 'dismissed'] as const;
+export const FEATURE_REQUEST_STATUSES = ['pending', 'under_review', 'planned', 'in_progress', 'completed', 'dismissed'] as const;
+export const PRIORITY_LEVELS = ['low', 'medium', 'high', 'critical'] as const;
+
+// Insert schemas
+export const insertUserSchema = createInsertSchema(users).omit({
+  id: true,
+  createdAt: true,
+  lastActive: true,
+  updatedAt: true,
+  // Privileged entitlement fields — never client-settable. Set only via the
+  // admin grant/revoke endpoints and the isPro-gated ghost-mode toggle, so a
+  // future route that validates with this schema can't self-grant Pro.
+  tier: true,
+  proExpiresAt: true,
+  ghostMode: true,
+  beanBalance: true,
+});
+
+export const insertUserInterestSchema = createInsertSchema(userInterests).omit({
+  id: true,
+});
+
+export const insertPostSchema = createInsertSchema(posts).omit({
+  id: true,
+  createdAt: true,
+  commentCount: true,
+  likeCount: true,
+});
+
+export const insertPostCommentSchema = createInsertSchema(postComments).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertMessageSchema = createInsertSchema(messages).omit({
+  id: true,
+  createdAt: true,
+  isRead: true,
+});
+
+export const insertAnonymousSessionSchema = createInsertSchema(anonymousSessions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertIgnoredUserSchema = createInsertSchema(ignoredUsers).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertUserFavoriteSchema = createInsertSchema(userFavorites).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertUserRatingSchema = createInsertSchema(userRatings).omit({
+  id: true,
+  submittedAt: true,
+  processedAt: true,
+}).extend({
+  rating: z.number().min(1).max(5).int(),
+});
+
+export const insertUserReportSchema = createInsertSchema(userReports).omit({
+  id: true,
+  createdAt: true,
+  reportTimestamp: true,
+  reviewedAt: true,
+});
+
+export const insertPostReportSchema = createInsertSchema(postReports).omit({
+  id: true,
+  createdAt: true,
+  reportTimestamp: true,
+  reviewedAt: true,
+});
+
+export const insertReportEvidenceSchema = createInsertSchema(reportEvidence).omit({
+  id: true,
+  capturedAt: true,
+});
+
+export const insertModerationActionSchema = createInsertSchema(moderationActions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertAdminSchema = createInsertSchema(admins).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertBannedUserSchema = createInsertSchema(bannedUsers).omit({
+  id: true,
+  bannedAt: true,
+});
+
+export const insertAdminActionLogSchema = createInsertSchema(adminActionLogs).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertAdminSessionSchema = createInsertSchema(adminSessions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertAdminPasswordResetTokenSchema = createInsertSchema(adminPasswordResetTokens).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertUserCredentialSchema = createInsertSchema(userCredentials).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertMagicLinkTokenSchema = createInsertSchema(magicLinkTokens).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertCsrfTokenSchema = createInsertSchema(csrfTokens).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertRateLimitSchema = createInsertSchema(rateLimits).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertBotUserSchema = createInsertSchema(botUsers).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertTriviaQuestionSchema = createInsertSchema(triviaQuestions)
+  .omit({
+    id: true,
+    createdAt: true,
+    source: true,
+    normalizedHash: true,
+    status: true,
+    lastServedAt: true,
+    tags: true,
+    meta: true,
+  })
+  .extend({
+    interest: z.enum(INTERESTS as unknown as [string, ...string[]]),
+    difficulty: z.enum(DIFFICULTIES as unknown as [string, ...string[]]),
+    question: z.string().min(10).max(500),
+    correctAnswer: z.string().min(1).max(200),
+    wrongAnswers: z.array(z.string().min(1).max(200)).length(3),
+    isActive: z.boolean().optional().default(true),
+    source: z.string().max(40).optional(),
+    status: z.enum(['published', 'pending_review', 'rejected']).optional(),
+    tags: z.array(z.string()).optional(),
+    meta: z.any().optional(),
+    normalizedHash: z.string().length(64).optional(),
+  });
+
+export const insertTriviaGameSessionSchema = createInsertSchema(triviaGameSessions).omit({
+  id: true,
+  startedAt: true,
+  lastActivityAt: true,
+});
+
+export const insertTriviaAnswerSchema = createInsertSchema(triviaAnswers).omit({
+  id: true,
+  answeredAt: true,
+});
+
+export const insertDeviceTokenSchema = createInsertSchema(deviceTokens).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertSupportFaqEntrySchema = createInsertSchema(supportFaqEntries).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertSupportBugReportSchema = createInsertSchema(supportBugReports).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertSupportFeatureRequestSchema = createInsertSchema(supportFeatureRequests).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertDuelSchema = createInsertSchema(duels).omit({ id: true, createdAt: true, completedAt: true });
+export const insertDuelParticipantSchema = createInsertSchema(duelParticipants).omit({ id: true });
+export const insertDuelAnswerSchema = createInsertSchema(duelAnswers).omit({ id: true });
+export const insertUserGameStatsSchema = createInsertSchema(userGameStats).omit({ updatedAt: true });
+
+// Trivia question management schemas
+export const updateTriviaQuestionSchema = insertTriviaQuestionSchema.partial();
+
+export const bulkTriviaQuestionsSchema = z.object({
+  questions: z.array(insertTriviaQuestionSchema).min(1).max(100),
+});
+
+export const triviaQuestionFiltersSchema = z.object({
+  interest: z.enum(INTERESTS as unknown as [string, ...string[]]).optional(),
+  difficulty: z.enum(DIFFICULTIES as unknown as [string, ...string[]]).optional(),
+  isActive: z.enum(['true', 'false', 'all']).optional().default('all'),
+  status: z.enum(['published', 'pending_review', 'rejected']).optional(),
+  page: z.string().optional().default('1'),
+  limit: z.string().optional().default('50'),
+});
+
+// Types
+export type User = typeof users.$inferSelect;
+export type InsertUser = z.infer<typeof insertUserSchema>;
+export type UpsertUser = typeof users.$inferInsert;
+export type UserInterest = typeof userInterests.$inferSelect;
+export type InsertUserInterest = z.infer<typeof insertUserInterestSchema>;
+export type Post = typeof posts.$inferSelect;
+export type InsertPost = z.infer<typeof insertPostSchema>;
+export type PostLike = typeof postLikes.$inferSelect;
+export type PostComment = typeof postComments.$inferSelect;
+export type InsertPostComment = z.infer<typeof insertPostCommentSchema>;
+export type Message = typeof messages.$inferSelect;
+export type InsertMessage = z.infer<typeof insertMessageSchema>;
+export type AnonymousSession = typeof anonymousSessions.$inferSelect;
+export type InsertAnonymousSession = z.infer<typeof insertAnonymousSessionSchema>;
+export type IgnoredUser = typeof ignoredUsers.$inferSelect;
+export type InsertIgnoredUser = z.infer<typeof insertIgnoredUserSchema>;
+export type UserFavorite = typeof userFavorites.$inferSelect;
+export type InsertUserFavorite = z.infer<typeof insertUserFavoriteSchema>;
+export type UserRating = typeof userRatings.$inferSelect;
+export type InsertUserRating = z.infer<typeof insertUserRatingSchema>;
+export type UserReport = typeof userReports.$inferSelect;
+export type InsertUserReport = z.infer<typeof insertUserReportSchema>;
+export type PostReport = typeof postReports.$inferSelect;
+export type InsertPostReport = z.infer<typeof insertPostReportSchema>;
+export type ReportEvidence = typeof reportEvidence.$inferSelect;
+export type InsertReportEvidence = z.infer<typeof insertReportEvidenceSchema>;
+export type ModerationAction = typeof moderationActions.$inferSelect;
+export type InsertModerationAction = z.infer<typeof insertModerationActionSchema>;
+export type Admin = typeof admins.$inferSelect;
+export type InsertAdmin = z.infer<typeof insertAdminSchema>;
+export type BannedUser = typeof bannedUsers.$inferSelect;
+export type InsertBannedUser = z.infer<typeof insertBannedUserSchema>;
+export type AdminActionLog = typeof adminActionLogs.$inferSelect;
+export type InsertAdminActionLog = z.infer<typeof insertAdminActionLogSchema>;
+export type AdminSession = typeof adminSessions.$inferSelect;
+export type InsertAdminSession = z.infer<typeof insertAdminSessionSchema>;
+export type AdminPasswordResetToken = typeof adminPasswordResetTokens.$inferSelect;
+export type InsertAdminPasswordResetToken = z.infer<typeof insertAdminPasswordResetTokenSchema>;
+export type UserCredential = typeof userCredentials.$inferSelect;
+export type InsertUserCredential = z.infer<typeof insertUserCredentialSchema>;
+export type MagicLinkToken = typeof magicLinkTokens.$inferSelect;
+export type InsertMagicLinkToken = z.infer<typeof insertMagicLinkTokenSchema>;
+export type CsrfToken = typeof csrfTokens.$inferSelect;
+export type InsertCsrfToken = z.infer<typeof insertCsrfTokenSchema>;
+export type RateLimit = typeof rateLimits.$inferSelect;
+export type InsertRateLimit = z.infer<typeof insertRateLimitSchema>;
+export type BotUser = typeof botUsers.$inferSelect;
+export type InsertBotUser = z.infer<typeof insertBotUserSchema>;
+export type TriviaQuestion = typeof triviaQuestions.$inferSelect;
+export type InsertTriviaQuestion = z.infer<typeof insertTriviaQuestionSchema>;
+export type UserQuestionHistory = typeof userQuestionHistory.$inferSelect;
+export type TriviaGameSession = typeof triviaGameSessions.$inferSelect;
+export type InsertTriviaGameSession = z.infer<typeof insertTriviaGameSessionSchema>;
+export type TriviaAnswer = typeof triviaAnswers.$inferSelect;
+export type InsertTriviaAnswer = z.infer<typeof insertTriviaAnswerSchema>;
+export type DeviceToken = typeof deviceTokens.$inferSelect;
+export type InsertDeviceToken = z.infer<typeof insertDeviceTokenSchema>;
+export type SupportFaqEntry = typeof supportFaqEntries.$inferSelect;
+export type InsertSupportFaqEntry = z.infer<typeof insertSupportFaqEntrySchema>;
+export type SupportBugReport = typeof supportBugReports.$inferSelect;
+export type InsertSupportBugReport = z.infer<typeof insertSupportBugReportSchema>;
+export type SupportFeatureRequest = typeof supportFeatureRequests.$inferSelect;
+export type InsertSupportFeatureRequest = z.infer<typeof insertSupportFeatureRequestSchema>;
+export type Duel = typeof duels.$inferSelect;
+export type InsertDuel = z.infer<typeof insertDuelSchema>;
+export type DuelParticipant = typeof duelParticipants.$inferSelect;
+export type InsertDuelParticipant = z.infer<typeof insertDuelParticipantSchema>;
+export type DuelAnswer = typeof duelAnswers.$inferSelect;
+export type InsertDuelAnswer = z.infer<typeof insertDuelAnswerSchema>;
+export type UserGameStats = typeof userGameStats.$inferSelect;
+export type InsertUserGameStats = z.infer<typeof insertUserGameStatsSchema>;
+export type BeanTransaction = typeof beanTransactions.$inferSelect;
+
+export const createDuelRequestSchema = z.object({
+  category: z.string().max(50).optional(),
+  opponentId: z.string().uuid().optional(),
+  allowBot: z.boolean().optional().default(true),
+  // Force a practice duel against the DuelBot, skipping matchmaking entirely
+  // (allowBot merely PERMITS the bot as a last-resort fallback).
+  vsBot: z.boolean().optional().default(false),
+});
+export const submitAnswerRequestSchema = z.object({
+  questionId: z.string().uuid(),
+  selectedAnswer: z.string().max(500),
+});
+
+export const redeemProSchema = z.object({
+  plan: z.enum(['day', 'month', 'year']),
+  idempotencyKey: z.string().min(1).max(64),
+});
+
+// POST /api/attestation/ios/register body. The challenge endpoint takes no body.
+export const appAttestRegisterSchema = z.object({
+  keyId: z.string().min(1).max(256),
+  attestation: z.string().min(1),     // base64 CBOR attestation object
+  challenge: z.string().min(1).max(128),
+});
+
+// AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, Country, City — re-exported at top of file from ./constants
+
+// City coordinates for GPS spoofing (lat, lng)
+export const CITY_COORDINATES: Record<string, { latitude: number; longitude: number }> = {
+  // United States
+  "New York City": { latitude: 40.7128, longitude: -74.0060 },
+  "Los Angeles": { latitude: 34.0522, longitude: -118.2437 },
+  "Chicago": { latitude: 41.8781, longitude: -87.6298 },
+  "San Francisco": { latitude: 37.7749, longitude: -122.4194 },
+  "Boston": { latitude: 42.3601, longitude: -71.0589 },
+  "Seattle": { latitude: 47.6062, longitude: -122.3321 },
+  "Miami": { latitude: 25.7617, longitude: -80.1918 },
+  "Austin": { latitude: 30.2672, longitude: -97.7431 },
+  "Denver": { latitude: 39.7392, longitude: -104.9903 },
+  
+  // United Kingdom
+  "London": { latitude: 51.5074, longitude: -0.1278 },
+  "Manchester": { latitude: 53.4808, longitude: -2.2426 },
+  "Edinburgh": { latitude: 55.9533, longitude: -3.1883 },
+  "Birmingham": { latitude: 52.4862, longitude: -1.8904 },
+  
+  // India
+  "Mumbai": { latitude: 19.0760, longitude: 72.8777 },
+  "Delhi": { latitude: 28.7041, longitude: 77.1025 },
+  "Bangalore": { latitude: 12.9716, longitude: 77.5946 },
+  "Hyderabad": { latitude: 17.3850, longitude: 78.4867 },
+  "Kolkata": { latitude: 22.5726, longitude: 88.3639 },
+  "Chennai": { latitude: 13.0827, longitude: 80.2707 },
+  
+  // Canada
+  "Toronto": { latitude: 43.6532, longitude: -79.3832 },
+  "Vancouver": { latitude: 49.2827, longitude: -123.1207 },
+  "Montreal": { latitude: 45.5017, longitude: -73.5673 },
+  "Calgary": { latitude: 51.0447, longitude: -114.0719 },
+  
+  // Brazil
+  "São Paulo": { latitude: -23.5505, longitude: -46.6333 },
+  "Rio de Janeiro": { latitude: -22.9068, longitude: -43.1729 },
+  "Brasília": { latitude: -15.8267, longitude: -47.9218 },
+  "Salvador": { latitude: -12.9714, longitude: -38.5014 },
+  
+  // Mexico
+  "Mexico City": { latitude: 19.4326, longitude: -99.1332 },
+  "Guadalajara": { latitude: 20.6597, longitude: -103.3496 },
+  "Monterrey": { latitude: 25.6866, longitude: -100.3161 },
+  
+  // Philippines
+  "Metro Manila": { latitude: 14.5995, longitude: 120.9842 },
+  "Cebu City": { latitude: 10.3157, longitude: 123.8854 },
+  "Davao City": { latitude: 7.1907, longitude: 125.4553 },
+  "Quezon City": { latitude: 14.6760, longitude: 121.0437 },
+  
+  // Australia
+  "Sydney": { latitude: -33.8688, longitude: 151.2093 },
+  "Melbourne": { latitude: -37.8136, longitude: 144.9631 },
+  "Brisbane": { latitude: -27.4698, longitude: 153.0251 },
+  "Perth": { latitude: -31.9505, longitude: 115.8605 },
+  
+  // Bangladesh
+  "Dhaka": { latitude: 23.8103, longitude: 90.4125 },
+  "Chattogram": { latitude: 22.3569, longitude: 91.7832 },
+  "Sylhet": { latitude: 24.8949, longitude: 91.8687 },
+  "Rajshahi": { latitude: 24.3745, longitude: 88.6042 },
+  "Khulna": { latitude: 22.8456, longitude: 89.5403 },
+  "Barisal": { latitude: 22.7010, longitude: 90.3535 }
+};
+
+// BANGLADESH_DISTRICTS — re-exported at top of file from ./constants
+
+// Extended types for API responses
+export type UserWithInterests = User & {
+  interests: string[];
+  distance?: number;
+  matchPercentage?: number;
+  primaryBadge?: string | null;
+  badgeCount?: number;
+};
+
+export type PostWithAuthor = Post & {
+  author: Omit<User, "ageAttestedAt">;
+  distance?: number;
+};
+
+export type MessageWithSender = Message & {
+  sender: User;
+};
+
+export type Conversation = {
+  otherUser: User;
+  lastMessage: Message;
+  unreadCount: number;
+  distance?: number;
+  isFavorite?: boolean;
+};
+
+// Admin-specific constants
+export const ADMIN_ROLES = ["super_admin", "moderator"] as const;
+export type AdminRole = typeof ADMIN_ROLES[number];
+
+export const REPORT_STATUSES = ["pending", "reviewed", "dismissed"] as const;
+export type ReportStatus = typeof REPORT_STATUSES[number];
+
+export const MODERATION_ACTION_TYPES = ["warn", "restrict", "ban"] as const;
+export type ModerationActionType = typeof MODERATION_ACTION_TYPES[number];
+
+export const MODERATION_SOURCES = ["admin", "auto"] as const;
+export type ModerationSource = typeof MODERATION_SOURCES[number];
+
+export const REPORT_CONTEXT_TYPES = ["profile", "conversation"] as const;
+export type ReportContextType = typeof REPORT_CONTEXT_TYPES[number];
+
+export const ADMIN_ACTIONS = [
+  "ban_user",
+  "unban_user",
+  "delete_user",
+  "delete_post",
+  "review_report",
+  "dismiss_report",
+  "review_post_report",
+  "dismiss_post_report",
+  "warn_user",
+  "restrict_user",
+] as const;
+export type AdminAction = typeof ADMIN_ACTIONS[number];
+
+// Admin-specific extended types
+export type UserReportWithUsers = UserReport & {
+  reporter: User;
+  reportedUser: User;
+  reviewedByUser?: User;
+};
+
+export type PostReportWithDetails = PostReport & {
+  reporter: User;
+  post: PostWithAuthor;
+  reviewedByUser?: User;
+};
+
+export type PostWithAuthorAndAdmin = Post & {
+  author: User;
+  canDelete?: boolean;
+};
+
+export type UserWithAdminInfo = User & {
+  isAdmin?: boolean;
+  adminRole?: AdminRole;
+  isBanned?: boolean;
+  banInfo?: BannedUser;
+};
+
+// SupportBot extended types
+export type SupportBugReportWithUser = SupportBugReport & {
+  user: User;
+};
+
+export type SupportFeatureRequestWithUser = SupportFeatureRequest & {
+  user: User;
+};
+
+export type PostCommentWithAuthor = PostComment & {
+  author: User;
+};
+
+export const ghostModeSchema = z.object({ enabled: z.boolean() });

@@ -1,0 +1,11 @@
+node_modules
+.git
+dist
+mobile
+logs
+*.log
+.env
+.env.*
+.remember
+docs/superpowers
+coverage
