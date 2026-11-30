@@ -3,8 +3,8 @@
  * client/src/lib/webPush.ts) so this committed file holds no project-specific
  * values. Firebase web config is public anyway (it ships in the client bundle).
  * The compat SDK version below MUST match the `firebase` npm major on the main thread. */
-importScripts("https://www.gstatic.com/firebasejs/12.14.0/firebase-app-compat.js");
-importScripts("https://www.gstatic.com/firebasejs/12.14.0/firebase-messaging-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/12.19.0/firebase-messaging-compat.js");
 
 const params = new URLSearchParams(self.location.search);
 const config = {
