@@ -1042,7 +1042,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       });
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: 'Invalid query parameters', errors: error.errors });
+        return res.status(400).json({ message: 'Invalid query parameters', errors: error.issues });
       }
       console.error('Error fetching trivia questions:', error);
       res.status(500).json({ message: 'Internal server error' });
@@ -1097,7 +1097,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       res.status(201).json(question);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: 'Validation error', errors: error.errors });
+        return res.status(400).json({ message: 'Validation error', errors: error.issues });
       }
       console.error('Error creating trivia question:', error);
       res.status(500).json({ message: 'Internal server error' });
@@ -1136,7 +1136,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       res.json(updated);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: 'Validation error', errors: error.errors });
+        return res.status(400).json({ message: 'Validation error', errors: error.issues });
       }
       console.error('Error updating trivia question:', error);
       res.status(500).json({ message: 'Internal server error' });
@@ -1247,7 +1247,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       });
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: 'Validation error', errors: error.errors });
+        return res.status(400).json({ message: 'Validation error', errors: error.issues });
       }
       console.error('Error bulk creating trivia questions:', error);
       res.status(500).json({ message: 'Internal server error' });

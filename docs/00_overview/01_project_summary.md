@@ -99,7 +99,7 @@ All versions are taken from `package.json` and `mobile/package.json` at the repo
 | WebSocket | ws | 8.18.0 |
 | Security | Helmet | 8.1.0 |
 | Auth | Custom httpOnly `sessionToken` cookie (validated against `anonymous_sessions`) | — |
-| Validation | Zod | 3.24.2 |
+| Validation | Zod | 4.6.7 |
 | Password hashing | bcrypt | 6.0.0 |
 | Email | Nodemailer + Resend | 7.0.10 / 6.5.2 |
 | Push | firebase-admin | 13.6.0 |

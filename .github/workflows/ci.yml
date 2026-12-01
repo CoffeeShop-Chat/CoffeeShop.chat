@@ -14,7 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # Same PostGIS image as production (docker-compose.prod.yml): the GPS feed
+        # queries need ST_DWithin, and plain postgres would silently test the fallback.
+        image: postgis/postgis:16-3.4
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -49,6 +51,7 @@ jobs:
       - name: Prepare test database
         run: |
           echo "DATABASE_URL=${DATABASE_URL}" > .env.test
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS postgis;"
           npx drizzle-kit push
       - name: Test
         run: npm test

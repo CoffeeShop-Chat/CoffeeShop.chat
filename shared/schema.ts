@@ -929,7 +929,12 @@ export const insertDuelAnswerSchema = createInsertSchema(duelAnswers).omit({ id:
 export const insertUserGameStatsSchema = createInsertSchema(userGameStats).omit({ updatedAt: true });
 
 // Trivia question management schemas
-export const updateTriviaQuestionSchema = insertTriviaQuestionSchema.partial();
+// `isActive` is re-declared WITHOUT the insert-time default: Zod 4 applies a
+// default even inside an optional field, so a bare `.partial()` would turn every
+// update into `isActive: true` and silently re-activate a deactivated question.
+export const updateTriviaQuestionSchema = insertTriviaQuestionSchema
+  .partial()
+  .extend({ isActive: z.boolean().optional() });
 
 export const bulkTriviaQuestionsSchema = z.object({
   questions: z.array(insertTriviaQuestionSchema).min(1).max(100),

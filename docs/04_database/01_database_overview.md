@@ -58,7 +58,7 @@ For environments where an explicit migration trail is required, `drizzle-kit gen
 |---|---|---|
 | `drizzle-orm` | ^0.39.1 | ORM core — query builder and schema types |
 | `drizzle-kit` | ^0.31.7 | CLI for migrations and `db:push` |
-| `drizzle-zod` | ^0.7.0 | Auto-generates Zod validators from Drizzle tables |
+| `drizzle-zod` | ^0.8.3 | Auto-generates Zod validators from Drizzle tables (0.8+ is required for Zod 4) |
 | `@neondatabase/serverless` | ^0.10.4 | Neon WebSocket driver |
 | `pg` | (transitive) | Standard node-postgres driver (local dev fallback) |
 | `ws` | ^8.18.0 | WebSocket implementation required by the Neon driver |

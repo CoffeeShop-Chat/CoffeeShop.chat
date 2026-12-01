@@ -124,6 +124,7 @@ Production API responses omit response-body echo from access logs; the access lo
 A GitHub Actions CI gate runs on every pull request and **fails the build** on any high-or-critical dependency advisory (`npm audit --audit-level=high`). The repository also has a root ESLint configuration enforced via `npm run lint` in CI.
 
 - All critical and high `npm audit` vulnerabilities are currently cleared. Notably, `drizzle-orm` was upgraded to **0.45.2**, which fixes a SQL-injection CVE.
-- **9 moderate** advisories remain and are tracked but not build-blocking.
+- Re-cleared on 2026-12-01 after the gate had drifted red: non-breaking `npm audit fix`, the **Zod 3 → 4** migration (every Zod 3 release is affected by a memory-exhaustion advisory fixed in 4.6.6), and a `package.json` `overrides` pin of `@grpc/grpc-js` to a patched release. The pin exists because the `firebase` web SDK bundles Firestore, which still requires a vulnerable gRPC line; this app imports only `firebase/app` and `firebase/messaging` in the browser, so gRPC never ships. Drop the override once `firebase` depends on `@grpc/grpc-js` ≥ 1.13.6.
+- **2 moderate** advisories remain (`postcss-selector-parser` via `@tailwindcss/typography`, build-time only) and are tracked but not build-blocking.
 - Automated dependency updates (Dependabot) and a generated SBOM are deferred.
 - SOC 2 / ISO 27001 certification is out of scope for the current project stage.

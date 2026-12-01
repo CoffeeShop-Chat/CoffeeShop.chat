@@ -27,7 +27,6 @@
     "backfill:trivia:hash": "tsx scripts/backfill-trivia-hash.ts"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.10.0",
     "@jridgewell/trace-mapping": "^0.3.25",
     "@neondatabase/serverless": "^0.10.4",
     "@radix-ui/react-accordion": "^1.2.4",
@@ -73,7 +72,7 @@
     "date-fns": "^3.6.0",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.2",
-    "drizzle-zod": "^0.7.1",
+    "drizzle-zod": "^0.8.3",
     "embla-carousel-react": "^8.6.0",
     "express": "^4.21.2",
     "express-rate-limit": "^8.2.1",
@@ -108,8 +107,7 @@
     "winston": "^3.18.3",
     "wouter": "^3.3.5",
     "ws": "^8.18.0",
-    "zod": "^3.24.2",
-    "zod-validation-error": "^3.4.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -147,6 +145,7 @@
   },
   "overrides": {
     "esbuild": "^0.28.1",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "@grpc/grpc-js": "^1.14.7"
   }
 }

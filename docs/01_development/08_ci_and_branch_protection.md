@@ -1,14 +1,19 @@
 # CI & Branch Protection
 
 ## CI (`.github/workflows/ci.yml`)
-On every pull request (and push to `main`), the `build-test` job runs, against a Postgres
-service container:
+On every pull request (and push to `main`), the `build-test` job runs, against a PostGIS
+service container (`postgis/postgis:16-3.4`, the same image as production):
 1. `npm ci` (npm pinned to 11 — the lockfile is rejected by npm 10)
 2. `npm run check` — TypeScript
 3. `npm run lint` — ESLint (errors fail; warnings allowed)
 4. `npm run build` — Vite + esbuild
 5. `npm audit --audit-level=high` — fails on any high/critical dependency vuln
-6. `drizzle-kit push` + `npm test` — integration tests against the service DB
+6. `CREATE EXTENSION postgis` + `drizzle-kit push` + `npm test` — integration tests against the service DB
+
+The steps run in order and stop at the first failure, so a red audit step (5) means the
+tests (6) never run. That hid a broken test environment from July to December 2026: the
+service was plain `postgres:16`, the GPS feed queries need PostGIS, and one feed test failed
+the first time the suite actually ran in CI. Keep the audit step green.
 
 A red check should block merges (see below).
 
