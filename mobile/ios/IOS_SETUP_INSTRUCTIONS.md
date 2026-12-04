@@ -14,8 +14,14 @@ This document contains the steps required to complete iOS setup for the CoffeeSh
 2. Select your project (or create one)
 3. Add an iOS app if not already added:
    - Bundle ID: `com.coffeeshopmobile`
+   - The Xcode project uses this bundle ID. Firebase does not let you edit it after registering,
+     so if you change the project's ID, register a new iOS app in Firebase to match.
 4. Download `GoogleService-Info.plist`
 5. Place the file at: `mobile/ios/CoffeeShopMobile/GoogleService-Info.plist`
+   - The file is already a member of the Xcode target, so nothing needs adding in Xcode.
+   - It is gitignored (`mobile/.gitignore`). Do not commit it.
+   - Without it the build stops with "Build input file cannot be found".
+   - To download it again later: Firebase Console → gear icon → Project settings → General → Your apps.
 
 ## Step 2: APNs Key Setup (Push Notifications)
 

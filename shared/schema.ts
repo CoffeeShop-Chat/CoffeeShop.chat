@@ -36,6 +36,7 @@ export const users = pgTable("users", {
   ghostMode: boolean("ghost_mode").notNull().default(false),             // hide from discovery
   beanBalance: integer("bean_balance").notNull().default(0), // cached balance in centibeans (1 Bean = 100); ledger is source of truth
   ageAttestedAt: timestamp("age_attested_at"),               // set at creation when the user confirms 18+; null on legacy/fixture rows
+  joinedVia: varchar("joined_via", { length: 10 }),           // 'open' | 'code' | 'nearby' — how the account passed the joining rule; null on rows that predate it. Never in a public or other-user payload: only the admin user listing and the person's own data export.
 }, (table) => [
   index("users_location_idx").on(table.latitude, table.longitude),
   index("users_last_active_idx").on(table.lastActive),
@@ -65,6 +66,15 @@ export const inviteRequests = pgTable("invite_requests", {
 });
 
 export type InviteRequest = typeof inviteRequests.$inferSelect;
+
+// Runtime server settings an admin can change without a restart. One row per
+// key; `value` is validated by that key's Zod schema on every read and write.
+export const serverSettings = pgTable("server_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedBy: uuid("updated_by"), // admin's user id; deliberately no FK so erasing an admin never blocks
+});
 
 export const userInterests = pgTable("user_interests", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -1127,7 +1137,7 @@ export type UserWithInterests = User & {
 };
 
 export type PostWithAuthor = Post & {
-  author: Omit<User, "ageAttestedAt">;
+  author: Omit<User, "ageAttestedAt" | "joinedVia">;
   distance?: number;
 };
 
@@ -1158,6 +1168,38 @@ export type ModerationSource = typeof MODERATION_SOURCES[number];
 
 export const REPORT_CONTEXT_TYPES = ["profile", "conversation"] as const;
 export type ReportContextType = typeof REPORT_CONTEXT_TYPES[number];
+
+// ── Joining rule (who may create an account) ────────────────────────────────
+export const JOIN_RULES = ["open", "code", "nearby", "nearby_or_code"] as const;
+export type JoinRule = typeof JOIN_RULES[number];
+export type JoinVia = "open" | "code" | "nearby";
+export const JOIN_RADIUS_MIN_M = 200;
+export const JOIN_RADIUS_MAX_M = 100_000;
+
+export const ruleUsesLocation = (rule: JoinRule): boolean => rule === "nearby" || rule === "nearby_or_code";
+export const ruleUsesCode = (rule: JoinRule): boolean => rule === "code" || rule === "nearby_or_code";
+
+const VENUE_FIELDS = ["venueName", "latitude", "longitude", "radiusMeters"] as const;
+
+export const joinPolicySchema = z
+  .object({
+    rule: z.enum(JOIN_RULES),
+    venueName: z.string().trim().min(1).max(60).nullable().default(null),
+    latitude: z.number().min(-90).max(90).nullable().default(null),
+    longitude: z.number().min(-180).max(180).nullable().default(null),
+    radiusMeters: z.number().int().min(JOIN_RADIUS_MIN_M).max(JOIN_RADIUS_MAX_M).nullable().default(null),
+  })
+  .superRefine((policy, ctx) => {
+    if (!ruleUsesLocation(policy.rule)) return;
+    for (const field of VENUE_FIELDS) {
+      if (policy[field] === null) {
+        ctx.addIssue({ code: "custom", path: [field], message: "Required when the rule involves being nearby" });
+      }
+    }
+  });
+export type JoinPolicy = z.infer<typeof joinPolicySchema>;
+/** What newcomers may see. Venue coordinates are admin-only. */
+export type PublicJoinPolicy = Pick<JoinPolicy, "rule" | "venueName" | "radiusMeters">;
 
 export const ADMIN_ACTIONS = [
   "ban_user",

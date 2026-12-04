@@ -11,10 +11,41 @@ export const apiLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// Stricter rate limiter for user creation (to prevent spam accounts)
+export const DEFAULT_SIGNUP_LIMIT_PER_HOUR = 5;
+
+/**
+ * Sign-up attempts allowed per hour from one address (SIGNUP_LIMIT_PER_HOUR).
+ * Only a positive whole number is accepted; anything else keeps the default,
+ * so a typo can neither loosen the limit nor block every sign-up.
+ */
+export function signupLimitPerHour(raw: string | undefined = process.env.SIGNUP_LIMIT_PER_HOUR): number {
+  return readSignupLimit(raw) ?? DEFAULT_SIGNUP_LIMIT_PER_HOUR;
+}
+
+/** One line for the startup log, so an operator can see the limit in force (and a value that was ignored). */
+export function signupLimitStartupLine(raw: string | undefined = process.env.SIGNUP_LIMIT_PER_HOUR): string {
+  const line = `Sign-up limit: ${signupLimitPerHour(raw)} attempts per hour per address`;
+  const set = (raw ?? '').trim() !== '';
+  return set && readSignupLimit(raw) === null
+    ? `${line} — SIGNUP_LIMIT_PER_HOUR is not a positive whole number and was IGNORED`
+    : line;
+}
+
+function readSignupLimit(raw: string | undefined): number | null {
+  const value = (raw ?? '').trim();
+  if (!/^\d+$/.test(value)) {
+    return null;
+  }
+  const limit = Number(value);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+}
+
+// Stricter rate limiter for user creation (to prevent spam accounts).
+// Every attempt counts, refused ones included (a taken username, a wrong
+// invite code), so the limit also slows invite-code guessing.
 export const createUserLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5, // Limit each IP to 5 account creations per hour
+  max: signupLimitPerHour(), // per IP; default 5, see SIGNUP_LIMIT_PER_HOUR
   message: 'Too many accounts created from this IP, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
@@ -114,6 +145,16 @@ export const duelLimiter = rateLimit({
 export const inviteValidateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many attempts. Please slow down." },
+});
+
+// Rate limiter for the "am I near the venue?" pre-check. The endpoint is a
+// yes/no oracle on the venue's position, so keep probing slow.
+export const joinCheckLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: "Too many attempts. Please slow down." },

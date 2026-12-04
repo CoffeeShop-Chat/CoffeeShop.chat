@@ -119,6 +119,7 @@ import {
   INTERESTS
 } from "@shared/schema";
 import { db } from './db';
+import { isUniqueViolation } from "./pgErrors";
 import { eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt, isNull, isNotNull, ilike, count } from 'drizzle-orm';
 import { randomUUID, randomBytes, timingSafeEqual } from "crypto";
 import { hashQuestion } from './triviaDeduplication';
@@ -763,7 +764,7 @@ export class DatabaseStorage implements IStorage {
         });
       } catch (error: any) {
         // Ignore duplicate key errors (race condition), re-throw others
-        if (!error.message?.includes('duplicate') && !error.code?.includes('23505')) {
+        if (!isUniqueViolation(error)) {
           throw error;
         }
         if (process.env.NODE_ENV === 'development') {
@@ -2166,6 +2167,7 @@ export class DatabaseStorage implements IStorage {
     const baseQuery = db
       .select({
         id: users.id,
+        joinedVia: users.joinedVia,
         username: users.username,
         email: users.email,
         firstName: users.firstName,
@@ -2223,6 +2225,7 @@ export class DatabaseStorage implements IStorage {
         lastActive: row.lastActive,
         averageRating: row.averageRating,
         ratingCount: row.ratingCount,
+        joinedVia: row.joinedVia,
         isBanned,
         banReason: row.banReason,
         bannedAt: row.bannedAt,
@@ -2245,9 +2248,10 @@ export class DatabaseStorage implements IStorage {
       .offset(offset);
 
     return results.map(({ post, author }) => {
-      // Admin-only endpoint; drop the server-only attestation timestamp so the
-      // returned author matches PostWithAuthor.author (Omit<User, "ageAttestedAt">).
-      const { ageAttestedAt, ...publicAuthor } = author;
+      // Admin-only endpoint; drop the server-only fields (attestation timestamp,
+      // how the account joined) so the returned author matches
+      // PostWithAuthor.author (Omit<User, "ageAttestedAt" | "joinedVia">).
+      const { ageAttestedAt, joinedVia, ...publicAuthor } = author;
       return { ...post, author: publicAuthor };
     });
   }
@@ -2797,6 +2801,7 @@ export class DatabaseStorage implements IStorage {
             district: user.district,
             country: user.country,
             city: user.city,
+            joinedVia: user.joinedVia,
             isRegistered: user.isRegistered,
             lastActive: user.lastActive,
             createdAt: user.createdAt,

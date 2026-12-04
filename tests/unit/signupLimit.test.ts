@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import request from "supertest";
+import {
+  DEFAULT_SIGNUP_LIMIT_PER_HOUR,
+  signupLimitPerHour,
+  signupLimitStartupLine,
+} from "../../server/security";
+
+describe("signupLimitPerHour", () => {
+  it("defaults to 5 when nothing is set", () => {
+    expect(DEFAULT_SIGNUP_LIMIT_PER_HOUR).toBe(5);
+    expect(signupLimitPerHour(undefined)).toBe(5);
+    expect(signupLimitPerHour("")).toBe(5);
+    expect(signupLimitPerHour("   ")).toBe(5);
+  });
+
+  it("takes a positive whole number", () => {
+    expect(signupLimitPerHour("1")).toBe(1);
+    expect(signupLimitPerHour("30")).toBe(30);
+    expect(signupLimitPerHour(" 30 ")).toBe(30);
+  });
+
+  // The limit is a safety control, so a value that cannot be read must never
+  // loosen it or switch it off: 0 would block every sign-up, and a typo such
+  // as "3O" must not be half-read as 3.
+  it.each(["0", "-5", "2.5", "3O", "30/hour", "1e3", "Infinity", "NaN", "off", "true"])(
+    "falls back to the default for %j",
+    (raw) => {
+      expect(signupLimitPerHour(raw)).toBe(5);
+    },
+  );
+});
+
+describe("signupLimitStartupLine", () => {
+  it("states the limit in force", () => {
+    expect(signupLimitStartupLine(undefined)).toBe("Sign-up limit: 5 attempts per hour per address");
+    expect(signupLimitStartupLine("30")).toBe("Sign-up limit: 30 attempts per hour per address");
+  });
+
+  it("says so when the setting was ignored", () => {
+    const line = signupLimitStartupLine("3O");
+    expect(line).toContain("Sign-up limit: 5 attempts per hour per address");
+    expect(line).toContain("SIGNUP_LIMIT_PER_HOUR");
+    expect(line).toContain("IGNORED");
+  });
+});
+
+describe("createUserLimiter", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  async function attemptsAllowed(envValue: string | undefined, tries: number): Promise<number[]> {
+    vi.resetModules();
+    if (envValue === undefined) {
+      vi.stubEnv("SIGNUP_LIMIT_PER_HOUR", "");
+    } else {
+      vi.stubEnv("SIGNUP_LIMIT_PER_HOUR", envValue);
+    }
+    const { createUserLimiter } = await import("../../server/security");
+    const app = express();
+    // A refused attempt (here: always 409) still counts toward the limit.
+    app.post("/signup", createUserLimiter, (_req, res) => res.status(409).json({ message: "taken" }));
+    const statuses: number[] = [];
+    for (let i = 0; i < tries; i++) {
+      statuses.push((await request(app).post("/signup")).status);
+    }
+    return statuses;
+  }
+
+  it("allows 5 attempts an hour from one address by default, refused ones included", async () => {
+    expect(await attemptsAllowed(undefined, 6)).toEqual([409, 409, 409, 409, 409, 429]);
+  });
+
+  it("honours SIGNUP_LIMIT_PER_HOUR", async () => {
+    expect(await attemptsAllowed("7", 8)).toEqual([409, 409, 409, 409, 409, 409, 409, 429]);
+  });
+
+  it("answers 429 with a plain message once the limit is reached", async () => {
+    vi.resetModules();
+    vi.stubEnv("SIGNUP_LIMIT_PER_HOUR", "1");
+    const { createUserLimiter } = await import("../../server/security");
+    const app = express();
+    app.post("/signup", createUserLimiter, (_req, res) => res.json({}));
+    await request(app).post("/signup");
+    const refused = await request(app).post("/signup");
+    expect(refused.status).toBe(429);
+    expect(refused.text).toBe("Too many accounts created from this IP, please try again later.");
+  });
+
+  it("keeps the default when SIGNUP_LIMIT_PER_HOUR is unreadable", async () => {
+    expect(await attemptsAllowed("lots", 6)).toEqual([409, 409, 409, 409, 409, 429]);
+  });
+});

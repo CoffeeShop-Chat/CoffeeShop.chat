@@ -12,6 +12,7 @@ import {LOCATIONS, CITY_COORDINATES, COUNTRIES} from '@shared/schema';
 import {request, PERMISSIONS, RESULTS} from 'react-native-permissions';
 import {useAppTheme} from '../theme/cafeQuotidien';
 import {WarnCallout} from './ui/WarnCallout';
+import {FIX_OPTIONS} from '../services/deviceLocation';
 
 export type LocationData = {
   type: 'gps' | 'city' | 'none';
@@ -128,7 +129,7 @@ export function LocationSelector({value, onChange}: LocationSelectorProps) {
           );
           setLoadingGPS(false);
         },
-        {enableHighAccuracy: true, timeout: 15000, maximumAge: 10000},
+        {...FIX_OPTIONS, maximumAge: 10000},
       );
     } catch (error) {
       console.error('Location permission error:', error);

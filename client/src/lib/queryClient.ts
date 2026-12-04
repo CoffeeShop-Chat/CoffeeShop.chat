@@ -28,13 +28,24 @@ async function throwIfResNotOk(res: Response) {
   }
 }
 
-// CSRF token getter - will be set by the app
-let getCsrfToken: (() => string | null) | null = null;
+// One browser can hold two independent sessions at the same time: a regular user
+// (sessionToken cookie) and an admin (adminSessionToken cookie). Each session has
+// its own CSRF token, and the server checks an /api/admin/* request against the
+// admin's. So each session gets its own slot here; sharing one made every admin
+// save answer 403 for an admin who was also signed in as a user.
+interface CsrfSource {
+  get: (() => string | null) | null;
+  refresh: (() => Promise<unknown>) | null;
+}
+const userCsrf: CsrfSource = { get: null, refresh: null };
+const adminCsrf: CsrfSource = { get: null, refresh: null };
 let onSessionExpired: (() => void) | null = null;
-let refreshCsrfToken: (() => Promise<void>) | null = null;
+
+/** True for endpoints authenticated by the admin session rather than the user session. */
+const isAdminUrl = (url: string): boolean => url.startsWith('/api/admin/');
 
 export function setCsrfTokenGetter(getter: () => string | null) {
-  getCsrfToken = getter;
+  userCsrf.get = getter;
 }
 
 export function setSessionExpiredHandler(handler: () => void) {
@@ -42,15 +53,23 @@ export function setSessionExpiredHandler(handler: () => void) {
 }
 
 export function setCsrfTokenRefresher(refresher: () => Promise<void>) {
-  refreshCsrfToken = refresher;
+  userCsrf.refresh = refresher;
+}
+
+export function setAdminCsrfTokenGetter(getter: () => string | null) {
+  adminCsrf.get = getter;
+}
+
+export function setAdminCsrfTokenRefresher(refresher: () => Promise<unknown>) {
+  adminCsrf.refresh = refresher;
 }
 
 // Wait for CSRF token with timeout
-async function waitForCsrfToken(maxWaitMs = 10000): Promise<string | null> {
+async function waitForCsrfToken(source: CsrfSource, maxWaitMs = 10000): Promise<string | null> {
   const startTime = Date.now();
   
   while (Date.now() - startTime < maxWaitMs) {
-    const token = getCsrfToken?.();
+    const token = source.get?.();
     if (token) {
       return token;
     }
@@ -90,20 +109,23 @@ export async function apiRequest(
   const requiresCsrf = stateChangingMethods.includes(method.toUpperCase()) && 
                        !csrfExemptEndpoints.includes(url);
 
+  const adminRequest = isAdminUrl(url);
+
   if (requiresCsrf) {
-    let csrfToken = getCsrfToken?.();
+    const csrf = adminRequest ? adminCsrf : userCsrf;
+    let csrfToken = csrf.get?.();
     
     // If no token available, try to refresh it first
-    if (!csrfToken && refreshCsrfToken) {
+    if (!csrfToken && csrf.refresh) {
       console.log('No CSRF token available, attempting to refresh...');
-      await refreshCsrfToken();
-      csrfToken = getCsrfToken?.();
+      await csrf.refresh();
+      csrfToken = csrf.get?.();
     }
     
     // If still no token, wait for it (with timeout)
     if (!csrfToken) {
       console.log('Waiting for CSRF token...');
-      csrfToken = await waitForCsrfToken();
+      csrfToken = await waitForCsrfToken(csrf);
     }
     
     if (csrfToken) {
@@ -120,8 +142,10 @@ export async function apiRequest(
     credentials: "include", // Send httpOnly cookies automatically
   });
 
-  // Detect session expiration and trigger handler
-  if (res.status === 401 && onSessionExpired) {
+  // Detect session expiration and trigger handler. The handler signs the regular
+  // user out, so an expired ADMIN session must not trigger it: that would end the
+  // user's own session (for an anonymous account, for good).
+  if (res.status === 401 && onSessionExpired && !adminRequest) {
     onSessionExpired();
   }
 

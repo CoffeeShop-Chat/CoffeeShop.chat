@@ -91,7 +91,8 @@ open CoffeeShopMobile.xcworkspace  # Use .xcworkspace, NOT .xcodeproj
 1. Select `CoffeeShopMobile` target in Xcode
 2. Go to **Signing & Capabilities** tab
 3. Select your **Team** (Apple Developer account)
-4. Set **Bundle Identifier**: `com.yourcompany.coffeeshopchat`
+4. Check the **Bundle Identifier**: the project is set to `com.coffeeshopmobile`. If you change it,
+   the Firebase iOS app and `GoogleService-Info.plist` must be registered for the new ID.
 5. Enable **Automatically manage signing**
 
 ### Step 2.3: Add Required Capabilities
@@ -270,13 +271,13 @@ npx react-native run-ios
 - [ ] Accept all agreements in App Store Connect
 - [ ] Open Xcode, sign in with Apple ID (Preferences → Accounts)
 - [ ] Configure code signing (select your team)
-- [ ] Set your Bundle ID (e.g., `com.yourname.coffeeshopchat`)
+- [ ] Check the Bundle ID (the project is set to `com.coffeeshopmobile`)
 - [ ] Create App in App Store Connect with matching Bundle ID
 
 ### Firebase Setup (for Push Notifications)
 - [ ] Create Firebase iOS app with your Bundle ID
 - [ ] Download GoogleService-Info.plist
-- [ ] Add to mobile/ios/CoffeeShopMobile/ in Xcode
+- [ ] Save it as mobile/ios/CoffeeShopMobile/GoogleService-Info.plist (already in the Xcode target; gitignored)
 - [ ] Upload APNs key to Firebase Console
 
 ### Build & Upload

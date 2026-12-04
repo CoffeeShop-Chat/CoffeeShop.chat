@@ -18,7 +18,7 @@ Before starting the server runbook you need:
 
 ## Gotchas
 
-Three things that have burned deployments before — read before starting:
+Four things that have burned deployments before — read before starting:
 
 1. **`db:push` on a populated database** — the one-shot `migrate` service runs
    `npm run db:push` non-interactively against a *fresh* database at first boot.
@@ -34,6 +34,13 @@ Three things that have burned deployments before — read before starting:
    unless ports 80 and 443 are reachable from the internet *and* DNS is resolving to
    the server IP. Complete B2 (firewall) and B6 (DNS) before the first `compose up`
    in B7, or Caddy will loop retrying the ACME challenge.
+
+4. **A `db:push` that both drops and creates a table** — drizzle-kit asks interactively
+   whether it is a rename, `--force` does not answer it, and the no-TTY `migrate` step
+   fails. Joining rules hit this: `server_settings` (new) arrived while `bean_orders`
+   (removed in #108) still existed. Deploy the release that drops `bean_orders` before
+   the one that adds `server_settings`, or add the table by SQL first:
+   `CREATE TABLE IF NOT EXISTS server_settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamp NOT NULL DEFAULT now(), updated_by uuid); ALTER TABLE users ADD COLUMN IF NOT EXISTS joined_via varchar(10);`
 
 ---
 

@@ -91,6 +91,16 @@ describe('selecting GPS auto-fetches — the button is no longer the first step'
     expect(geo().getCurrentPosition).toHaveBeenCalledTimes(1);
   });
 
+  it('still asks for a fix when the person declines Google\'s accuracy dialog (forceRequestLocation)', async () => {
+    permissions().request.mockResolvedValue('granted');
+    geo().getCurrentPosition.mockImplementation((success: (p: unknown) => void) =>
+      success({coords: {latitude: 12.34, longitude: 56.78}}),
+    );
+    const {setTypeAsync} = setup(null);
+    await setTypeAsync('gps');
+    expect(geo().getCurrentPosition.mock.calls[0][2].forceRequestLocation).toBe(true);
+  });
+
   it('(c) a granted fix calls onChange exactly once with the gps coordinates', async () => {
     permissions().request.mockResolvedValue('granted');
     geo().getCurrentPosition.mockImplementation((success: (p: unknown) => void) =>

@@ -12,7 +12,7 @@ module.exports = {
   // a component importing it (e.g. LocationSelector.tsx) hits the identical
   // "Cannot use import statement outside a module" failure without this entry.
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-audio-recorder-player|react-native-nitro-modules|react-native-vector-icons)/)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-audio-recorder-player|react-native-nitro-modules|react-native-vector-icons|@react-navigation)/)',
   ],
   moduleNameMapper: {
     // react-native-paper `require()`s PNGs (e.g. Appbar's back chevron). Paper

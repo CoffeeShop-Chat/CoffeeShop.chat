@@ -96,6 +96,16 @@ describe("GDPR data export (GET /api/users/me/export)", () => {
     expect(typeof res.body.exportedAt).toBe("string");
   });
 
+  it("includes how the person joined", async () => {
+    const u = await newUser("export_joined");
+    await db.update(users).set({ joinedVia: "nearby" }).where(eq(users.id, u.id));
+    const res = await request(app)
+      .get("/api/users/me/export")
+      .set("Cookie", `sessionToken=${u.token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.profile?.joinedVia).toBe("nearby");
+  });
+
   it("requires authentication", async () => {
     const res = await request(app).get("/api/users/me/export");
     expect(res.status).toBe(401);

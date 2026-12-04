@@ -103,10 +103,14 @@ Creates the TanStack Query `QueryClient` with global defaults:
 
 Also exports `apiRequest(method, url, data?)` — the central fetch wrapper. It:
 
-1. Reads the current CSRF token from the `UserContext` getter registered via `setCsrfTokenGetter`.
-2. For `POST`/`PUT`/`PATCH`/`DELETE` requests (except CSRF-exempt endpoints such as `/api/users/anonymous` and `/api/auth/login`), adds `X-CSRF-Token` to the request headers. If no token is available, it attempts a refresh before throwing.
+1. Reads the current CSRF token from the getter for the session the endpoint belongs to: the `UserContext` getter registered via `setCsrfTokenGetter`, or — for any `/api/admin/*` URL — the admin page's getter registered via `setAdminCsrfTokenGetter`.
+2. For `POST`/`PUT`/`PATCH`/`DELETE` requests (except CSRF-exempt endpoints such as `/api/users/anonymous` and `/api/auth/login`), adds `X-CSRF-Token` to the request headers. If no token is available, it attempts a refresh (with that same session's refresher) before throwing.
 3. Sends all requests with `credentials: "include"` so the httpOnly session cookie is attached.
-4. Detects `401` responses and calls the session-expired handler (triggers logout).
+4. Detects `401` responses and calls the session-expired handler (triggers logout) — except on `/api/admin/*`, where a 401 means the *admin* session ended and must not sign the regular user out.
+
+**Two sessions, two CSRF slots.** One browser can hold a regular user session (`sessionToken`) and an admin session (`adminSessionToken`) at once, each with its own CSRF token; the server checks an admin request against the admin's. Until 2026-12-04 both shared one slot, and the app shell's user token overwrote the admin's (a parent effect runs after the child's), so every admin save answered `403` for an admin who was also signed in as a user. Any new privileged area with its own session needs its own slot, not the shared one. Pinned by `tests/unit/queryClient.test.ts`.
+
+**One toast store.** The app mounts a single `<Toaster>` that renders the store in `hooks/use-toast.ts`. `components/ui/use-toast.ts` must stay a re-export of it: it used to be a second copy with its own store, which made every admin-panel toast invisible. Pinned by `tests/unit/toastStore.test.ts`.
 
 `getQueryFn` (the default query fetcher) applies the same `401` handling: `returnNull`-mode queries (optional-auth reads) resolve to `null`, while `throw`-mode queries also trigger the session-expired handler — so a background GET hitting an expired session logs the user out consistently with mutations, rather than leaving a stale half-authed state.
 

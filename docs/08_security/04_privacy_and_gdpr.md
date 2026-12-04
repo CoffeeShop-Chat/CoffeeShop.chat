@@ -299,3 +299,11 @@ The self-serve `POST /api/invite/request` endpoint (see [Security Baseline](./01
 ## 12. Breach Notification
 
 Under GDPR Article 33, any breach affecting user location data or private messages must be reported to the supervisory authority within 72 hours of discovery. Affected users must be notified if there is a high risk to their rights and freedoms (Article 34). Contact security@coffeeshop.chat to initiate the incident response process.
+
+## 13. Joining by Location
+
+When a server's joining rule is `nearby` or `nearby_or_code`, a newcomer may offer their device position (`joinLatitude` / `joinLongitude`) as proof of being at the venue. That position is compared with the venue radius in memory and discarded: it is not written to the database, not logged, and not used as the profile location (which the user still chooses separately and which is stored rounded to 0.001°). The server records only *that* the account joined by location (`users.joined_via = 'nearby'`). The person's own data export (`GET /api/users/me/export`) includes it as `profile.joinedVia`; it appears in no other client payload besides the admin user listing.
+
+**Venue position.** The venue's coordinates are never returned by the public API, but the yes/no nearby check plus the public radius lets someone determined recover the position to within metres in a few minutes. This is acceptable for a public venue and is why a venue must never be a private address.
+
+Limits: a device position can be faked, so this is a convenience for real visitors, not access control. A server whose published Terms treat invitations as its age control (coffeeshop.chat's do, §2.2) must keep the `code` rule, or change its Terms and Privacy Policy first.

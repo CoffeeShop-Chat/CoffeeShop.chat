@@ -130,7 +130,7 @@ Initialises the Firebase Admin SDK on first import (supports both service-accoun
 
 ### `server/security.ts`
 
-Exports all rate limiters (`apiLimiter`, `createUserLimiter`, `messageLimiter`, `postLimiter`, `reportLimiter`, `ratingLimiter`, `passwordResetLimiter`, `linkEmailLimiter`, `magicLinkLimiter`, `loginLimiter`), `csrfProtection` middleware, `generateCsrfToken`, `checkWebSocketRateLimit`, input sanitizers (`sanitizeUsername`, `sanitizeText`), validators (`validateUsername`, `validateTextLength`, `validateCoordinates`), and `checkIfBanned`.
+Exports all rate limiters (`apiLimiter`, `createUserLimiter`, `messageLimiter`, `postLimiter`, `reportLimiter`, `ratingLimiter`, `passwordResetLimiter`, `linkEmailLimiter`, `magicLinkLimiter`, `loginLimiter`; `createUserLimiter`'s maximum comes from `signupLimitPerHour()` / `SIGNUP_LIMIT_PER_HOUR`, default 5), `csrfProtection` middleware, `generateCsrfToken`, `checkWebSocketRateLimit`, input sanitizers (`sanitizeUsername`, `sanitizeText`), validators (`validateUsername`, `validateTextLength`, `validateCoordinates`), and `checkIfBanned`.
 
 ### `server/logger.ts`
 

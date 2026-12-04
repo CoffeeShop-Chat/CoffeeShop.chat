@@ -481,7 +481,8 @@ creation — is worth walking on a real emulator/device before each release.
 
 Prereqs:
 - A local server running with `INVITE_GATE_ENABLED=true` (gate-on) and, separately, a run with
-  it unset/false (gate-off) to exercise the self-skip path.
+  it unset/false (gate-off) to exercise the self-skip path. These variables only set the initial
+  rule: once a rule is saved, set it in the admin panel's Joining tab instead.
 - Local-server targeting: see the one-flip `config/devServer.ts` workflow below.
 - A valid invite code minted against whichever DB the server points at:
   ```bash
@@ -493,9 +494,10 @@ Verify (gate-on):
    an `Eyebrow` "invite only" above the title and a one-line note under Quick Start ("The beta is
    invitation-only — you'll enter your code next, or you can request one."). Tap "Start Brewing
    Connections" — confirm `InviteScreen` is the next screen shown, with a brief loading spinner
-   while `inviteApi.requiredCached()` resolves. Check the server log: only **one**
-   `GET /api/invite/required` hit should appear across both screens — `requiredCached()` shares
-   the single fetch between the welcome screen and `InviteScreen`.
+   while `joinApi.policyCached()` resolves. Check the server log: only **one**
+   `GET /api/join/policy` hit should appear across both screens — `policyCached()` shares
+   the single fetch between the welcome screen and `InviteScreen` (a failed fetch is not cached
+   and would be retried by the next screen).
 2. Enter an invalid code — confirm the inline error copy matches the web `InviteStep`'s wording.
 3. Enter the valid minted code — confirm it proceeds to `Landing`, and that `Landing` → `Terms`
    → `Location` → account creation succeeds (the code has threaded through `AnonymousSignupData`
@@ -507,20 +509,42 @@ Verify (gate-on):
 6. Negative — creation-time gate rejection: if a code becomes stale between validation and
    submission (e.g. revoked or claimed by another device mid-flow), confirm the
    `POST /api/users/anonymous` 403 ("invite code") shows the "Invite code no longer valid" alert
-   and returns the user to `InviteScreen` rather than dead-ending. Reproduce on-device by
+   and, on OK, reloads the rule and restarts from the welcome screen (Onboarding → Invite) rather than dead-ending. Reproduce on-device by
    validating a code, continuing to `Location`, then flipping that code's `revoked` column (or
    consuming it from another session) before tapping "Start brewing" — a code that's already
    consumed *before* validation fails earlier, at the inline `InviteScreen` step, not here.
 
 Verify (gate-off):
-1. With `INVITE_GATE_ENABLED` unset/false on the server, launch the app fresh and confirm the
+1. With `INVITE_GATE_ENABLED` unset/false on the server (or the rule set to open in the admin panel's Joining tab), launch the app fresh and confirm the
    welcome screen shows no eyebrow and no invite-only note, then confirm `InviteScreen`
    self-skips via `navigation.replace('Landing', {})` — the user never sees the gate, and
    back-navigation from `Landing` does not return to it.
 
+Verify (joining rules — nearby):
+1. Point the app at a local server (`USE_PRODUCTION_SERVER = false`, server on `DEV_SERVER_PORT`) and set the
+   rule in the web admin panel's Joining tab: venue `23.8103, 90.4125`, radius `500`.
+2. `adb shell pm clear com.coffeeshopmobile` between runs — the rule is fetched once per app run.
+3. Inside: `adb emu geo fix 90.4125 23.8133` (longitude first) → **Check my location** → Landing.
+4. Outside: `adb emu geo fix 90.4125 23.8203` → warn callout "You need to be within 500 m of …".
+5. Rule "nearby or code": both blocks appear with OR between; a valid code proceeds from anywhere.
+6. Deny the location permission → "The app needs your location once …".
+6b. (Android 12+) Choose **Approximate** in the permission dialog → "This check needs your precise
+   location. Tap Check again and allow precise location." (with "…, or enter a code." under nearby-or-code);
+   **Check again** offers the upgrade to Precise and then proceeds.
+6c. (iOS — needs `cd ios && pod install`, and your Firebase project's `GoogleService-Info.plist` at
+   `ios/CoffeeShopMobile/GoogleService-Info.plist` (gitignored; the build fails without it). Run on the simulator on 2026-12-02 for inside / outside / refused with the
+   permission set by `xcrun simctl privacy booted grant|revoke location com.coffeeshopmobile`; the steps below,
+   which need a tap on the system prompt, have **not** been run.) The first **Check my location**
+   shows the system location prompt with the usage text from `Info.plist`. Turn **Precise** off in
+   that prompt (or in Settings → CoffeeShopMobile → Location) → the app asks iOS for precise location
+   once; declining it shows "This check needs your precise location. Tap Check again and allow
+   precise location."; allowing it proceeds. Simulator position: Features → Location → Custom Location.
+7. A walk-in who picks "anywhere" on the Location step has no stored location on the server
+   (`joined_via = nearby`, `latitude`/`longitude` null): the proof position is never saved.
+
 Verify (Terms — live ToS + offline fallback):
 1. On `Terms`, confirm a brief loader is shown then the live document renders (`fetchTos()` hits
-   `GET /TOS.md`) — spot-check it contains `Version: Beta-1.1` (the hardcoded summary fallback
+   `GET /TOS.md`) — spot-check it contains `Version: Beta-1.2` (the hardcoded summary fallback
    below does not have a version string, so this line alone disambiguates which one rendered).
 2. Reproduce the offline/fallback path: reach `Terms` (past invite validation, which needs the
    network), then make `GET /TOS.md` fail — either toggle emulator airplane mode

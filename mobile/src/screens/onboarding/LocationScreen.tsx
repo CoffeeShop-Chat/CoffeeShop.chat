@@ -1,12 +1,15 @@
 import React, {useState} from 'react';
 import {View, StyleSheet, ScrollView, Alert} from 'react-native';
 import {Button, Text, Surface} from 'react-native-paper';
-import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import {useNavigation, useRoute, type ParamListBase, type RouteProp} from '@react-navigation/native';
+import type {StackNavigationProp} from '@react-navigation/stack';
 import {useUser} from '@contexts/UserContext';
 import {authApi, type AnonymousSignupData} from '@services/authApi';
 import LocationSelector, {type LocationData} from '@components/LocationSelector';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {joinApi} from '@services/joinApi';
+import {isJoinRefused, joinRefusalAlert} from '@utils/joinPolicy';
 
 type LocationRouteParams = {Location: {userData?: AnonymousSignupData}};
 
@@ -17,7 +20,7 @@ type LocationRouteParams = {Location: {userData?: AnonymousSignupData}};
  */
 export function LocationScreen() {
   const theme = useAppTheme();
-  const navigation = useNavigation();
+  const navigation = useNavigation<StackNavigationProp<ParamListBase>>();
   const route = useRoute<RouteProp<LocationRouteParams, 'Location'>>();
   const {setUser} = useUser();
   const userData = route.params?.userData;
@@ -47,15 +50,37 @@ export function LocationScreen() {
         Alert.alert(
           'Username taken',
           'That username was just taken — go back and generate a new one.',
-          [{text: 'OK', onPress: () => navigation.navigate('Landing' as never)}],
+          [
+            {
+              text: 'OK',
+              // Back to the existing Landing route. popTo REPLACES that route's params
+              // (React Navigation 7, no merge), so hand the pass back explicitly —
+              // otherwise the retry goes out with no code and no position.
+              onPress: () =>
+                navigation.popTo('Landing', {
+                  inviteCode: userData.inviteCode,
+                  joinLatitude: userData.joinLatitude,
+                  joinLongitude: userData.joinLongitude,
+                }),
+            },
+          ],
         );
-      } else if (message.includes('403') && message.toLowerCase().includes('invite code')) {
-        // Single-use codes can be claimed/revoked between validation and signup.
-        Alert.alert(
-          'Invite code no longer valid',
-          'That invite code has already been used or revoked. Please enter a different code.',
-          [{text: 'OK', onPress: () => navigation.navigate('Invite' as never)}],
-        );
+      } else if (isJoinRefused(message)) {
+        // The server re-checks the joining rule at creation. The same coordinates are
+        // re-sent, so a refusal means the rule or venue changed, a code was claimed or
+        // revoked, or the pass was lost — not that the position moved. Wording follows
+        // the server's answer; recovery reloads the rule and restarts from the welcome
+        // screen so no stale Landing/Terms/Location routes (holding the proof) remain.
+        const {title, body} = joinRefusalAlert(message);
+        Alert.alert(title, body, [
+          {
+            text: 'OK',
+            onPress: () => {
+              joinApi.clearPolicyCache();
+              navigation.reset({index: 1, routes: [{name: 'Onboarding'}, {name: 'Invite'}]});
+            },
+          },
+        ]);
       } else {
         Alert.alert('Error', message);
       }

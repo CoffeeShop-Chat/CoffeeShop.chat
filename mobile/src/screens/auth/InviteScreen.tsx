@@ -6,16 +6,33 @@ import {inviteApi, InviteRequestRateLimitError} from '@services/inviteApi';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {WarnCallout} from '@components/ui/WarnCallout';
+import type {PublicJoinPolicy} from '@shared/schema';
+import {joinApi, JoinCheckRateLimitError} from '@services/joinApi';
+import {getDevicePosition, DeviceLocationError} from '@services/deviceLocation';
+import {
+  joinIntro,
+  joinTitle,
+  locationProblemMessage,
+  nearbyHelp,
+  tooFarMessage,
+  usesCode,
+  usesLocation,
+} from '@utils/joinPolicy';
 
 /**
- * Closed-beta gate, first screen of the signup flow (mirrors the web InviteStep).
- * Fail-closed: shows the gate unless the server explicitly reports it off, in
- * which case it replaces itself with Landing so the flow matches an open beta.
+ * Join gate, first screen of the signup flow (mirrors the web JoinGate). Renders
+ * by the server's joining rule: a code entry, an "I'm here" location check, or
+ * both. Fail-closed: joinApi.policyCached() reports "code" on any error. When
+ * the rule is "open" it replaces itself with Landing.
  */
 export function InviteScreen() {
   const navigation = useNavigation();
   const theme = useAppTheme();
-  const [checkingGate, setCheckingGate] = useState(true);
+  const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
+
+  // "I'm here" state
+  const [checkingLocation, setCheckingLocation] = useState(false);
+  const [nearbyMessage, setNearbyMessage] = useState('');
 
   // Code-entry state
   const [code, setCode] = useState('');
@@ -34,22 +51,53 @@ export function InviteScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    inviteApi.requiredCached().then(required => {
+    joinApi.policyCached().then(p => {
       if (cancelled) {
         return;
       }
-      if (required) {
-        setCheckingGate(false);
-      } else {
-        // Gate off -> this screen has no job; replace so back doesn't return here.
+      if (p.rule === 'open') {
+        // Open sign-up -> this screen has no job; replace so back doesn't return here.
         // @ts-ignore - navigation types
         navigation.replace('Landing', {});
+      } else {
+        setPolicy(p);
       }
     });
     return () => {
       cancelled = true;
     };
   }, [navigation]);
+
+  const checkLocation = async () => {
+    if (!policy || checkingLocation) {
+      return;
+    }
+    setNearbyMessage('');
+    setCheckingLocation(true);
+    try {
+      // A fresh fix: proof of presence must not be a cached position.
+      const position = await getDevicePosition({maximumAge: 0});
+      const nearby = await joinApi.checkNearby(position.latitude, position.longitude);
+      if (nearby) {
+        // The position rides along to account creation as proof only — the
+        // server never stores it and the profile location is chosen separately.
+        // @ts-ignore - navigation types
+        navigation.navigate('Landing', {joinLatitude: position.latitude, joinLongitude: position.longitude});
+      } else {
+        setNearbyMessage(tooFarMessage(policy));
+      }
+    } catch (error) {
+      if (error instanceof DeviceLocationError) {
+        setNearbyMessage(locationProblemMessage(error.problem, policy));
+      } else if (error instanceof JoinCheckRateLimitError) {
+        setNearbyMessage(locationProblemMessage('rate_limited', policy));
+      } else {
+        setNearbyMessage(locationProblemMessage('network', policy));
+      }
+    } finally {
+      setCheckingLocation(false);
+    }
+  };
 
   const submitCode = async () => {
     // Guard: prevent duplicate submissions and ensure we have valid input.
@@ -102,13 +150,16 @@ export function InviteScreen() {
     }
   };
 
-  if (checkingGate) {
+  if (!policy) {
     return (
       <View style={[styles.loading, {backgroundColor: theme.colors.background}]}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
       </View>
     );
   }
+
+  const showNearby = usesLocation(policy.rule);
+  const showCode = usesCode(policy.rule);
 
   return (
     <KeyboardAvoidingView
@@ -118,128 +169,167 @@ export function InviteScreen() {
         <Surface
           style={[styles.surface, {backgroundColor: theme.colors.surface}]}
           elevation={1}>
-          <Eyebrow>invite only</Eyebrow>
+          <Eyebrow>{showNearby ? 'join' : 'invite only'}</Eyebrow>
           <Text variant="headlineMedium" style={styles.title}>
-            You're invited
+            {joinTitle(policy)}
           </Text>
           <Text
             variant="bodyMedium"
             style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}>
-            CoffeeShop is invite-only during the beta. Enter the code you were given to continue.
+            {joinIntro(policy)}
           </Text>
 
-          <Eyebrow style={styles.fieldLabel}>code</Eyebrow>
-          <TextInput
-            mode="flat"
-            value={code}
-            onChangeText={setCode}
-            placeholder="ABCD-1234"
-            autoCapitalize="characters"
-            autoCorrect={false}
-            style={[styles.codeInput, {backgroundColor: 'transparent'}]}
-            underlineColor={theme.colors.outline}
-            activeUnderlineColor={theme.colors.primary}
-            testID="input-invite-code"
-          />
-          {!!codeError && (
-            <Text style={[styles.inlineError, {color: theme.colors.error}]} testID="text-invite-code-error">
-              ✕ {codeError}
-            </Text>
-          )}
-          <Button
-            mode="contained"
-            onPress={submitCode}
-            disabled={!code.trim() || validating}
-            loading={validating}
-            style={styles.ctaButton}
-            contentStyle={styles.ctaContent}
-            testID="button-validate-code">
-            Continue
-          </Button>
-
-          {requestDone ? (
-            <Text
-              variant="bodyMedium"
-              style={[styles.confirmation, {color: theme.colors.onSurfaceVariant}]}
-              testID="text-request-confirmation">
-              Thanks — if your request is approved you'll receive an invitation by email.
-            </Text>
-          ) : requesting ? (
-            <View style={styles.requestBox}>
-              <Text variant="titleSmall" style={styles.requestTitle}>
-                Request an invitation
+          {showNearby && (
+            <View style={styles.nearbyBox}>
+              <Eyebrow style={styles.fieldLabel}>i'm here</Eyebrow>
+              <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
+                {nearbyHelp(policy)}
               </Text>
-              <Eyebrow style={styles.fieldLabel}>email</Eyebrow>
-              <TextInput
-                mode="flat"
-                value={email}
-                onChangeText={setEmail}
-                placeholder="you@example.com"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={[styles.field, {backgroundColor: 'transparent'}]}
-                underlineColor={theme.colors.outline}
-                activeUnderlineColor={theme.colors.primary}
-                testID="input-request-email"
-              />
-              <Eyebrow style={styles.fieldLabel}>message (optional)</Eyebrow>
-              <TextInput
-                mode="flat"
-                value={message}
-                onChangeText={t => setMessage(t.slice(0, 500))}
-                placeholder="How did you hear about us? (optional)"
-                multiline
-                numberOfLines={2}
-                style={[styles.field, {backgroundColor: 'transparent'}]}
-                underlineColor={theme.colors.outline}
-                activeUnderlineColor={theme.colors.primary}
-                testID="input-request-message"
-              />
-              <View style={styles.checkboxRow}>
-                <Checkbox
-                  status={ageAttested ? 'checked' : 'unchecked'}
-                  onPress={() => setAgeAttested(v => !v)}
-                  testID="checkbox-request-age"
-                />
-                <Text variant="bodyMedium" style={styles.checkboxLabel}>
-                  I confirm I am 18 or older.
-                </Text>
-              </View>
-              {!!requestError && !requestRateLimited && (
-                <Text style={[styles.inlineError, {color: theme.colors.error}]} testID="text-request-error">
-                  ✕ {requestError}
-                </Text>
-              )}
-              {requestRateLimited && (
-                <WarnCallout testID="warn-request-rate-limit">{requestError}</WarnCallout>
+              {!!nearbyMessage && (
+                <View style={styles.nearbyCallout}>
+                  <WarnCallout icon="map-marker-off" testID="callout-nearby">
+                    {nearbyMessage}
+                  </WarnCallout>
+                </View>
               )}
               <Button
-                mode="contained-tonal"
-                theme={{
-                  colors: {
-                    secondaryContainer: theme.colors.primaryContainer,
-                    onSecondaryContainer: theme.colors.onPrimaryContainer,
-                  },
-                }}
-                onPress={submitRequest}
-                disabled={!email.trim() || !ageAttested || submitting}
-                loading={submitting}
+                mode="contained"
+                icon="map-marker"
+                onPress={checkLocation}
+                disabled={checkingLocation || validating}
+                loading={checkingLocation}
                 style={styles.ctaButton}
                 contentStyle={styles.ctaContent}
-                testID="button-submit-request">
-                Send request
+                testID="button-check-location">
+                {nearbyMessage ? 'Check again' : 'Check my location'}
               </Button>
             </View>
-          ) : (
+          )}
+
+          {showNearby && showCode && (
+            <View style={styles.divider}>
+              <View style={[styles.dividerLine, {backgroundColor: theme.colors.outline}]} />
+              <Text style={[styles.dividerText, {color: theme.colors.onSurfaceVariant}]}>OR</Text>
+              <View style={[styles.dividerLine, {backgroundColor: theme.colors.outline}]} />
+            </View>
+          )}
+
+          {showCode && (
+            <>
+            <Eyebrow style={styles.fieldLabel}>code</Eyebrow>
+            <TextInput
+              mode="flat"
+              value={code}
+              onChangeText={setCode}
+              placeholder="ABCD-1234"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              style={[styles.codeInput, {backgroundColor: 'transparent'}]}
+              underlineColor={theme.colors.outline}
+              activeUnderlineColor={theme.colors.primary}
+              testID="input-invite-code"
+            />
+            {!!codeError && (
+              <Text style={[styles.inlineError, {color: theme.colors.error}]} testID="text-invite-code-error">
+                ✕ {codeError}
+              </Text>
+            )}
             <Button
-              mode="text"
-              textColor={theme.colors.cremaText}
-              onPress={() => setRequesting(true)}
-              style={styles.requestLink}
-              testID="button-show-request-form">
-              Don't have a code? Request an invitation
+              mode={showNearby ? 'outlined' : 'contained'}
+              onPress={submitCode}
+              disabled={!code.trim() || validating || checkingLocation}
+              loading={validating}
+              style={styles.ctaButton}
+              contentStyle={styles.ctaContent}
+              testID="button-validate-code">
+              Continue
             </Button>
+
+            {requestDone ? (
+              <Text
+                variant="bodyMedium"
+                style={[styles.confirmation, {color: theme.colors.onSurfaceVariant}]}
+                testID="text-request-confirmation">
+                Thanks — if your request is approved you'll receive an invitation by email.
+              </Text>
+            ) : requesting ? (
+              <View style={styles.requestBox}>
+                <Text variant="titleSmall" style={styles.requestTitle}>
+                  Request an invitation
+                </Text>
+                <Eyebrow style={styles.fieldLabel}>email</Eyebrow>
+                <TextInput
+                  mode="flat"
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="you@example.com"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.field, {backgroundColor: 'transparent'}]}
+                  underlineColor={theme.colors.outline}
+                  activeUnderlineColor={theme.colors.primary}
+                  testID="input-request-email"
+                />
+                <Eyebrow style={styles.fieldLabel}>message (optional)</Eyebrow>
+                <TextInput
+                  mode="flat"
+                  value={message}
+                  onChangeText={t => setMessage(t.slice(0, 500))}
+                  placeholder="How did you hear about us? (optional)"
+                  multiline
+                  numberOfLines={2}
+                  style={[styles.field, {backgroundColor: 'transparent'}]}
+                  underlineColor={theme.colors.outline}
+                  activeUnderlineColor={theme.colors.primary}
+                  testID="input-request-message"
+                />
+                <View style={styles.checkboxRow}>
+                  <Checkbox
+                    status={ageAttested ? 'checked' : 'unchecked'}
+                    onPress={() => setAgeAttested(v => !v)}
+                    testID="checkbox-request-age"
+                  />
+                  <Text variant="bodyMedium" style={styles.checkboxLabel}>
+                    I confirm I am 18 or older.
+                  </Text>
+                </View>
+                {!!requestError && !requestRateLimited && (
+                  <Text style={[styles.inlineError, {color: theme.colors.error}]} testID="text-request-error">
+                    ✕ {requestError}
+                  </Text>
+                )}
+                {requestRateLimited && (
+                  <WarnCallout testID="warn-request-rate-limit">{requestError}</WarnCallout>
+                )}
+                <Button
+                  mode="contained-tonal"
+                  theme={{
+                    colors: {
+                      secondaryContainer: theme.colors.primaryContainer,
+                      onSecondaryContainer: theme.colors.onPrimaryContainer,
+                    },
+                  }}
+                  onPress={submitRequest}
+                  disabled={!email.trim() || !ageAttested || submitting}
+                  loading={submitting}
+                  style={styles.ctaButton}
+                  contentStyle={styles.ctaContent}
+                  testID="button-submit-request">
+                  Send request
+                </Button>
+              </View>
+            ) : (
+              <Button
+                mode="text"
+                textColor={theme.colors.cremaText}
+                onPress={() => setRequesting(true)}
+                style={styles.requestLink}
+                testID="button-show-request-form">
+                Don't have a code? Request an invitation
+              </Button>
+            )}
+            </>
           )}
         </Surface>
       </ScrollView>
@@ -266,4 +356,9 @@ const styles = StyleSheet.create({
   checkboxRow: {flexDirection: 'row', alignItems: 'center'},
   checkboxLabel: {flexShrink: 1},
   requestLink: {marginTop: 14},
+  nearbyBox: {marginBottom: 4},
+  nearbyCallout: {marginTop: 12},
+  divider: {flexDirection: 'row', alignItems: 'center', marginVertical: 20},
+  dividerLine: {flex: 1, height: 1},
+  dividerText: {marginHorizontal: 12, fontSize: 12},
 });

@@ -1,12 +1,25 @@
-# Resolve react_native_pods.rb with node to allow for hoisting
-require Pod::Executable.execute_command('node', ['-p',
-  'require.resolve(
-    "react-native/scripts/react_native_pods.rb",
-    {paths: [process.argv[1]]},
-  )', __dir__]).strip
+# Resolve scripts with node to allow for hoisting
+def node_require(script)
+  require Pod::Executable.execute_command('node', ['-p',
+    "require.resolve(
+      '#{script}',
+      {paths: [process.argv[1]]},
+    )", __dir__]).strip
+end
+
+node_require('react-native/scripts/react_native_pods.rb')
+node_require('react-native-permissions/scripts/setup.rb')
 
 platform :ios, min_ios_version_supported
 prepare_react_native_project!
+
+# react-native-permissions compiles in ONLY the handlers listed here; a permission that
+# is not listed always answers "unavailable". Re-run `pod install` after changing this,
+# and keep the matching usage descriptions in Info.plist.
+setup_permissions([
+  'LocationAccuracy',
+  'LocationWhenInUse',
+])
 
 linkage = ENV['USE_FRAMEWORKS']
 if linkage != nil
@@ -35,5 +48,20 @@ target 'CoffeeShopMobile' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    # Current Xcode refuses (as an error, not a warning) any target whose minimum iOS is
+    # below what it supports, and several pods still declare 9.0-13.4 for their resource
+    # bundles. Raise those to the app's own minimum.
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |build_configuration|
+        # fmt 11.0 does not compile as C++20 with current Apple clang ("call to consteval
+        # function ... is not a constant expression"). As C++17 it does not use consteval.
+        build_configuration.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17' if target.name == 'fmt'
+        declared = build_configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+        if declared && Gem::Version.new(declared) < Gem::Version.new(min_ios_version_supported)
+          build_configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = min_ios_version_supported
+        end
+      end
+    end
   end
 end

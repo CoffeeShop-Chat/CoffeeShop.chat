@@ -4,7 +4,7 @@
 the CoffeeShop.chat service ("**the Operator**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 10 July 2026. Versions: /legal/archive.
+**Last updated:** 1 December 2026, effective 15 December 2026. Versions: /legal/archive.
 
 This policy explains what personal data the closed beta of CoffeeShop.chat collects, why, and
 your rights. It is written to comply with the **Personal Data Protection Ordinance, 2025 of
@@ -21,7 +21,7 @@ or over.
 | Content | Posts, comments, chat messages (text and optional in-chat voice messages), stored until deleted or reset | Deliver the Service |
 | P2P voice notes | Audio streams device-to-device (WebRTC) and is **never stored on our servers**. If a direct connection fails, the **encrypted stream may pass through our relay server without being stored or decrypted**. We keep only connection-setup signals and an outcome marker | Deliver the feature |
 | Safety & moderation data | Reports you make or that are made about you, enforcement records, and data preserved for investigations | Safety and legal compliance |
-| Beans | Bean balance and activity ledger (test currency — **no real-money purchases during the beta**, so no payment data is collected) | Test the in-app economy |
+| Beans | Bean balance and activity ledger (test currency — **Beans are never sold for real money**, so no payment data is collected) | Test the in-app economy |
 | Optional email | Only if you link an email for login, stored with a securely hashed password | Login and recovery |
 | Technical | Push tokens (if enabled); **pseudonymised IP** — IPs are SHA-256 hashed before logging; raw IPs are not retained except transiently to serve requests | Security and delivery |
 | Diagnostics (beta) | Error logs and crash diagnostics (processed via **Sentry**, Functional Software, Inc.), which may incidentally include fragments of content involved in a bug | Fix the bugs you find |
@@ -57,18 +57,27 @@ or at the end of the beta (Terms, Section 1.4).
 Personal data is shared only with providers processing it on the Operator's behalf, and with
 authorities where Section 5 applies:
 
-- **Hosting:** Hetzner Online GmbH, Germany — application servers, database, backups
+- **Hosting:** Contabo GmbH, Germany — application servers and database, located in the
+  European Union
+- **Microsoft (OneDrive)** — off-site copies of the rotating database backups
 - **Resend** — transactional email (only if you link an email)
 - **Firebase Cloud Messaging (Google)** — push notification delivery (token only)
 - **Sentry (Functional Software, Inc.)** — error and crash diagnostics
 - **Google Analytics (Google LLC)** — aggregate, anonymised usage analytics
 
-No payment processors are engaged during the beta (no purchases). No data is shared with
+No payment processors are engaged: the Service takes no payments. No data is shared with
 advertisers or data brokers.
+
+**Third-party clients.** If you choose to use the Service through software that is not one of
+our official apps (Terms, Section 3.6), that software can see your login session and the data
+you access through it. Its developer is not our processor, and this policy does not cover what
+it does with your data.
 
 ## 4. International transfer
 
-Beta data is hosted in **Germany** and accessed from **Bangladesh** to operate the Service.
+Beta data is hosted in the **European Union** and accessed from **Bangladesh** to operate the
+Service. Backup copies are held by **Microsoft**, which may store them on servers outside both
+Bangladesh and the European Union.
 Limited technical data is also processed by our diagnostics and analytics providers (**Sentry**
 and **Google Analytics**), which may process it on servers outside Bangladesh, including in the
 **United States and the European Union**, under their respective safeguards. Cross-border storage
@@ -135,5 +144,4 @@ subject to safety-preservation and reporting obligations. Report suspected under
 
 We may update this policy during the beta. Material changes will be notified in the app or by
 email before taking effect, and every version is archived at /legal/archive. A revised policy
-covering payments, age verification, and international users will be published before public
-launch.
+covering age verification and international users will be published before public launch.

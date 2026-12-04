@@ -1,5 +1,6 @@
 import { useState, lazy, Suspense } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { isJoinRefused, type JoinPass } from '@/lib/joinPolicy';
 import { useUser } from '@/contexts/UserContext';
 import { apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
@@ -31,11 +32,13 @@ export default function Home() {
     interests: string[];
     ageAttested: boolean;
     inviteCode?: string;
+    joinLatitude?: number;
+    joinLongitude?: number;
   } | null>(null);
   const [showDuplicateUsernameDialog, setShowDuplicateUsernameDialog] = useState(false);
   // Lifted from LandingPage so cancel/409-retry (which unmount LandingPage) don't
-  // lose a code the user already validated against the invite gate.
-  const [validatedCode, setValidatedCode] = useState<string | null>(null);
+  // lose the pass the newcomer already earned (validated code or nearby position).
+  const [joinPass, setJoinPass] = useState<JoinPass | null>(null);
 
   const createAnonymousUserMutation = useMutation({
     mutationFn: async (userData: {
@@ -49,6 +52,8 @@ export default function Home() {
       country?: string | null;
       city?: string | null;
       inviteCode?: string;
+      joinLatitude?: number;
+      joinLongitude?: number;
       ageAttested: boolean;
     }) => {
       const response = await apiRequest('POST', '/api/users/anonymous', userData);
@@ -62,9 +67,9 @@ export default function Home() {
       setUser(data.user);
       setSessionToken(data.sessionToken);
       setLandingData(null);
-      setValidatedCode(null);
+      setJoinPass(null);
     },
-    onError: (error: any) => {
+    onError: (error: any, variables) => {
       console.error('Create user error:', error);
       console.error('Error message:', error.message);
 
@@ -76,21 +81,22 @@ export default function Home() {
         error.message?.toLowerCase().includes('duplicate') ||
         error.message?.includes('DUPLICATE_USERNAME');
 
-      // Stale invite code (claimed/revoked between validation and creation):
-      // clear the lifted code + landing data so the invite card re-shows —
-      // otherwise the user loops on the form with a dead code (mobile parity:
-      // its invite-403 recovery routes back to the Invite screen).
-      const isStaleInviteCode =
-        error.message?.includes('403') && error.message?.toLowerCase().includes('invite code');
+      // The server refused the joining rule at creation time (a code claimed or
+      // revoked since validation, or the position no longer inside the radius):
+      // clear the lifted pass + landing data so the join gate re-shows.
+      const joinRefused = isJoinRefused(error.message);
 
       if (isDuplicateUsername) {
         setShowDuplicateUsernameDialog(true);
-      } else if (isStaleInviteCode) {
-        setValidatedCode(null);
+      } else if (joinRefused) {
+        const usedCode = !!variables.inviteCode;
+        setJoinPass(null);
         setLandingData(null);
         toast({
-          title: "Invite code no longer valid",
-          description: "That code has already been used or revoked. Please enter a different code.",
+          title: usedCode ? "Invite code no longer valid" : "Couldn't confirm you can join",
+          description: usedCode
+            ? "That code has already been used or revoked. Please enter a different code."
+            : "We couldn't confirm you are near the venue. Please check your location again.",
           variant: "destructive"
         });
       } else {
@@ -111,6 +117,8 @@ export default function Home() {
     interests: string[];
     ageAttested: boolean;
     inviteCode?: string;
+    joinLatitude?: number;
+    joinLongitude?: number;
   }) => {
     setLandingData(userData);
   };
@@ -121,6 +129,8 @@ export default function Home() {
     country?: string | null;
     city?: string | null;
     inviteCode?: string;
+    joinLatitude?: number;
+    joinLongitude?: number;
   }) => {
     if (!landingData) return;
 
@@ -138,6 +148,8 @@ export default function Home() {
       country: additionalData.country,
       city: additionalData.city,
       inviteCode: additionalData.inviteCode,
+      joinLatitude: additionalData.joinLatitude,
+      joinLongitude: additionalData.joinLongitude,
       ageAttested: landingData.ageAttested,
     });
   };
@@ -181,8 +193,8 @@ export default function Home() {
       <Suspense fallback={<BrandedLoader />}>
         <LandingPage
           onStartBrewing={handleLandingComplete}
-          initialValidatedCode={validatedCode}
-          onCodeValidated={setValidatedCode}
+          initialJoinPass={joinPass}
+          onJoinPass={setJoinPass}
         />
       </Suspense>
 

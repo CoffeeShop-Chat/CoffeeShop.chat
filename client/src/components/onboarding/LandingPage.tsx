@@ -12,7 +12,9 @@ import { generateUsername } from '@/lib/usernameGenerator';
 import { AGE_RANGES, GENDERS } from '@shared/constants';
 import { LoginModal } from '@/components/auth/LoginModal';
 import { PasswordResetModal } from '@/components/auth/PasswordResetModal';
-import { InviteCard } from './InviteCard';
+import type { PublicJoinPolicy } from '@shared/schema';
+import { fetchJoinPolicy, hasJoinPass, joinIntro, type JoinPass } from '@/lib/joinPolicy';
+import { JoinGate } from './JoinGate';
 
 const INTERESTS = [
   { id: 'Technology', label: 'Technology', icon: Code },
@@ -41,11 +43,14 @@ interface LandingPageProps {
     interests: string[];
     ageAttested: boolean;
     inviteCode?: string;
+    joinLatitude?: number;
+    joinLongitude?: number;
   }) => void;
-  // Preserves an already-validated invite code across a cancel/409-retry round trip
-  // in the parent (Home), which unmounts LandingPage and would otherwise wipe it.
-  initialValidatedCode?: string | null;
-  onCodeValidated?: (code: string) => void;
+  // Preserves a pass the newcomer already earned (a validated code, or a
+  // position inside the venue radius) across a cancel/409-retry round trip in
+  // the parent (Home), which unmounts LandingPage and would otherwise wipe it.
+  initialJoinPass?: JoinPass | null;
+  onJoinPass?: (pass: JoinPass) => void;
 }
 
 // Mono section marker: "01 · your handle" with a trailing rule.
@@ -59,7 +64,7 @@ function SectionHead({ label, trailing }: { label: string; trailing?: React.Reac
   );
 }
 
-export function LandingPage({ onStartBrewing, initialValidatedCode, onCodeValidated }: LandingPageProps) {
+export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: LandingPageProps) {
   const [username, setUsername] = useState(generateUsername());
   const [isEditingUsername, setIsEditingUsername] = useState(false);
   const [ageRange, setAgeRange] = useState<string>('');
@@ -69,15 +74,12 @@ export function LandingPage({ onStartBrewing, initialValidatedCode, onCodeValida
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showPasswordResetModal, setShowPasswordResetModal] = useState(false);
   const [ageAttested, setAgeAttested] = useState(false);
-  const [gateRequired, setGateRequired] = useState<boolean | null>(null);
-  const [validatedCode, setValidatedCode] = useState<string | null>(initialValidatedCode ?? null);
+  // null = still loading. fetchJoinPolicy fails CLOSED (to "code") on any error.
+  const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
+  const [joinPass, setJoinPass] = useState<JoinPass | null>(initialJoinPass ?? null);
 
   useEffect(() => {
-    // Fail CLOSED: treat the gate as required unless the server explicitly says off.
-    fetch('/api/invite/required', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((d) => setGateRequired(d?.required !== false))
-      .catch(() => setGateRequired(true));
+    fetchJoinPolicy().then(setPolicy);
   }, []);
 
   const charCount = lookingFor.length;
@@ -100,7 +102,7 @@ export function LandingPage({ onStartBrewing, initialValidatedCode, onCodeValida
       lookingFor: lookingFor.trim() || undefined,
       interests: selectedInterests,
       ageAttested,
-      inviteCode: validatedCode ?? undefined,
+      ...(joinPass ?? {}),
     });
   };
 
@@ -136,7 +138,7 @@ export function LandingPage({ onStartBrewing, initialValidatedCode, onCodeValida
           <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
             —— anonymous café ——
           </div>
-          {gateRequired === true && (
+          {policy?.rule === 'code' && (
             <div className="mt-1 font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
               invite only
             </div>
@@ -151,20 +153,19 @@ export function LandingPage({ onStartBrewing, initialValidatedCode, onCodeValida
           </p>
         </div>
 
-        {gateRequired === null ? (
+        {policy === null ? (
           <div className="mt-10 flex justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : gateRequired && !validatedCode ? (
+        ) : policy.rule !== 'open' && !hasJoinPass(joinPass) ? (
           <div className="mt-8">
-            <p className="text-sm text-muted-foreground">
-              CoffeeShop is invite-only during the beta. Enter the code you were given to continue.
-            </p>
+            <p className="text-sm text-muted-foreground">{joinIntro(policy)}</p>
             <div className="mt-4">
-              <InviteCard
-                onValid={(code) => {
-                  setValidatedCode(code);
-                  onCodeValidated?.(code);
+              <JoinGate
+                policy={policy}
+                onPass={(pass) => {
+                  setJoinPass(pass);
+                  onJoinPass?.(pass);
                 }}
                 onSignIn={() => setShowLoginModal(true)}
               />

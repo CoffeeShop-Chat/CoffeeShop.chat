@@ -3,8 +3,8 @@ import { useLocation } from 'wouter';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
-import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail } from 'lucide-react';
-import { setCsrfTokenGetter, setCsrfTokenRefresher } from '../lib/queryClient';
+import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail, DoorOpen } from 'lucide-react';
+import { setAdminCsrfTokenGetter, setAdminCsrfTokenRefresher } from '../lib/queryClient';
 import ReportQueue from '../components/admin/ReportQueue';
 import UserManagement from '../components/admin/UserManagement';
 import PostModeration from '../components/admin/PostModeration';
@@ -13,6 +13,7 @@ import ChangePasswordModal from '../components/admin/ChangePasswordModal';
 import BugReportsQueue from '../components/admin/BugReportsQueue';
 import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
 import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
+import JoiningSettings from '../components/admin/JoiningSettings';
 
 export default function AdminPanel() {
   const [location, setLocation] = useLocation();
@@ -81,8 +82,9 @@ export default function AdminPanel() {
   useEffect(() => {
     if (!csrfToken) return;
 
-    // Provide token to apiRequest helper
-    setCsrfTokenGetter(() => csrfToken);
+    // Provide token to apiRequest helper. The admin slot, not the user's: a regular
+    // user may be signed in on this browser too, with a different CSRF token.
+    setAdminCsrfTokenGetter(() => csrfToken);
 
     // Provide refresh function
     const refreshToken = async () => {
@@ -102,12 +104,12 @@ export default function AdminPanel() {
       return null;
     };
 
-    setCsrfTokenRefresher(refreshToken);
+    setAdminCsrfTokenRefresher(refreshToken);
 
     // Cleanup on unmount - unregister token getter
     return () => {
-      setCsrfTokenGetter(() => null);
-      setCsrfTokenRefresher(async () => {});
+      setAdminCsrfTokenGetter(() => null);
+      setAdminCsrfTokenRefresher(async () => {});
     };
   }, [csrfToken]);
 
@@ -233,7 +235,7 @@ export default function AdminPanel() {
       {/* Main Content */}
       <div className="container mx-auto px-4 py-8">
         <Tabs defaultValue="reports" className="w-full">
-          <TabsList className="grid w-full grid-cols-7 mb-8">
+          <TabsList className="grid w-full grid-cols-8 mb-8">
             <TabsTrigger value="reports" className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4" />
               User Reports
@@ -261,6 +263,10 @@ export default function AdminPanel() {
             <TabsTrigger value="invites" className="flex items-center gap-2">
               <Mail className="w-4 h-4" />
               Invites
+            </TabsTrigger>
+            <TabsTrigger value="joining" className="flex items-center gap-2" data-testid="tab-joining">
+              <DoorOpen className="w-4 h-4" />
+              Joining
             </TabsTrigger>
           </TabsList>
 
@@ -303,6 +309,12 @@ export default function AdminPanel() {
           <TabsContent value="invites">
             <Card className="p-6">
               <InviteRequestsQueue />
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="joining">
+            <Card className="p-6">
+              <JoiningSettings />
             </Card>
           </TabsContent>
         </Tabs>

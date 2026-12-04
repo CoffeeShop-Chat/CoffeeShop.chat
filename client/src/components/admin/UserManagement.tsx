@@ -9,6 +9,7 @@ import DeleteConfirmDialog from './DeleteConfirmDialog';
 import { apiRequest } from '@/lib/queryClient';
 
 interface User {
+  joinedVia?: 'open' | 'code' | 'nearby' | null;
   id: string;
   username: string;
   averageRating: number;
@@ -216,6 +217,11 @@ export default function UserManagement() {
                       <div className="flex items-center gap-3">
                         <StampAvatar seed={user.username} size="sm" />
                         <span className="font-display text-foreground">{user.username}</span>
+                        {user.joinedVia === 'nearby' && (
+                          <span className="rounded-full border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-cap text-muted-foreground" title="Joined by being near the venue — never vetted by an invitation">
+                            joined nearby
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="p-4">

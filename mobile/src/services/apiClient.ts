@@ -169,6 +169,7 @@ class ApiClient {
       '/api/auth/magic-link',
       '/api/invite/validate',
       '/api/invite/request',
+      '/api/join/check',
     ];
 
     // Add CSRF token for state-changing requests

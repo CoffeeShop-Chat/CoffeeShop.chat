@@ -43,7 +43,7 @@ Source: `server/security.ts`
 | Limiter | Window | Max | Applies to |
 |---|---|---|---|
 | `apiLimiter` | 15 min | 400 requests | General API endpoints |
-| `createUserLimiter` | 60 min | 5 | Account creation (`POST /api/users/anonymous`) |
+| `createUserLimiter` | 60 min | 5 (default; `SIGNUP_LIMIT_PER_HOUR`) | Account creation (`POST /api/users/anonymous`). Every attempt counts, refused ones included (a taken username, a missing or wrong invite code) — so it also slows invite-code guessing |
 | `messageLimiter` | 1 min | 30 | Message sends |
 | `postLimiter` | 15 min | 10 | Post creation |
 | `reportLimiter` | 60 min | 10 | User/post reports |
@@ -53,7 +53,10 @@ Source: `server/security.ts`
 | `magicLinkLimiter` | 60 min | 5 | Magic link requests |
 | `loginLimiter` | 15 min | 10 | Login attempts (user **and** admin) |
 | `inviteValidateLimiter` | 1 min | 20 | Invite-code validation (`POST /api/invite/validate`) — prevents brute-force code enumeration |
+| `joinCheckLimiter` | 1 min | 10 | Nearby pre-check (`POST /api/join/check`) — slows probing of the venue position |
 | `inviteRequestLimiter` | 60 min | 3 | Self-serve invite requests (`POST /api/invite/request`), keyed per IP. `skipFailedRequests: true` — a `400` (malformed body) does not consume the budget, only requests that pass validation and attempt a write count, so retrying a typo isn't punished |
+
+**Sign-up limit and shared addresses.** The limiters are keyed per client IP, so everyone behind one address (a venue's Wi-Fi, an office, a campus) shares a single budget. The default of 5 sign-up attempts an hour suits a server where invitation codes are the real control (coffeeshop.chat). A server that expects many people to join from one shared address should raise it with `SIGNUP_LIMIT_PER_HOUR` (about `30` for a venue). Only a positive whole number is accepted; anything else keeps the default of 5, and the startup log states the value in force (`Sign-up limit: N attempts per hour per address`) and says when a set value was ignored. Raising it weakens spam-account and code-guessing protection in proportion, so raise it only as far as the room needs. `tests/unit/signupLimit.test.ts` pins the parsing, the default, and that refused attempts count.
 
 **WebSocket rate limit** (PostgreSQL-backed): 30 messages per minute per user, enforced via `checkWebSocketRateLimit()` in `server/security.ts`. The key is `ws:<userId>`.
 

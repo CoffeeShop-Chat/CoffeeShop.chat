@@ -2,7 +2,6 @@ import UIKit
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
-import React_RCTLinking
 import FirebaseCore
 import FirebaseMessaging
 import UserNotifications

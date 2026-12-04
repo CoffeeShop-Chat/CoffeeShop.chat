@@ -48,14 +48,16 @@ client/
     ├── components/        # Feature component groups (auth, chat, feed, admin, …)
                            #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
                            #     approve/deny/delete actions), wired in pages/admin.tsx
+                           #   admin/JoiningSettings.tsx — admin "Joining" tab: rule, venue name, location, radius
                            #   onboarding/InviteCard.tsx — invite-code input + validate + "Request an invitation" branch
                            #     (email + optional message + 18+ attestation, posts to POST /api/invite/request); the
-                           #     reusable middle extracted from InviteStep.tsx (now a thin full-screen wrapper around it,
+                           #     reusable middle extracted from InviteStep.tsx (which is now a thin full-screen wrapper around JoinGate,
                            #     used by OnboardingFlow's fallback invite step). LandingPage.tsx mounts InviteCard
-                           #     directly (fail-closed GET /api/invite/required check) in the profile form's place
-                           #     until a code validates, with an "INVITE ONLY" eyebrow in the marketing header; the
-                           #     validated code threads through home.tsx into OnboardingFlow, which then skips its
+                           #     via JoinGate (fail-closed GET /api/join/policy check) in the profile form's place
+                           #     until the newcomer passes the rule (code validated or location checked), with an "INVITE ONLY" eyebrow in the marketing header shown only under the `code` rule; the
+                           #     join pass (code and/or proof coordinates) threads through home.tsx into OnboardingFlow, which then skips its
                            #     own invite step.
+                           #   onboarding/JoinGate.tsx + NearbyCard.tsx — which cards a newcomer sees for the joining rule; "I'm here" location check
                            #   ui/ — shadcn primitives + brand marks: CoffeeMark.tsx (line-art cup + animated steam, on the landing/onboarding brand block), StampAvatar
                            #   duels/ — StampAvatar, CountdownRing, VersusBlock (duel-screen primitives)
                            #   friends/ — AddFriend.tsx (4-state inline add-friend affordance, status-driven)
@@ -69,7 +71,7 @@ client/
     ├── hooks/             # Custom React hooks
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
-    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form)
                            #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
                            #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
                            #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers
@@ -116,6 +118,7 @@ server/
 ├── duelWebSocket.ts      # WebSocket handlers for duelGetQuestion and duelAnswer events
 ├── friendRoutes.ts       # Friends endpoints (mounted at /api/friends): mutual-consent request/accept/decline/list/status; sanitizeFriendUser strips location + presence
 ├── inviteCodes.ts        # Closed-beta invite-code gate: isInviteGateEnabled(), generateCode/normalizeCode/formatCode, atomic claim
+├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
 ├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
 ├── badgeConfig.ts        # Env-tunable badge thresholds: BADGE_MIN_ANSWERS/BADGE_MIN_ACCURACY/BADGE_ACTIVE_WINDOW_DAYS
@@ -194,11 +197,12 @@ mobile/
                       #   duelTokens.ts — Duels-only palette layered on the shared roles (replaced the
                       #     retired screens/main/duelsTheme.ts; Duels now follows the light/dark toggle)
     ├── screens/      # Feature screens grouped by flow (auth/, main/, onboarding/)
-                      #   auth/OnboardingScreen.tsx — welcome screen; "invite only" Eyebrow + note when
-                      #     inviteApi.requiredCached() resolves the gate on, nothing extra otherwise
-                      #   auth/InviteScreen.tsx — closed-beta invite gate, first gating screen of signup;
-                      #     fail-closed gate check (shares the cached result with the welcome screen),
-                      #     code entry, request-an-invitation form
+                      #   auth/OnboardingScreen.tsx — welcome screen; "invite only" Eyebrow (rule `code`) + a one-line
+                      #     note for every rule except `open` (joinApi.policyCached())
+                      #   auth/InviteScreen.tsx — join gate, first gating screen of signup; renders by
+                      #     joining rule (code entry + request-an-invitation form / "I'm here" location
+                      #     check / both); fail-closed rule via joinApi.policyCached() (shared with the
+                      #     welcome screen)
                       #   onboarding/TermsOfServiceScreen.tsx — renders the LIVE canonical ToS
                       #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
                       #   onboarding/LocationScreen.tsx — final signup step (GPS/city/anywhere via
@@ -226,8 +230,11 @@ mobile/
                       #   duelApi.ts — typed fetch helpers for the /api/duels endpoints (mobile)
                       #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints (mobile)
                       #   badgesApi.ts — typed fetch helper for GET /api/me/badges
+                      #   joinApi.ts — the server's joining rule: fail-closed policy(), module-cached
+                      #     policyCached() (a failed load is not cached), checkNearby(lat, lng); copy lives in utils/joinPolicy.ts
+                      #   deviceLocation.ts — getDevicePosition(): permission + one fresh fix, no UI
                       #   inviteApi.ts — closed-beta invite gate: fail-closed required() + its module-cached
-                      #     requiredCached() (one fetch/app-run, shared by OnboardingScreen + InviteScreen),
+                      #     requiredCached() (one fetch/app-run; no screen calls it now),
                       #     validate(code), request({email,message?,ageAttested})
                       #   tosApi.ts — fetchTos() GETs {API_BASE_URL}/TOS.md (live canonical ToS); throws on
                       #     non-200/network/empty so the Terms screen owns the summary fallback
@@ -237,6 +244,8 @@ mobile/
     └── utils/        # Utility helpers
                       #   avatarUrl.ts — absolutizes the server's relative avatar path as ?format=png
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
+                      #   joinPolicy.ts — pure joining-rule helpers: fail-closed parsing, rule-dependent copy,
+                      #     joinRefusalAlert (no native imports, so screens can use it under Jest)
 ```
 
 See [Mobile App](./05_mobile_app.md) for full coverage.

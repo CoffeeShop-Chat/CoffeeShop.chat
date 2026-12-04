@@ -3,8 +3,9 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { db } from "./db";
+import { isUniqueViolation, describeDbError } from "./pgErrors";
 import { eq, sql } from "drizzle-orm";
-import { userCredentials, messages, users } from "@shared/schema";
+import { userCredentials, messages, users, ruleUsesCode } from "@shared/schema";
 import { hashWebSocketIp, hashIpAddress as hashIpShared } from "./ipPseudonymization";
 import { TriviaGameEngine } from "./triviaGameEngine";
 import { isLateAnswerToExpiredRound, expiredRoundReply } from "./triviaBotSession";
@@ -43,6 +44,7 @@ import {
   loginLimiter,
   inviteValidateLimiter,
   inviteRequestLimiter,
+  joinCheckLimiter,
   validateCoordinates,
   sanitizeUsername,
   validateUsername,
@@ -53,7 +55,8 @@ import {
   generateCsrfToken,
   checkIfBanned,
 } from "./security";
-import { isInviteGateEnabled, isCodeValid, normalizeCode, claimInviteCode } from "./inviteCodes";
+import { isCodeValid, normalizeCode, claimInviteCode } from "./inviteCodes";
+import { getJoinPolicy, evaluateJoin, isNearby, toPublicJoinPolicy, JOIN_DENIAL_MESSAGES } from "./joinPolicy";
 import { createInviteRequest } from "./inviteRequests";
 import { logSecurityEvent, SecurityEvent, safeDbError } from "./logger";
 import { requireAdmin } from "./adminAuth";
@@ -1522,13 +1525,20 @@ I'm always learning! Your feedback helps me improve.`;
         console.log('User creation - Final coordinates: hasLat=%s, hasLng=%s, hasCity=%s', finalLatitude != null, finalLongitude != null, !!city);
       }
 
-      // Closed-beta invite gate (no-op unless INVITE_GATE_ENABLED=true).
-      const gateOn = isInviteGateEnabled();
-      const normalizedInvite = gateOn ? normalizeCode(String(inviteCode ?? '')) : '';
-      if (gateOn) {
-        if (!normalizedInvite || !(await isCodeValid(normalizedInvite))) {
-          return res.status(403).json({ message: 'A valid invite code is required.' });
-        }
+      // Joining rule (server/joinPolicy.ts). With no stored rule this is exactly the old
+      // INVITE_GATE_ENABLED behaviour. joinLatitude/joinLongitude are the visitor's proof
+      // of being at the venue: used for this check only — never stored, never logged, and
+      // never copied into the profile location.
+      const joinPolicy = await getJoinPolicy();
+      const normalizedInvite = ruleUsesCode(joinPolicy.rule) ? normalizeCode(String(inviteCode ?? '')) : '';
+      const inviteCodeValid = normalizedInvite ? await isCodeValid(normalizedInvite) : false;
+      const joinDecision = evaluateJoin(joinPolicy, {
+        inviteCodeValid,
+        joinLat: req.body.joinLatitude,
+        joinLng: req.body.joinLongitude,
+      });
+      if (!joinDecision.allowed) {
+        return res.status(403).json({ message: JOIN_DENIAL_MESSAGES[joinDecision.reason], code: joinDecision.reason });
       }
 
       // Use explicit null for missing coordinates (don't coerce 0 to null)
@@ -1542,15 +1552,16 @@ I'm always learning! Your feedback helps me improve.`;
         country: country !== null && country !== undefined ? country : null,
         city: city !== null && city !== undefined ? city : null,
         isRegistered: false,
-        ageAttestedAt: new Date()
+        ageAttestedAt: new Date(),
+        joinedVia: joinDecision.via
       });
 
-      // Atomically claim the invite code for this user; on a lost race, undo the user.
-      if (gateOn) {
+      // Claim the code only when it is what admitted this user. On a lost race, undo the user.
+      if (joinDecision.via === 'code') {
         const claimed = await claimInviteCode(normalizedInvite, user.id);
         if (!claimed) {
           await db.delete(users).where(eq(users.id, user.id));
-          return res.status(403).json({ message: 'A valid invite code is required.' });
+          return res.status(403).json({ message: JOIN_DENIAL_MESSAGES.JOIN_CODE_REQUIRED, code: 'JOIN_CODE_REQUIRED' });
         }
       }
 
@@ -1643,21 +1654,13 @@ I'm always learning! Your feedback helps me improve.`;
       // Send TriviaBot welcome message
       await sendTriviaBotWelcome(user.id);
     } catch (error: any) {
-      console.error('Create anonymous user error:', error);
-      console.error('Error details:', {
-        code: error.code,
-        message: error.message,
-        constraint: error.constraint,
-        detail: error.detail
-      });
+      // Never log the raw error: Drizzle's message embeds the INSERT's parameters
+      // (username, profile coordinates). Log only what identifies the failure.
+      console.error('Create anonymous user error:', describeDbError(error));
 
-      // Check if this is a duplicate username error (PostgreSQL unique constraint violation)
-      // PostgreSQL error code 23505 = unique_violation
-      const isDuplicateUsername =
-        error.code === '23505' &&
-        (error.constraint?.includes('username') ||
-         error.detail?.includes('username') ||
-         error.message?.toLowerCase().includes('username'));
+      // Duplicate username = PostgreSQL unique violation (23505). Drizzle wraps the
+      // driver error, so the code lives on `.cause` — see server/pgErrors.ts.
+      const isDuplicateUsername = isUniqueViolation(error, 'username');
 
       if (isDuplicateUsername) {
         return res.status(409).json({
@@ -1780,21 +1783,12 @@ I'm always learning! Your feedback helps me improve.`;
 
       res.json({ ...sanitizeCurrentUser(updatedUser), interests: userInterests });
     } catch (error: any) {
-      console.error('[PROFILE UPDATE] ERROR CAUGHT:', error);
-      console.error('[PROFILE UPDATE] Error details:', {
-        code: error.code,
-        message: error.message,
-        constraint: error.constraint,
-        detail: error.detail,
-        name: error.name
-      });
+      // Never log the raw error: Drizzle's message embeds the UPDATE's parameters
+      // (username, coordinates). Log only what identifies the failure.
+      console.error('[PROFILE UPDATE] ERROR CAUGHT:', describeDbError(error));
 
-      // Check if this is a duplicate username error (PostgreSQL unique constraint violation)
-      const isDuplicateUsername =
-        error.code === '23505' &&
-        (error.constraint?.includes('username') ||
-         error.detail?.includes('username') ||
-         error.message?.toLowerCase().includes('username'));
+      // Duplicate username = PostgreSQL unique violation; see server/pgErrors.ts.
+      const isDuplicateUsername = isUniqueViolation(error, 'username');
 
       console.log('[PROFILE UPDATE] Is duplicate username?', isDuplicateUsername);
 
@@ -4083,10 +4077,10 @@ I'm always learning! Your feedback helps me improve.`;
         report: report
       });
     } catch (error: any) {
-      console.error('Error reporting post:', error);
+      console.error('Error reporting post:', describeDbError(error));
 
       // Check for duplicate report error (unique constraint violation)
-      if (error.code === '23505' || error.message?.includes('unique')) {
+      if (isUniqueViolation(error)) {
         return res.status(409).json({
           error: 'You have already reported this post'
         });
@@ -4228,8 +4222,36 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Invite gate — unauthenticated public endpoints.
-  app.get('/api/invite/required', (_req, res) => {
-    res.json({ required: isInviteGateEnabled() });
+  // Joining rule — unauthenticated public endpoints.
+  app.get('/api/join/policy', async (_req, res) => {
+    try {
+      res.json(toPublicJoinPolicy(await getJoinPolicy()));
+    } catch (error) {
+      console.error('Join policy error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to load the joining rule' });
+    }
+  });
+
+  // Yes/no only — never a distance. Coordinates are not stored or logged.
+  app.post('/api/join/check', joinCheckLimiter, async (req, res) => {
+    try {
+      const { latitude, longitude } = req.body ?? {};
+      res.json({ nearby: isNearby(await getJoinPolicy(), latitude, longitude) });
+    } catch (error) {
+      console.error('Join check error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to check location' });
+    }
+  });
+
+  // Kept for app versions that predate joining rules: they only understand
+  // "code needed or not", so every rule except open reads as required.
+  app.get('/api/invite/required', async (_req, res) => {
+    try {
+      res.json({ required: (await getJoinPolicy()).rule !== 'open' });
+    } catch (error) {
+      console.error('Invite required error:', safeDbError(error));
+      res.json({ required: true }); // fail closed
+    }
   });
 
   app.post('/api/invite/validate', inviteValidateLimiter, async (req, res) => {
@@ -4237,10 +4259,13 @@ I'm always learning! Your feedback helps me improve.`;
       const { code } = req.body ?? {};
       if (typeof code !== 'string') return res.status(400).json({ message: 'code is required' });
       // When the gate is off the step is never shown; treat any input as fine.
-      if (!isInviteGateEnabled()) return res.json({ valid: true });
+      const { rule } = await getJoinPolicy();
+      if (rule === 'open') return res.json({ valid: true });
+      // Old apps only know the code screen; under nearby no code can get anyone in.
+      if (!ruleUsesCode(rule)) return res.json({ valid: false });
       res.json({ valid: await isCodeValid(normalizeCode(code)) });
     } catch (error) {
-      console.error('Invite validate error:', error);
+      console.error('Invite validate error:', safeDbError(error));
       res.status(500).json({ message: 'Failed to validate code' });
     }
   });
@@ -4257,7 +4282,7 @@ I'm always learning! Your feedback helps me improve.`;
       // Gate off = open signup, so there is nothing to request — accept with the
       // same generic response (no behavioral signal) but store no PII: this
       // endpoint must not be a dormant email-collection surface.
-      if (isInviteGateEnabled()) {
+      if (ruleUsesCode((await getJoinPolicy()).rule)) {
         // Already-registered emails have nothing to request. Skip the write —
         // same silent no-op as a duplicate email — so the response is identical
         // on every path and never signals whether the address is registered.

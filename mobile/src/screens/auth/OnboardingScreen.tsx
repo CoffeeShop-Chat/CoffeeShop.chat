@@ -7,20 +7,22 @@ import {
 } from 'react-native-paper';
 import {useNavigation} from '@react-navigation/native';
 import {useAppTheme} from '@/theme/cafeQuotidien';
-import {inviteApi} from '@services/inviteApi';
+import type {PublicJoinPolicy} from '@shared/schema';
+import {joinApi} from '@services/joinApi';
+import {welcomeNote} from '@utils/joinPolicy';
 import {Eyebrow} from '@components/ui/Eyebrow';
 
 export function OnboardingScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
   const [error, _setError] = useState<string | null>(null);
-  const [gateOn, setGateOn] = useState(false);
+  const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    inviteApi.requiredCached().then(required => {
+    joinApi.policyCached().then(p => {
       if (!cancelled) {
-        setGateOn(required);
+        setPolicy(p);
       }
     });
     return () => {
@@ -28,11 +30,13 @@ export function OnboardingScreen() {
     };
   }, []);
 
-  // Closed-beta: check the invite gate state and conditionally display the
-  // "invite only" eyebrow and note. Gate-off self-skip is handled in InviteScreen.
+  // The welcome screen signals the server's joining rule (eyebrow + one-line note).
+  // An "open" rule is handled by InviteScreen, which skips itself.
   const handleStartBrewing = () => {
     navigation.navigate('Invite' as never);
   };
+
+  const joinNote = policy ? welcomeNote(policy) : null;
 
   return (
     <ScrollView
@@ -43,7 +47,7 @@ export function OnboardingScreen() {
         elevation={1}>
         {/* Header */}
         <View style={styles.header}>
-          {gateOn && <Eyebrow style={styles.inviteEyebrow}>invite only</Eyebrow>}
+          {policy?.rule === 'code' && <Eyebrow style={styles.inviteEyebrow}>invite only</Eyebrow>}
           <Text variant="headlineMedium" style={[styles.title, {color: theme.colors.primary}]}>
             CoffeeShop.Chat
           </Text>
@@ -81,11 +85,11 @@ export function OnboardingScreen() {
               style={[styles.hint, {color: theme.colors.onSurfaceVariant}]}>
               Create an anonymous account and start chatting
             </Text>
-            {gateOn && (
+            {!!joinNote && (
               <Text
                 variant="bodySmall"
                 style={[styles.hint, {color: theme.colors.onSurfaceVariant}]}>
-                The beta is invitation-only — you'll enter your code next, or you can request one.
+                {joinNote}
               </Text>
             )}
           </View>

@@ -123,4 +123,19 @@ describe('authApi.createAnonymousUser', () => {
       city: 'Dhaka',
     });
   });
+
+  it('sends the join-proof position separately from the profile location', async () => {
+    await authApi.createAnonymousUser({
+      username: 'walk_in',
+      interests: ['Coffee', 'Tech'],
+      ageAttested: true,
+      joinLatitude: 23.8133,
+      joinLongitude: 90.4125,
+    });
+    const body = mockPost.mock.calls[0][1];
+    expect(body.joinLatitude).toBe(23.8133);
+    expect(body.joinLongitude).toBe(90.4125);
+    expect(body.latitude).toBeUndefined();
+    expect(body.longitude).toBeUndefined();
+  });
 });

@@ -46,13 +46,15 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 
 ### Invite gate (closed beta)
 
-These endpoints are **public** (no session required) and support the closed-beta flow controlled by `INVITE_GATE_ENABLED`.
+These endpoints are **public** (no session required) and support the closed-beta flow controlled by the server's **joining rule** (set in the admin panel's Joining tab, which calls `PUT /api/admin/join-policy` — the endpoint remains for scripting; `INVITE_GATE_ENABLED` is only the initial default until a rule is saved).
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/invite/required` | Returns `{ required: boolean }` — `true` when `INVITE_GATE_ENABLED=true`, `false` otherwise. UI uses this to decide whether to show the invite-code field. |
-| `POST` | `/api/invite/validate` | Body: `{ code: string }`. Returns `{ valid: boolean }`. Rate-limited. UX pre-check only — does **not** consume the code. |
-| `POST` | `/api/invite/request` | Self-serve "request an invitation" form, public (no auth). Body (`shared/schema.ts#requestInviteSchema`): `{ email: string (valid, ≤255), message?: string (≤500), ageAttested: true }`. **Always** returns `200 { message: "Thanks — if your request is approved you'll receive an invitation by email." }` for any well-formed submission, whether or not a row was written — a duplicate email is a silent no-op with the identical response (anti-enumeration; no signal about whether an email was seen before). Malformed body → `400`. Rate-limited by `inviteRequestLimiter` (3/hour/IP, `skipFailedRequests: true` — any 4xx/5xx response is excused, so only generic-200 submissions consume the budget). When the invite gate is **off** (`INVITE_GATE_ENABLED` unset), the identical generic `200` is returned but **nothing is stored** — signup is open, so the endpoint must not be a dormant email-collection surface. No email is ever sent at submission time — only an admin approval triggers one. |
+| `GET` | `/api/join/policy` | Returns `{ rule, venueName, radiusMeters }`. `rule` is `open` \| `code` \| `nearby` \| `nearby_or_code` (`shared/schema.ts#JOIN_RULES`). Venue coordinates are never returned, and `venueName` / `radiusMeters` are `null` unless the rule uses location (`nearby`, `nearby_or_code`). With no rule saved by an admin, `rule` is `code` when `INVITE_GATE_ENABLED` is truthy and `open` otherwise. |
+| `POST` | `/api/join/check` | Body: `{ latitude, longitude }`. Returns `{ nearby: boolean }` — yes/no only, never a distance. Rate-limited (10/min/IP). Coordinates are not stored or logged. UX pre-check only; sign-up re-checks. |
+| `GET` | `/api/invite/required` | **Compatibility** for app versions that predate joining rules. Returns `{ required: boolean }` — `true` for every rule except `open`. New clients use `/api/join/policy`. |
+| `POST` | `/api/invite/validate` | Body: `{ code: string }`. Returns `{ valid: boolean }`; always `valid: true` under `open`, always `valid: false` under `nearby` (old apps stop at the code screen), otherwise whether the code is valid. Rate-limited. UX pre-check only — does **not** consume the code. |
+| `POST` | `/api/invite/request` | Self-serve "request an invitation" form, public (no auth). Body (`shared/schema.ts#requestInviteSchema`): `{ email: string (valid, ≤255), message?: string (≤500), ageAttested: true }`. **Always** returns `200 { message: "Thanks — if your request is approved you'll receive an invitation by email." }` for any well-formed submission, whether or not a row was written — a duplicate email is a silent no-op with the identical response (anti-enumeration; no signal about whether an email was seen before). Malformed body → `400`. Rate-limited by `inviteRequestLimiter` (3/hour/IP, `skipFailedRequests: true` — any 4xx/5xx response is excused, so only generic-200 submissions consume the budget). When the joining rule does not use invitation codes (`open` or `nearby`), the identical generic `200` is returned but **nothing is stored** — there is nothing to request, so the endpoint must not be a dormant email-collection surface. No email is ever sent at submission time — only an admin approval triggers one. |
 
 **Admin invite-request review queue** (`server/adminRoutes.ts`; all `requireAdmin` + `apiLimiter`, mutating ones also `csrfProtection`)
 
@@ -65,13 +67,35 @@ These endpoints are **public** (no session required) and support the closed-beta
 
 All three mutating endpoints write an audit row via `storage.logAdminAction` (`action`: `approve_invite_request` / `deny_invite_request` / `delete_invite_request`, `targetType: 'invite_request'`); the requester's email is deliberately **not** included in the audit details, so a later `DELETE` actually erases it (see [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md)).
 
+**Admin joining rule** (`server/adminRoutes.ts`; `requireAdmin` + `apiLimiter`, the write also `csrfProtection`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/admin/join-policy` | The effective rule **including** venue `latitude` / `longitude`. |
+| `PUT` | `/api/admin/join-policy` | Body: `shared/schema.ts#joinPolicySchema`. Applies immediately (no restart). `400 { message, errors }` on invalid input — the venue name, coordinates and radius (200–100000 m) are all required when the rule is `nearby` or `nearby_or_code`. Writes an `update_join_policy` audit row whose details hold `previousRule`, the new rule, venue name and radius but not the coordinates. |
+
+`GET /api/admin/users` rows include `joinedVia` (`open` \| `code` \| `nearby` \| `null` for accounts that predate joining rules).
+
 **`POST /api/users/anonymous` — 18+ attestation (required)**
 
 The request body **must** include `ageAttested: true`. If the field is absent or `false`, the endpoint returns `400 { message: "Age attestation is required." }` and no account is created. On success, the attestation timestamp is recorded in `users.age_attested_at` (set once at creation; never updated). This is a consent control, not an age-verification gate — it records that the user explicitly confirmed they are 18+.
 
+**`POST /api/users/anonymous` — rate limit**
+
+Limited by `createUserLimiter`: 5 attempts per hour per IP address by default, set with `SIGNUP_LIMIT_PER_HOUR`. Every attempt counts, including refused ones (`400`, `403`, `409`). Over the limit the endpoint returns `429` whose body is the bare string `Too many accounts created from this IP, please try again later.` (not the usual `{ message }` JSON).
+
 **`POST /api/users/anonymous` — invite gate behaviour**
 
-When `INVITE_GATE_ENABLED=true`, the request body must include a valid, unused `inviteCode`. It is checked before the account is created, then **atomically claimed** (`UPDATE ... WHERE claimable RETURNING`) immediately after creation and bound to the new account; if the claim loses a race the just-created user is rolled back. Returns `403 { message: "A valid invite code is required." }` when the gate is on and the code is missing, invalid, revoked, or already used. When the gate is off the field is ignored.
+The joining rule (`server/joinPolicy.ts#evaluateJoin`) is applied before the account is created, after the mandatory 18+ check:
+
+| Rule | Admitted when | `joinedVia` |
+|---|---|---|
+| `open` | always | `open` |
+| `code` | body has a valid, unused `inviteCode` | `code` |
+| `nearby` | body has `joinLatitude` / `joinLongitude` inside the venue radius | `nearby` |
+| `nearby_or_code` | a valid `inviteCode` (wins, and is claimed), otherwise the coordinates | `code` or `nearby` |
+
+A stored rule that fails validation is treated as `code` (fails closed). A refusal is `403 { message, code }` with `code` one of `JOIN_CODE_REQUIRED`, `JOIN_NOT_NEARBY`, `JOIN_NEARBY_OR_CODE_REQUIRED`. `joinLatitude` / `joinLongitude` are proof of presence only: they are never stored, never logged, and are independent of the profile `latitude` / `longitude` / `city`. An invitation code is claimed only when it is what admitted the user; a lost claim race deletes the just-created user and returns `403`. `users.joinedVia` is moderator-only: it appears in the admin user listing and the person's own data export, and in no other payload.
 
 **User payload notes (Pro tier fields)**
 

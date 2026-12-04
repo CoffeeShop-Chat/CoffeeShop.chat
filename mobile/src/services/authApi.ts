@@ -11,6 +11,13 @@ export interface AnonymousSignupData {
   ageAttested: boolean;
   /** Closed-beta invite code (validated upstream by InviteScreen); omitted when the gate is off. */
   inviteCode?: string;
+  /**
+   * Proof of being at the venue (set by InviteScreen's location check when the
+   * server's joining rule allows nearby). Used by the server for the join check
+   * only — never stored, and independent of the profile location below.
+   */
+  joinLatitude?: number;
+  joinLongitude?: number;
   /** Discovery location chosen on the Location step; all absent for "anywhere". */
   latitude?: number;
   longitude?: number;
@@ -38,6 +45,8 @@ async function createAnonymousUser(
       interests: data.interests,
       ageAttested: data.ageAttested,
       inviteCode: data.inviteCode,
+      joinLatitude: data.joinLatitude,
+      joinLongitude: data.joinLongitude,
       latitude: data.latitude,
       longitude: data.longitude,
       country: data.country,

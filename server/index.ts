@@ -98,12 +98,23 @@ try {
   // Surface the load-bearing closed-beta control at boot. A misconfigured
   // INVITE_GATE_ENABLED silently opens signup; this line is the operator's
   // safety net to catch it. (audit A3)
-  const { isInviteGateEnabled } = await import("./inviteCodes");
-  log(
-    isInviteGateEnabled()
-      ? "Invite gate: ACTIVE — signup requires a valid invite code"
-      : "Invite gate: INACTIVE — signup is OPEN to anyone",
-  );
+  try {
+    const { getJoinPolicy } = await import("./joinPolicy");
+    const joinRule = (await getJoinPolicy()).rule;
+    log(
+      joinRule === "open"
+        ? "Joining rule: OPEN — signup is open to anyone"
+        : `Joining rule: ${joinRule.toUpperCase()} — signup is restricted`,
+    );
+  } catch {
+    // Never let a log line stop the server booting; sign-up itself fails closed.
+    log("Joining rule: UNKNOWN — could not be read; sign-up fails closed");
+  }
+
+  // Same idea for the sign-up rate limit: show the value in force, and say so
+  // when SIGNUP_LIMIT_PER_HOUR was set to something unreadable and ignored.
+  const { signupLimitStartupLine } = await import("./security");
+  log(signupLimitStartupLine());
 
   // importantly only setup vite in development and after
   // setting up all the other routes so the catch-all route

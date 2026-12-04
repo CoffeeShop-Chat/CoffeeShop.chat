@@ -3,8 +3,8 @@
 **Operator:** Coffeeshop Limited, a company registered in Bangladesh, operating
 "CoffeeShop.chat" (the "**Operator**", "**we**", "**us**"). Contact: support@coffeeshop.chat.
 
-**Effective Date:** 10 July 2026
-**Version:** Beta-1.1 (previous versions archived at /legal/archive)
+**Effective Date:** 15 December 2026
+**Version:** Beta-1.2 (previous versions archived at /legal/archive)
 
 These Terms govern your participation in the **closed beta** of the CoffeeShop.chat service (the
 "**Service**"). By accepting an invitation and using the Service you agree to these Terms, the
@@ -17,8 +17,8 @@ agree, do not use the Service.
 
 1.1 **Invitation only.** Access is limited to individuals invited by the Operator, whether
 through a personal invitation or an invitation request the Operator has reviewed and approved.
-Invitations are personal and non-transferable. You may not share invitation links, codes, or app
-builds with anyone else, or publish them anywhere.
+Invitations are personal and non-transferable. You may not share invitation links or codes with
+anyone else, or publish them anywhere.
 
 1.2 **Geographic scope.** The beta is offered only to invitees located in **Bangladesh**. If you
 are outside Bangladesh, do not use the Service during the beta.
@@ -35,9 +35,9 @@ not treat anything in the beta as permanent.
 support@coffeeshop.chat or in-app. You grant the Operator a perpetual, royalty-free right to use
 feedback you provide, without compensation or attribution.
 
-1.6 **Non-public features.** Please do not publicly post screenshots, recordings, or
-descriptions of unreleased features without the Operator's permission. (Telling friends about
-the app is fine; this is not a non-disclosure agreement.)
+1.6 **Open development.** The software behind the Service is developed in the open (Section
+8.1), so features may be visible in the source code before they are released. You are free to
+discuss them. Nothing in the source code is a promise that a feature will be released or kept.
 
 1.7 **Termination of beta access.** We may suspend or revoke beta access at any time, with or
 without cause, and may end the beta programme at any time.
@@ -85,6 +85,30 @@ is involved (no appeals — see the Child Safety Policy).
 3.5 **Limits of moderation.** No moderation system catches everything, and a beta-stage system
 catches less. Exercise the same caution you would with any stranger. See the safety guidance at
 the end of these Terms.
+
+3.6 **Third-party clients.** You may use the Service through software other than our official
+apps (a "**third-party client**"), whether built from our open-source code or independently,
+provided that the client:
+
+- acts only for a person who has an invitation, is 18 or over, and has accepted these Terms,
+  using that person's own account;
+- does not bypass or weaken the invitation and age controls, safety and moderation features,
+  blocking, rate limits, or the location-privacy measures in Section 4.1;
+- collects and keeps other users' information only as far as needed to show it to its own user,
+  and never collects it in bulk;
+- does not present itself as an official CoffeeShop.chat app or suggest that the Operator
+  endorses it.
+
+Third-party clients are not made, reviewed, or supported by the Operator. A third-party client
+can see your login session and everything you do through it, so use only software you trust;
+the Operator is not responsible for what a third-party client does. Some features work only in
+the official apps, and the interfaces third-party clients rely on may change or be withdrawn
+without notice.
+
+3.7 **Automation and scraping.** Do not run automated accounts or bots on the Service without
+the Operator's prior written permission; permitted bots must be clearly labelled as bots. Do not
+scrape, crawl, or otherwise collect data about users or their content in bulk. We may limit or
+block any client, tool, or account that breaks this Section or harms the Service or its users.
 
 ## 4. PRIVACY, LOCATION, AND CONTENT DATA
 
@@ -137,19 +161,29 @@ avatar, approximate location, and interests.
 
 ## 7. BEANS (BETA TEST CURRENCY)
 
-7.1 During the beta, **Beans cannot be purchased with real money**. They are earned through
-in-app activity only, have no monetary value, cannot be transferred or redeemed for anything
-outside the Service, and exist solely to test the in-app economy.
+7.1 **Beans cannot be purchased with real money** — not during the beta and not afterwards.
+The Service takes no payments of any kind. Beans can only be earned through in-app activity: at
+present, by playing trivia duels against other people in the official mobile app, on a device
+that passes an app-integrity check. They cannot be earned in the web app or in third-party
+clients, and earning may be limited or switched off during the beta. Beans have no monetary
+value, cannot be transferred or redeemed for anything outside the Service, and exist solely to
+test the in-app economy.
 
 7.2 Bean balances and any Pro-type perks unlocked during the beta **may be reset or removed at
 any time**, including at the end of the beta, without compensation. No purchase, refund, or
-consumer-payment terms apply during the beta because no payments are taken. Paid purchases, if
-introduced at public launch, will be governed by updated Terms published in advance.
+consumer-payment terms apply because no payments are taken.
 
 ## 8. INTELLECTUAL PROPERTY
 
-8.1 The Service (excluding user content) is owned by the Operator and protected by applicable
-law. You receive a limited, revocable licence for personal, non-commercial use of the beta.
+8.1 **The software and the Service.** The software that runs the Service is open source. Its
+source code is published at https://github.com/CoffeeShop-Chat/CoffeeShop.chat under the GNU
+Affero General Public License, version 3 or later. That licence, not these Terms, governs your
+rights to use, change, and share the code. The hosted Service at coffeeshop.chat is operated by
+the Operator, and the CoffeeShop.chat name, logo, and domain are not covered by the open-source
+licence. You receive a limited, revocable licence to use the hosted Service for personal,
+non-commercial purposes during the beta. These Terms apply only to the hosted Service: if
+someone else runs their own copy of the software, that is their service, not ours, and the
+Operator has no responsibility for it.
 
 8.2 **Your content stays yours.** You grant the Operator a non-exclusive, worldwide,
 royalty-free licence to host, store, reproduce, and display your content **solely as necessary
@@ -157,7 +191,16 @@ to operate, secure, test, and improve the Service**, ending when the content is 
 (subject to Sections 4.4, 1.4, and 5.4). Your content is not used for marketing without your
 separate consent.
 
-8.3 **IP complaints:** legal@coffeeshop.chat.
+8.3 **Trivia content credits.** Some trivia questions in the Service come from the
+[Open Trivia Database](https://opentdb.com), licensed under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and from
+[The Trivia API](https://the-trivia-api.com), licensed under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Questions may have been edited
+for length or format; edited Open Trivia Database questions remain available under CC BY-SA 4.0.
+The remaining questions were written for the Service, most of them with AI tools and automated
+checking. Any question may contain errors.
+
+8.4 **IP complaints:** legal@coffeeshop.chat.
 
 ## 9. MODIFICATIONS AND TERMINATION
 
@@ -188,8 +231,8 @@ incidental, special, consequential, or punitive damages, or for loss of data ari
 participation (including resets under Section 1.4).
 
 11.2 To the maximum extent permitted by applicable law, the Operator's total aggregate liability
-for all claims arising out of the beta is limited to **BDT 12,000** (no payments are taken
-during the beta).
+for all claims arising out of the beta is limited to **BDT 12,000** (no payments are
+taken).
 
 11.3 **Nothing in these Terms excludes or limits liability that cannot be excluded or limited
 under applicable law**, including liability for death or personal injury caused by negligence,

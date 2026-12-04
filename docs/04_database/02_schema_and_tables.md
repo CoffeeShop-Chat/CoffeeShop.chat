@@ -32,6 +32,7 @@ Core user record for both anonymous and registered users.
 | `updated_at` | timestamp | |
 | `average_rating` | integer | denormalised; updated from `user_ratings` |
 | `rating_count` | integer | denormalised |
+| `joined_via` | varchar(10) | `open` \| `code` \| `nearby` — how the account passed the joining rule. Null on rows that predate it. Never in a public or other-user payload: only the admin user listing and the person's own data export. |
 
 **Indexes:** `users_location_idx` on `(latitude, longitude)`; `users_last_active_idx` on `(last_active)`.
 
@@ -359,6 +360,19 @@ One-time tokens for admin password resets.
 | `created_at` | timestamp | NOT NULL |
 
 **Indexes:** `admin_password_reset_tokens_admin_id_idx`; `admin_password_reset_tokens_token_idx`; `admin_password_reset_tokens_expires_at_idx`.
+
+### `server_settings`
+
+Runtime settings an admin can change without a restart. One row per key.
+
+| Column | Type | Notes |
+|---|---|---|
+| `key` | text, PK | `join_policy` is the only key today |
+| `value` | jsonb | Validated by the key's Zod schema on every read and write (`shared/schema.ts#joinPolicySchema`) |
+| `updated_at` | timestamp | |
+| `updated_by` | uuid, nullable | Admin's user id. No foreign key, so erasing an admin never blocks |
+
+A missing `join_policy` row means "use `INVITE_GATE_ENABLED`"; a row that fails validation means `code` (fails closed).
 
 ---
 
@@ -730,6 +744,7 @@ Per-user aggregate Glicko-2 rating and duel record. Keyed directly to `users.id`
 | `admin_sessions` | Admin |
 | `admin_action_logs` | Admin |
 | `admin_password_reset_tokens` | Admin |
+| `server_settings` | Admin |
 | `user_credentials` | Auth |
 | `magic_link_tokens` | Auth |
 | `csrf_tokens` | Infrastructure |

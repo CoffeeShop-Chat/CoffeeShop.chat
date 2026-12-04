@@ -22,6 +22,10 @@ DerivedData
 *.xcuserstate
 **/.xcode.env.local
 
+# Firebase config for iOS: one per Firebase project, downloaded from the Firebase
+# console (see ios/IOS_SETUP_INSTRUCTIONS.md). Never commit it.
+GoogleService-Info.plist
+
 # Android/IntelliJ
 #
 build/

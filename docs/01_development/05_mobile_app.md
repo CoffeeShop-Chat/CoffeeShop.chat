@@ -104,8 +104,8 @@ Screens are organised into three sub-directories that mirror the navigation flow
 
 | File | Description |
 |------|-------------|
-| `OnboardingScreen.tsx` | Welcome screen — first screen of the unauthenticated stack; shows an `Eyebrow` "invite only" + a one-line note when the gate is on (via `inviteApi.requiredCached()`), nothing extra when off/unresolved; see "Closed-beta invite gate" below |
-| `InviteScreen.tsx` | Closed-beta invite gate — first gating screen of the signup flow (reached from Onboarding's "Start Brewing"); see "Closed-beta invite gate" below |
+| `OnboardingScreen.tsx` | Welcome screen — first screen of the unauthenticated stack; shows an `Eyebrow` "invite only" (rule `code`) + a one-line note for every rule except `open` (via `joinApi.policyCached()`), nothing extra when open/unresolved; see "Closed-beta invite gate" and "Joining rules" below |
+| `InviteScreen.tsx` | Join gate (closed-beta invite gate) — first gating screen of the signup flow (reached from Onboarding's "Start Brewing"); see "Closed-beta invite gate" below |
 | `LoginScreen.tsx` | Email + password login |
 | `RegisterScreen.tsx` | Account registration |
 | `ForgotPasswordScreen.tsx` | Password reset request |
@@ -164,7 +164,9 @@ Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom t
 |------|-------------|
 | `apiClient.ts` | Typed fetch helpers that target the same REST API as the web client; exports `API_BASE_URL` (derived from `config/devServer.ts`) |
 | `queryClient.ts` | TanStack Query client configured for mobile (appropriate stale times and retry behaviour) |
-| `inviteApi.ts` | Closed-beta invite gate: fail-closed `required()`, its module-cached wrapper `requiredCached()` (one fetch per app run, shared by `OnboardingScreen` and `InviteScreen`), `validate(code)`, `request({email, message?, ageAttested})`; see "Closed-beta invite gate" below |
+| `joinApi.ts` | The server's joining rule: fail-closed `policy()`, `policyCached()` (one fetch per app run; only a successful load is cached, a failed one is retried on the next call), `checkNearby(lat, lng)`; see "Joining rules" below |
+| `deviceLocation.ts` | `getDevicePosition()`: location permission + one fresh fix, no UI; rejects `DeviceLocationError` `denied` / `imprecise` (Android: only Approximate allowed) / `unavailable` |
+| `inviteApi.ts` | Closed-beta invite gate: fail-closed `required()`, its module-cached wrapper `requiredCached()` (one fetch per app run; no screen calls it now — the welcome and join screens use `joinApi.policyCached()`), `validate(code)`, `request({email, message?, ageAttested})`; see "Closed-beta invite gate" below |
 | `tosApi.ts` | `fetchTos()` GETs `{API_BASE_URL}/TOS.md` — the same static asset the web client renders; throws on a non-200, network failure, or empty body so the Terms screen owns the summary fallback |
 
 ### Config (`mobile/src/config/`)
@@ -182,34 +184,82 @@ Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom t
 web's standalone `InviteStep` as fallback):
 
 - The welcome screen (`OnboardingScreen.tsx`), one tap before it, already signals the beta is
-  invite-only: on mount it calls `inviteApi.requiredCached()` and, when the gate is on, renders
-  an `Eyebrow` "invite only" above the title plus a one-line note under Quick Start ("The beta
-  is invitation-only — you'll enter your code next, or you can request one."). Nothing extra
-  renders while the check is unresolved or when the gate is off — the welcome screen never
+  invite-only: on mount it calls `joinApi.policyCached()` and, for rule `code`, renders
+  an `Eyebrow` "invite only" above the title (every rule except `open` gets a one-line note; see "Joining rules" below). For `code` the note under Quick Start reads "The beta
+  is invitation-only — you'll enter your code next, or you can request one." Nothing extra
+  renders while the check is unresolved or when the rule is `open` — the welcome screen never
   blocks on the network.
-- `InviteScreen` calls the same cached helper, `inviteApi.requiredCached()` (`GET
-  /api/invite/required`, fetched once per app run and shared with the welcome screen), showing
+- `InviteScreen` calls the same cached helper, `joinApi.policyCached()` (`GET
+  /api/join/policy`, fetched once per app run and shared with the welcome screen), showing
   a loading spinner while it resolves. The check is **fail-closed** — any error (network,
-  malformed body) reports the gate as required, so the screen never silently opens because the
+  malformed body) reports the rule as `code`, so the screen never silently opens because the
   flag was unreadable.
-- If the server reports the gate off, the screen self-skips via
+- If the server reports rule `open`, the screen self-skips via
   `navigation.replace('Landing', {})` so the back stack doesn't return to it.
-- If the gate is on, the screen offers code entry (`inviteApi.validate(code)`, copy mirrors the
+- For rules using codes, the screen offers code entry (`inviteApi.validate(code)`, copy mirrors the
   web verbatim) and a "request an invitation" form (email + optional message ≤ 500 chars + an
   18+ checkbox, generic confirmation copy, a distinct message for the 429 rate-limit response —
   `InviteRequestRateLimitError`).
 - On successful validation, `inviteCode` threads through `AnonymousSignupData` → the `Landing`
   route param → `Terms` → `Location`, where accepting the location step fires the
-  `POST /api/users/anonymous` request body. A creation-time 403 whose message contains "invite
-  code" alerts and routes the user back to `Invite`; a 409 (username just taken) routes back to
-  `Landing`.
-- `apiClient.ts`'s `csrfExemptEndpoints` list includes `/api/invite/validate` and
-  `/api/invite/request` — both are POSTs the unauthenticated client must be able to reach
+  `POST /api/users/anonymous` request body. A creation-time 403 that is one of the joining
+  refusals (invite code or near-the-venue) alerts, with wording taken from the server's message
+  (`joinRefusalAlert`); its OK clears the cached rule (`joinApi.clearPolicyCache()`) and resets the
+  stack to Onboarding → Invite, so the rule is reloaded and no stale routes holding the proof
+  position remain. A 409 (username just taken) pops back to the existing `Landing` route and hands
+  the pass back in the route params (`popTo` replaces a route's params, so it is passed explicitly).
+- `apiClient.ts`'s `csrfExemptEndpoints` list includes `/api/invite/validate`,
+  `/api/invite/request` and `/api/join/check` — all POSTs the unauthenticated client must be able to reach
   before any session/CSRF token exists.
 
 See [09 Play Store Release](./09_play_store_release.md) for the closed-beta Play Console
 process this gate supports, and `mobile/README.md` → "Invite gate — on-device verification"
 for the manual local-testing checklist.
+
+### Joining rules
+
+The first gating screen (`InviteScreen`) renders by the server's joining rule from `GET /api/join/policy`:
+`code` shows the invite-code entry, `nearby` shows an "I'm here" location check, `nearby_or_code` shows both,
+and `open` skips the screen. The location check takes one fresh position (`services/deviceLocation.ts`),
+asks `POST /api/join/check` for a yes/no, and on yes carries the position to account creation as
+`joinLatitude` / `joinLongitude`. That position is proof of presence only: the server discards it after the
+check, and the profile location is still chosen separately on the Location step. If the rule cannot be
+loaded the app behaves as `code` (fail closed); that failure is not cached, so the next screen asks
+the server again. On Android the permission request asks for fine and coarse location together: if
+the user chooses Approximate (coarse only) the screen asks for precise location instead of saying
+permission was denied. **iOS:** wired, and run on the simulator on 2026-12-02 (see below for what was and was not checked). `mobile/ios/Podfile` calls
+`setup_permissions(['LocationAccuracy', 'LocationWhenInUse'])` (`react-native-permissions` compiles in
+only the handlers listed; re-run `pod install` after changing the list), and
+`mobile/ios/CoffeeShopMobile/Info.plist` carries `NSLocationWhenInUseUsageDescription` plus
+`NSLocationTemporaryUsageDescriptionDictionary` → `JoinCheck` (the key `deviceLocation.ts` passes as
+`IOS_PRECISE_PURPOSE_KEY`). With "Precise: Off", `getDevicePosition` asks iOS once for precise location
+for the session and rejects `'imprecise'` if the user keeps it off; if the accuracy calls themselves
+fail it carries on to the fix, because the server decides who is nearby. `deviceLocation.test.ts` pins
+the Podfile list and both `Info.plist` strings. Simulator run (iPhone 17, iOS 26.1, debug build, local
+server, location pre-granted or revoked with `xcrun simctl privacy`): inside the radius → continues;
+outside → "You need to be within 500 m …"; permission refused → "Allow it in Settings". Not checked:
+the system prompt (it cannot be tapped from a script), the "Precise: Off" path, a physical iPhone.
+
+**Android — Google's "Location Accuracy" dialog.** When that setting is off, the first fix makes
+Android offer to turn it on. Both position requests (`getDevicePosition` and `LocationSelector`) pass
+`FIX_OPTIONS` from `deviceLocation.ts`, which sets `forceRequestLocation: true`: a "No thanks" then
+carries on with GPS alone. Without the flag `react-native-geolocation-service` fails the fix on "No
+thanks" (`SETTINGS_NOT_SATISFIED`) and shows the dialog again on every retry, so a person who declined
+could never pass the location check (found on production 2026-12-04, sign-up by location). Emulator
+run (Pixel 9a, debug build, local server, setting off): decline → the check passes and sign-up
+continues. Not checked: a physical phone indoors, where a GPS-only fix may take longer than the 15 s
+timeout and end in "Couldn't get your location".
+
+**Building for iOS at all** needed three fixes, all in the repo now: the Podfile raises any pod whose
+minimum iOS is below the app's (current Xcode treats that as an error) and compiles the `fmt` pod as
+C++17 (it does not compile as C++20 with current Apple clang); `AppDelegate.swift` no longer imports
+`React_RCTLinking` (`RCTLinkingManager` comes with `import React`). The bundle id is `com.coffeeshopmobile` (set 2026-12-02, replacing the React Native template's
+`org.reactjs.native.example.CoffeeShopMobile`; it matches Android's application id). The app calls
+`FirebaseApp.configure()` at launch, so it needs `ios/CoffeeShopMobile/GoogleService-Info.plist`
+registered in Firebase for that bundle id. The file is a member of the Xcode target and is
+**gitignored**: without it the build stops with "Build input file cannot be found" instead of the app
+crashing at launch. Still open: `CoffeeShopMobile.entitlements` and the `AppAttest` sources are not
+wired into the target (see `mobile/ios/IOS_SETUP_INSTRUCTIONS.md`).
 
 ---
 

@@ -3,6 +3,8 @@ import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { LocationSelectionModal } from './LocationSelectionModal';
 import { InviteStep } from './InviteStep';
+import type { PublicJoinPolicy } from '@shared/schema';
+import { fetchJoinPolicy, hasJoinPass, type JoinPass } from '@/lib/joinPolicy';
 import ReactMarkdown from 'react-markdown';
 import { Loader2, ArrowRight } from 'lucide-react';
 import { trackOnboardingStep, trackOnboardingCompleted } from '@/lib/analytics';
@@ -50,6 +52,8 @@ interface OnboardingFlowProps {
     lookingFor?: string;
     interests: string[];
     inviteCode?: string;
+    joinLatitude?: number;
+    joinLongitude?: number;
   };
   onComplete: (additionalData: {
     latitude?: number | null;
@@ -57,13 +61,22 @@ interface OnboardingFlowProps {
     country?: string | null;
     city?: string | null;
     inviteCode?: string;
+    joinLatitude?: number;
+    joinLongitude?: number;
   }) => void;
   onCancel?: () => void;
 }
 
 export function OnboardingFlow({ initialData, onComplete, onCancel }: OnboardingFlowProps) {
   const [step, setStep] = useState<'invite' | 'terms' | 'location'>('terms');
-  const [inviteCode, setInviteCode] = useState<string>(initialData.inviteCode ?? '');
+  // What lets this newcomer create an account: a validated code and/or a position
+  // inside the venue radius. Normally earned on the landing page and passed in.
+  const [joinPass, setJoinPass] = useState<JoinPass>({
+    inviteCode: initialData.inviteCode,
+    joinLatitude: initialData.joinLatitude,
+    joinLongitude: initialData.joinLongitude,
+  });
+  const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
   const [locationChoice, setLocationChoice] = useState<{ latitude?: number; longitude?: number } | null>(null);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [isRequestingLocation, setIsRequestingLocation] = useState(false);
@@ -71,18 +84,16 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
   const [isLoadingTos, setIsLoadingTos] = useState(true);
 
   useEffect(() => {
-    // Fail CLOSED: show the invite step unless the server explicitly says the gate is off.
-    // If the gate is on this is required; if it's off, /api/invite/validate returns valid:true
-    // for any input so the step passes harmlessly — either way we never drop an invitee into a
-    // signup dead-end on a transient config fetch failure.
-    // Skip entirely when the landing page already validated a code (rides in via initialData).
-    if (initialData.inviteCode) {
-      return; // validated on the landing page — start at terms
-    }
-    fetch('/api/invite/required', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((d) => { if (d?.required !== false) setStep('invite'); })
-      .catch(() => { setStep('invite'); });
+    // The landing page is the gate; if it already produced a pass, start at terms.
+    if (hasJoinPass(joinPass)) return;
+    // Otherwise show the join step unless the rule is "open". fetchJoinPolicy fails
+    // CLOSED (to "code"), so a failed config fetch can never open sign-up.
+    fetchJoinPolicy().then((p) => {
+      if (p.rule !== 'open') {
+        setPolicy(p);
+        setStep('invite');
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -140,7 +151,7 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
           longitude,
           country: null,
           city: null,
-          inviteCode,
+          ...joinPass,
         });
       },
       (error) => {
@@ -171,8 +182,8 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
     );
   };
 
-  if (step === 'invite') {
-    return <InviteStep onValid={(code) => { setInviteCode(code); setStep('terms'); }} />;
+  if (step === 'invite' && policy) {
+    return <InviteStep policy={policy} onPass={(pass) => { setJoinPass(pass); setStep('terms'); }} />;
   }
 
   if (step === 'terms') {
@@ -319,7 +330,7 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
               onClick={() => {
                 trackOnboardingStep({ step: 'location', completed: true });
                 trackOnboardingCompleted();
-                onComplete({ latitude: null, longitude: null, country: null, city: null, inviteCode });
+                onComplete({ latitude: null, longitude: null, country: null, city: null, ...joinPass });
               }}
               data-testid="button-without-location"
             >
@@ -370,7 +381,7 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
               longitude: null,
               country,
               city,
-              inviteCode,
+              ...joinPass,
             });
           }}
         />

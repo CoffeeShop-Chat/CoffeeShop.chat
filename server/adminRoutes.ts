@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { storage } from './storage';
 import { requireAdmin } from './adminAuth';
 import { apiLimiter, loginLimiter, sanitizeText, csrfProtection, passwordResetLimiter } from './security';
-import { logSecurityEvent, SecurityEvent } from './logger';
+import { logSecurityEvent, SecurityEvent, safeDbError } from './logger';
 import { hashPassword, verifyPassword, validatePasswordStrength, validateEmail, DUMMY_PASSWORD_HASH } from './passwordUtils';
 import { sendPasswordResetEmail, sendInviteCodeEmail, isEmailConfigured, maskEmail } from './emailService';
 import { ADMIN_PANEL_PATH } from '../shared/constants';
@@ -20,6 +20,7 @@ import {
   type InviteRequestStatus,
 } from './inviteRequests';
 import { formatCode } from './inviteCodes';
+import { getJoinPolicy, setJoinPolicy } from './joinPolicy';
 import type { AdminAction } from '@shared/schema';
 import {
   insertTriviaQuestionSchema,
@@ -716,6 +717,47 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     } catch (error) {
       console.error('Revoke Pro error:', error);
       res.status(500).json({ message: 'Failed to revoke Pro' });
+    }
+  });
+
+  // ========== JOINING RULE ==========
+
+  // admin_action_logs.target_id is a NOT NULL uuid, and a settings change has no
+  // row id to point at — use the nil UUID so the audit write cannot fail.
+  const SETTINGS_AUDIT_TARGET_ID = '00000000-0000-0000-0000-000000000000';
+
+  // Full policy INCLUDING the venue coordinates — admin only. The public
+  // GET /api/join/policy never returns them.
+  app.get('/api/admin/join-policy', requireAdmin, apiLimiter, async (_req, res) => {
+    try {
+      res.json(await getJoinPolicy());
+    } catch (error) {
+      console.error('Get join policy error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to load the joining rule' });
+    }
+  });
+
+  app.put('/api/admin/join-policy', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const previousRule = (await getJoinPolicy()).rule;
+      const policy = await setJoinPolicy(req.body, admin.userId);
+      // No coordinates in the audit trail: the venue's position stays in one place.
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'update_join_policy',
+        targetType: 'server_settings',
+        targetId: SETTINGS_AUDIT_TARGET_ID,
+        details: { previousRule, rule: policy.rule, venueName: policy.venueName, radiusMeters: policy.radiusMeters },
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json(policy);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: 'Invalid joining rule', errors: error.issues });
+      }
+      console.error('Update join policy error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to save the joining rule' });
     }
   });
 

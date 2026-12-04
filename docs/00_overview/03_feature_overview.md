@@ -12,6 +12,10 @@ See: [Backend](../01_development/03_backend.md) · [Authentication and Authoriza
 
 ---
 
+## Joining Rules
+
+A server owner chooses who may create an account, in the admin panel's **Joining** tab: anyone, people with an invitation code, people who are near a venue, or either of the last two. "Nearby" is checked once, at sign-up, against a venue location and radius (200 m – 100 km) the owner sets; people who join that way stay members after they leave. A device location can be faked, so the nearby rule is a convenience for real visitors, not access control. coffeeshop.chat itself uses invitation codes. **Web and mobile:** the web client supports all four rules. The Android app supports all four rules. On iOS the location check is wired (`mobile/ios/Podfile` compiles in the `LocationWhenInUse` and `LocationAccuracy` handlers of `react-native-permissions`; `mobile/ios/CoffeeShopMobile/Info.plist` carries the two usage strings; "Precise: Off" is handled like Android's Approximate) and was run on the iOS simulator on 2026-12-02 with location pre-granted or revoked: inside the radius, outside it and permission refused all behave. **Not yet seen by anyone:** the system location prompt itself, the "Precise: Off" path, and a physical iPhone. An iOS build cannot launch without a `GoogleService-Info.plist` in the app bundle (not in the repo and not yet a member of the Xcode target). App versions 1.3 and earlier still understand only "code required or not": on a `nearby` server they stop at the code screen, where every code is reported invalid, and on a `nearby_or_code` server they can join with a code only.
+
 ## Location Modes
 
 Location is the central organizing principle of GeoWhisper. Three modes are supported and stored as `latitude`/`longitude` real columns on `users` in `shared/schema.ts`:
