@@ -4,10 +4,6 @@
 User-agent: *
 Allow: /
 
-# Block admin panel from search engine indexing
-Disallow: /panel-m4g7r9k/
-Disallow: /panel-m4g7r9k
-
 # Block PHP files (legacy/non-existent paths)
 Disallow: /*.php$
 

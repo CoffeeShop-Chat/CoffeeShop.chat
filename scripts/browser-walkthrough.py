@@ -17,6 +17,7 @@ BASE = os.environ.get("BASE", "http://localhost:5001")
 SEED_TOKEN = os.environ["SEED_TOKEN"]
 USER_JSON = os.environ["USER_JSON"]
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@coffeeshop.test")
+ADMIN_PANEL_PATH = os.environ.get("ADMIN_PANEL_PATH", "/admin")  # the server's setting
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "DevTest1234!")
 OUT = "/tmp/geowhisper-shots"
 os.makedirs(OUT, exist_ok=True)
@@ -67,7 +68,7 @@ with sync_playwright() as p:
     # ---- Admin panel ----
     actx = browser.new_context(viewport={"width": 1280, "height": 900})
     apage = actx.new_page()
-    apage.goto(BASE + "/panel-m4g7r9k/login", wait_until="networkidle")
+    apage.goto(BASE + ADMIN_PANEL_PATH + "/login", wait_until="networkidle")
     apage.wait_for_timeout(1500)
     apage.screenshot(path=f"{OUT}/05-admin-login.png", full_page=True)
     check("admin login page", apage)

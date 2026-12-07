@@ -5,7 +5,7 @@ import { apiLimiter, loginLimiter, sanitizeText, csrfProtection, passwordResetLi
 import { logSecurityEvent, SecurityEvent, safeDbError } from './logger';
 import { hashPassword, verifyPassword, validatePasswordStrength, validateEmail, DUMMY_PASSWORD_HASH } from './passwordUtils';
 import { sendPasswordResetEmail, sendInviteCodeEmail, isEmailConfigured, maskEmail } from './emailService';
-import { ADMIN_PANEL_PATH } from '../shared/constants';
+import { adminPanelPath } from './adminPanelPath';
 import { sendModerationNotice } from './moderationNotices';
 // Runtime-only import from routes.ts — disconnectUser is a hoisted function
 // declaration, so this doesn't create a load-order issue despite routes.ts
@@ -331,7 +331,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
 
       // Send reset email — MUST use the admin panel's reset route; the default
       // user path (/password-reset/:token) posts to the user reset API.
-      await sendPasswordResetEmail(admin.email, resetToken, admin.email, `${ADMIN_PANEL_PATH}/reset-password`);
+      await sendPasswordResetEmail(admin.email, resetToken, admin.email, `${adminPanelPath()}/reset-password`);
 
       logSecurityEvent({
         event: SecurityEvent.AUTH_FAILURE,

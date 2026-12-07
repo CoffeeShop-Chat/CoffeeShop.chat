@@ -23,7 +23,7 @@ import { eq } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { hashPassword, generateSecurePassword, validatePasswordStrength, validateEmail } from '../server/passwordUtils';
 import { sendAdminWelcomeEmail, isEmailConfigured } from '../server/emailService';
-import { ADMIN_PANEL_PATH } from '../shared/constants';
+import { adminPanelPath } from '../server/adminPanelPath';
 
 async function createAdmin() {
   const args = process.argv.slice(2);
@@ -158,7 +158,7 @@ async function createAdmin() {
     }
 
     console.log('\n🎉 Admin account is ready!');
-    console.log(`   Login at: ${ADMIN_PANEL_PATH}/login`);
+    console.log(`   Login at: ${adminPanelPath()}/login`);
     console.log(`   Email: ${newAdmin.email}`);
 
     process.exit(0);

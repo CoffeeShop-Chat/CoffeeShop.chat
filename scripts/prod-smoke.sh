@@ -6,12 +6,14 @@
 # Usage:
 #   BASE_URL=https://coffeeshop.chat INVITE_CODE=ABCD1234 bash scripts/prod-smoke.sh
 #   BASE_URL=http://localhost:5001 bash scripts/prod-smoke.sh          # local harness self-test
+#   ADMIN_PANEL_PATH=/your-path ...   # the server's ADMIN_PANEL_PATH, if it sets one (default /admin)
 #
 # Exit code 0 = all hard checks passed. Warnings (⚠) are things to verify by hand.
 set -uo pipefail
 
 BASE="${BASE_URL:-https://coffeeshop.chat}"
 INVITE="${INVITE_CODE:-}"
+ADMIN_PATH="${ADMIN_PANEL_PATH:-/admin}"
 HOST=$(printf '%s' "$BASE" | sed -E 's#^https?://##; s#/.*##')
 SCHEME=$(printf '%s' "$BASE" | sed -E 's#://.*##')
 pass=0; fail=0; warn=0
@@ -100,8 +102,10 @@ fi
 rm -f "$JAR"
 
 # --- 10. Admin login page --------------------------------------------------
-[ "$(code "$BASE/panel-m4g7r9k/login")" = "200" ] && ok "admin login page loads" \
-  || wn "admin login page not 200 — confirm the panel path"
+# Every address answers 200 with the app shell; only the admin panel's own
+# address carries the admin-panel-path tag, so look for that.
+curl -s "$BASE$ADMIN_PATH/login" | grep -q 'name="admin-panel-path"' && ok "admin login page is served at the admin panel address" \
+  || wn "no admin panel at the address tried — pass the server's ADMIN_PANEL_PATH to this script"
 
 echo ""
 echo "== $pass passed · $fail failed · $warn warnings =="

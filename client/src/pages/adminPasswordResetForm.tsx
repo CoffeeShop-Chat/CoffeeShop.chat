@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthStatusScreen } from '@/components/auth/AuthStatusScreen';
 import { cn } from '@/lib/utils';
+import { adminPanelUrl } from '@/lib/adminPanelPath';
 
 // The password rules checked by validatePassword(), in order. Single source of
 // truth for the requirements checklist and the strength-meter denominator, so
@@ -20,7 +21,7 @@ const PASSWORD_REQUIREMENTS = [
 
 export default function AdminPasswordResetForm() {
   const [, setLocation] = useLocation();
-  const [, params] = useRoute('/panel-m4g7r9k/reset-password/:token');
+  const [, params] = useRoute<{ token: string }>(adminPanelUrl('/reset-password/:token'));
   const token = params?.token || '';
 
   const [newPassword, setNewPassword] = useState('');
@@ -118,7 +119,7 @@ export default function AdminPasswordResetForm() {
       setSuccess(true);
       // Redirect to login after 3 seconds
       setTimeout(() => {
-        setLocation('/panel-m4g7r9k/login');
+        setLocation(adminPanelUrl('/login'));
       }, 3000);
     } catch (err) {
       setError('Network error. Please try again.');

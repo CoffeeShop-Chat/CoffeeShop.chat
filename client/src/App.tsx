@@ -26,6 +26,7 @@ import MagicLink from "@/pages/magicLink";
 import PasswordReset from "@/pages/passwordReset";
 import Friends from "@/pages/friends";
 import NotFound from "@/pages/not-found";
+import { adminPanelBase } from "@/lib/adminPanelPath";
 
 // Duels now lives as a tab inside the app (Home #duels). Redirect any direct
 // /duels URL onto the tab so there's a single Duels surface (with the tab bar).
@@ -70,6 +71,9 @@ function CsrfTokenSetup({ children }: { children: React.ReactNode }) {
 
 function Router() {
   const [location] = useLocation();
+  // Set only on the page the server serves at the admin panel's address; null
+  // everywhere else, where the admin routes below do not exist.
+  const adminBase = adminPanelBase();
 
   // Track page views on route changes
   useEffect(() => {
@@ -90,10 +94,10 @@ function Router() {
       <Route path="/verify-email/:token" component={VerifyEmail} />
       <Route path="/magic-link/:token" component={MagicLink} />
       <Route path="/password-reset/:token" component={PasswordReset} />
-      <Route path="/panel-m4g7r9k/login" component={AdminLogin} />
-      <Route path="/panel-m4g7r9k/reset-password/:token" component={AdminPasswordResetForm} />
-      <Route path="/panel-m4g7r9k/reset-password" component={AdminPasswordResetRequest} />
-      <Route path="/panel-m4g7r9k" component={AdminPanel} />
+      {adminBase && <Route path={`${adminBase}/login`} component={AdminLogin} />}
+      {adminBase && <Route path={`${adminBase}/reset-password/:token`} component={AdminPasswordResetForm} />}
+      {adminBase && <Route path={`${adminBase}/reset-password`} component={AdminPasswordResetRequest} />}
+      {adminBase && <Route path={adminBase} component={AdminPanel} />}
       <Route path="/duels" component={DuelsRedirect} />
       <Route path="/friends" component={Friends} />
       <Route component={NotFound} />

@@ -14,6 +14,7 @@ import BugReportsQueue from '../components/admin/BugReportsQueue';
 import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
 import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
 import JoiningSettings from '../components/admin/JoiningSettings';
+import { adminPanelUrl } from '@/lib/adminPanelPath';
 
 export default function AdminPanel() {
   const [location, setLocation] = useLocation();
@@ -120,14 +121,14 @@ export default function AdminPanel() {
       });
 
       if (!response.ok) {
-        setLocation('/panel-m4g7r9k/login');
+        setLocation(adminPanelUrl('/login'));
         return;
       }
 
       const data = await response.json();
 
       if (!data.isAdmin) {
-        setLocation('/panel-m4g7r9k/login');
+        setLocation(adminPanelUrl('/login'));
         return;
       }
 
@@ -142,7 +143,7 @@ export default function AdminPanel() {
       }
     } catch (error) {
       console.error('Admin auth check failed:', error);
-      setLocation('/panel-m4g7r9k/login');
+      setLocation(adminPanelUrl('/login'));
     } finally {
       setLoading(false);
     }
@@ -157,7 +158,7 @@ export default function AdminPanel() {
     } catch (error) {
       console.error('Logout error:', error);
     } finally {
-      setLocation('/panel-m4g7r9k/login');
+      setLocation(adminPanelUrl('/login'));
     }
   }
 

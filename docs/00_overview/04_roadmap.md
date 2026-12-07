@@ -171,6 +171,7 @@ Per-category titles (e.g. "Tech Genius") earned by skill + regular play in human
 | Health-check endpoint | Done | `GET /api/health` exposes liveness |
 | Off-machine database backups | Done | pg17 `pg_dump` → OneDrive on a daily launchd schedule, with a tested restore |
 | Configurable sign-up rate limit | Done | `SIGNUP_LIMIT_PER_HOUR` (default 5 attempts per hour per IP, unchanged for coffeeshop.chat) lets a server whose members share one address — a venue's Wi-Fi — raise the limit; an unreadable value keeps the default and the startup log says so. See [Security Baseline](../08_security/01_security_baseline.md) §2 |
+| Admin panel address as a server setting | Done | `ADMIN_PANEL_PATH` (default `/admin`); no admin address in the client bundle, `robots.txt` or the repository |
 | Client and mobile error tracking | Planned | Sentry is server-side only; browser and React Native error capture not yet wired up |
 | Uptime monitoring and alerting | Planned | No external uptime probe or alert routing on the health endpoint yet |
 | Dependabot / SBOM | Planned | `npm audit` runs in CI, but automated dependency PRs and a software bill of materials are not set up |

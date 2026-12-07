@@ -1,6 +1,6 @@
 # User and Admin Management
 
-This document covers how admin accounts are created, the two roles and their permissions, the obscured admin URL, account security mechanics, and ongoing maintenance tasks. All details are verified against `scripts/createAdmin.ts`, `server/adminAuth.ts`, `server/adminRoutes.ts`, and `shared/schema.ts`.
+This document covers how admin accounts are created, the two roles and their permissions, the admin panel's address (a server setting), account security mechanics, and ongoing maintenance tasks. All details are verified against `scripts/createAdmin.ts`, `server/adminAuth.ts`, `server/adminRoutes.ts`, and `shared/schema.ts`.
 
 For authentication and session security details see `../08_security/03_authentication_and_authorization.md`.
 
@@ -107,14 +107,22 @@ Passwords are hashed with bcrypt at 12 salt rounds. Auto-generated passwords are
 
 ## 4. Admin Panel URL
 
-The admin panel is intentionally served under an obscured path rather than `/admin` to reduce automated scanning. The routes registered in `client/src/App.tsx` are:
+The admin panel's address is a server setting, `ADMIN_PANEL_PATH` (default `/admin`; one path segment of letters, digits, `-` and `_` — anything else keeps the default, and the startup log says so without printing the value). An operator who sets their own value keeps it out of everything a visitor receives:
+
+- The client bundle contains no admin address. The server adds a `<meta name="admin-panel-path">` tag only to the page it serves **at** that address (`server/adminPanelPath.ts`); the router reads it (`client/src/lib/adminPanelPath.ts`) and registers the admin routes only then. On every other page there are no admin routes, so a wrong guess lands on the normal "not found" page.
+- `robots.txt` does not list it. Admin pages are kept out of search engines with an `X-Robots-Tag: noindex, nofollow` header and a matching `<meta name="robots">` tag instead.
+- Emailed admin links (password reset, welcome) and `scripts/createAdmin.ts` build their URLs from the same setting.
+
+This is a small hurdle against automated scanning, **not** access control: an address leaks through browser history, screenshots and shared links. The admin password, the account lockout and the login rate limit are the real protection. Changing the value needs a restart, and links in admin emails sent before the change stop working.
+
+With `<ADMIN_PANEL_PATH>` standing for the value in force, the routes registered in `client/src/App.tsx` are:
 
 | Path | Purpose |
 |---|---|
-| `/panel-m4g7r9k/login` | Admin login page |
-| `/panel-m4g7r9k` | Admin panel (requires active session) |
-| `/panel-m4g7r9k/reset-password` | Request a password-reset email |
-| `/panel-m4g7r9k/reset-password/:token` | Complete reset with token |
+| `<ADMIN_PANEL_PATH>`/login | Admin login page |
+| `<ADMIN_PANEL_PATH>` | Admin panel (requires active session) |
+| `<ADMIN_PANEL_PATH>`/reset-password | Request a password-reset email |
+| `<ADMIN_PANEL_PATH>`/reset-password/:token | Complete reset with token |
 
 Both the login and panel pages inject a `<meta name="robots" content="noindex, nofollow">` tag at mount time to prevent search-engine indexing.
 
@@ -129,7 +137,7 @@ Admin login is handled by `POST /api/admin/auth/login`. On success:
 1. A 64-character hex session token is generated with `crypto.randomBytes(32)`.
 2. A row is inserted into `admin_sessions` with `expires_at = NOW() + 24 hours`.
 3. The token is set as an `httpOnly`, `Secure` (production), `SameSite=Strict` cookie named `adminSessionToken`.
-4. The response body includes `mustChangePassword`; if `true`, the client redirects to `/panel-m4g7r9k?changePassword=required` and the password-change modal opens immediately.
+4. The response body includes `mustChangePassword`; if `true`, the client redirects to `<ADMIN_PANEL_PATH>`?changePassword=required and the password-change modal opens immediately.
 
 ### 5.2 Session Validation
 
@@ -161,7 +169,7 @@ On a successful login, `failed_login_attempts` is reset to 0 and `last_login` is
 
 ## 7. Forced Password Change on First Login
 
-When `must_change_password = true` on the admin record (set automatically for auto-generated passwords), logging in redirects the browser to `/panel-m4g7r9k?changePassword=required`. The change-password modal (`ChangePasswordModal.tsx`) opens immediately and cannot be dismissed — the admin must supply their current (temporary) password and a new compliant password before accessing any other panel functionality.
+When `must_change_password = true` on the admin record (set automatically for auto-generated passwords), logging in redirects the browser to `<ADMIN_PANEL_PATH>`?changePassword=required. The change-password modal (`ChangePasswordModal.tsx`) opens immediately and cannot be dismissed — the admin must supply their current (temporary) password and a new compliant password before accessing any other panel functionality.
 
 `POST /api/admin/auth/change-password` verifies the current password, validates the new password's strength, re-hashes it, saves it, and sets `must_change_password = false`. The action is logged to `admin_action_logs` with action `change_password`.
 
@@ -171,9 +179,9 @@ When `must_change_password = true` on the admin record (set automatically for au
 
 If an admin forgets their password they can request a reset from the login page:
 
-1. Navigate to `/panel-m4g7r9k/reset-password` and enter the admin email.
+1. Navigate to `<ADMIN_PANEL_PATH>`/reset-password and enter the admin email.
 2. The server generates a cryptographically secure 64-character hex token, stores it in `admin_password_reset_tokens` with `expires_at = NOW() + 1 hour`, and sends a reset email.
-3. The email contains a link to `/panel-m4g7r9k/reset-password/<token>`.
+3. The email contains a link to `<ADMIN_PANEL_PATH>`/reset-password/<token>.
 4. Submitting the new password marks the token as used (`used_at = NOW()`), updates the password hash, sets `must_change_password = false`, and **invalidates all existing sessions** for that admin.
 
 Tokens expire after 1 hour and are single-use. The endpoint always returns the same success message regardless of whether the email exists, preventing email enumeration.

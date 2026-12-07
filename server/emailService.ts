@@ -1,5 +1,5 @@
 import { Resend } from 'resend';
-import { ADMIN_PANEL_PATH } from '../shared/constants';
+import { adminPanelPath } from './adminPanelPath';
 
 /**
  * Email service using Resend for sending emails
@@ -267,7 +267,7 @@ This email was sent by Coffee Shop.
 /**
  * Build the absolute password-reset URL for an emailed link. `resetPath` must be
  * a route the client router actually serves: `/password-reset` for users (the
- * default) or `${ADMIN_PANEL_PATH}/reset-password` for admins. A bare
+ * default) or `${adminPanelPath()}/reset-password` for admins. A bare
  * `/reset-password` matches neither route and 404s.
  */
 export function buildPasswordResetUrl(token: string, resetPath: string = '/password-reset'): string {
@@ -592,7 +592,7 @@ export async function sendAdminWelcomeEmail(
     return false;
   }
 
-  const loginUrl = `${APP_URL}${ADMIN_PANEL_PATH}/login`;
+  const loginUrl = `${APP_URL}${adminPanelPath()}/login`;
 
   const htmlContent = `
 <!DOCTYPE html>

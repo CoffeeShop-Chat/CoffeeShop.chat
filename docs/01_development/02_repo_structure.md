@@ -99,6 +99,7 @@ server/
 ├── storage.ts            # DatabaseStorage class — all data-access logic via Drizzle ORM
 ├── db.ts                 # Database connection (auto-detects Neon vs standard pg)
 ├── security.ts           # Rate limiters, CSRF, sanitization, IP helpers, ban check
+├── adminPanelPath.ts     # ADMIN_PANEL_PATH: validation, startup line, the meta tag added to admin pages only
 ├── logger.ts             # Winston-based logger + security event logging
 ├── emailService.ts       # Nodemailer / Resend transactional email
 ├── matchService.ts       # Interest-based user scoring algorithm
@@ -168,6 +169,7 @@ shared/
 ├── schema.ts         # Drizzle ORM table definitions, Zod schemas, and domain constants
 │                     # (INTERESTS, AGE_RANGES, GENDERS, BANGLADESH_DISTRICTS,
 │                     #  CITY_COORDINATES, and all insert/select types)
+├── adminPanelPath.ts # What server and client agree on for ADMIN_PANEL_PATH (default, meta-tag name, format) — never the value
 ├── avatarUtils.ts    # Deterministic DiceBear avatar URL generator
 ├── matchConfig.ts    # Scoring weights for the interest-match algorithm
 └── voiceNote.ts      # P2P voice-note shared contract: VOICE_NOTE_WS signal type names,

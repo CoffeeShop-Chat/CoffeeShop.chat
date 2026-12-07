@@ -21,6 +21,7 @@ every launch-critical var.
 
 - ☐ **Joining rule:** set `INVITE_GATE_ENABLED=true` for the first boot and mint invite codes (`scripts/mintInviteCodes.ts --count N`) — distribute one per invitee. Without it, signup is open to anyone with the URL. The rule can later be changed in the admin panel's Joining tab (or `PUT /api/admin/join-policy` for scripting), which then overrides this variable. **After boot, confirm the startup log line reads `Joining rule: CODE — signup is restricted` and `GET /api/join/policy` returns `"rule":"code"`** — the variable matches truthy values but a typo still fails open, so verify it (audit A3). If you choose a nearby rule for a venue, note that sign-up is limited per IP address to 5 account creations per hour (and 10 location checks per minute), refused attempts included; people on one venue Wi-Fi usually share an address, so only about five can join per hour from it. Known limit, not yet tuned for venues.
 - ☐ **Sign-up limit (`SIGNUP_LIMIT_PER_HOUR`)** — leave unset for the default of 5 sign-up attempts per hour per IP address. Raise it (about `30`) only on a server where many people join from one shared address, such as a venue's Wi-Fi; refused attempts count too. After boot, confirm the startup log line `Sign-up limit: N attempts per hour per address` shows the value you meant — a value that is not a positive whole number is ignored and the line says so.
+- ☐ **Admin panel address (`ADMIN_PANEL_PATH`)** — optional. Unset, the panel is at `/admin`. Set one path segment of your own (letters, digits, `-`, `_`) to keep scanners off the obvious address; it is a hurdle, not protection. After boot, confirm the startup log line reads `Admin panel: custom address set (ADMIN_PANEL_PATH)` — a value that is not one plain segment is ignored and the line says so. The value itself is never logged, so keep a note of it.
 - ☐ **`VITE_GA4_MEASUREMENT_ID`** — **leave UNSET at launch.** GA4 analytics is off when unset; do not enable it until a cookie-consent gate exists, because the client would otherwise send coarse location + demographics to Google without consent (audit A1). (The `.env.production.example` value is a placeholder — clear it.)
 - ☐ **`FREE_PRO_UNTIL`** — **LAUNCH BLOCKER.** Set to ~launch + 6 months (UTC ISO-8601, e.g.
   `2026-12-19T00:00:00Z`). If unset, **no user gets Pro features** (ghost mode etc. return 403),
@@ -104,7 +105,7 @@ hard checks passed. Then tick the remaining manual items:
 - ☐ Play a quick duel (vs bot).
 - ☐ With `FREE_PRO_UNTIL` set: confirm a fresh user can enable **Ghost Mode** (proves the
   free-Pro window is active).
-- ☐ Admin login at `/panel-m4g7r9k/login`.
+- ☐ Admin login at `<ADMIN_PANEL_PATH>/login` (`/admin/login` unless you set `ADMIN_PANEL_PATH`; pass the same value to `scripts/prod-smoke.sh`).
 - ☐ Trigger an auth email (magic-link request) and confirm the link uses `https://coffeeshop.chat`.
 
 ---

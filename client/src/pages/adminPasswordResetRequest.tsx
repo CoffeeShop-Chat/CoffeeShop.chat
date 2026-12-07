@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthStatusScreen } from '@/components/auth/AuthStatusScreen';
+import { adminPanelUrl } from '@/lib/adminPanelPath';
 
 export default function AdminPasswordResetRequest() {
   const [, setLocation] = useLocation();
@@ -73,7 +74,7 @@ export default function AdminPasswordResetRequest() {
         <p className="font-mono text-[10.5px] uppercase tracking-[0.1em]">
           for security, we don't disclose whether an email exists
         </p>
-        <Button onClick={() => setLocation('/panel-m4g7r9k/login')} className="w-full">
+        <Button onClick={() => setLocation(adminPanelUrl('/login'))} className="w-full">
           Back to login
         </Button>
       </AuthStatusScreen>
@@ -117,7 +118,7 @@ export default function AdminPasswordResetRequest() {
           </Button>
           <button
             type="button"
-            onClick={() => setLocation('/panel-m4g7r9k/login')}
+            onClick={() => setLocation(adminPanelUrl('/login'))}
             disabled={loading}
             className="block w-full text-center font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground hover:text-foreground disabled:opacity-50"
           >

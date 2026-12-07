@@ -25,11 +25,6 @@ export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
 export const TIERS = ['free', 'pro'] as const;
 export const BEAN_REASONS = ['duel_earn', 'spend_pro'] as const;
 
-// Obscured admin-panel base path. Single source of truth for server-side code
-// (emailed links, CLI output); the client router (client/src/App.tsx) hardcodes
-// the same literal in its Route paths — keep them in sync if this ever changes.
-export const ADMIN_PANEL_PATH = '/panel-m4g7r9k';
-
 // Badge display names, one per interest category. Display-layer ONLY — the API
 // always carries the `interest` key; renaming a badge is an edit here, no migration.
 export const BADGE_NAMES: Record<(typeof INTERESTS)[number], string> = {

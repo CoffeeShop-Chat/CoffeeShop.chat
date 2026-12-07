@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2, AlertCircle, ArrowRight } from 'lucide-react';
+import { adminPanelUrl } from '@/lib/adminPanelPath';
 
 export default function AdminLogin() {
   const [, setLocation] = useLocation();
@@ -61,9 +62,9 @@ export default function AdminLogin() {
 
       // Check if password change is required
       if (data.admin?.mustChangePassword) {
-        setLocation('/panel-m4g7r9k?changePassword=required');
+        setLocation(adminPanelUrl('?changePassword=required'));
       } else {
-        setLocation('/panel-m4g7r9k');
+        setLocation(adminPanelUrl());
       }
     } catch (err) {
       setError('Network error. Please try again.');
@@ -123,7 +124,7 @@ export default function AdminLogin() {
               <Label htmlFor="password">Password</Label>
               <button
                 type="button"
-                onClick={() => setLocation('/panel-m4g7r9k/reset-password')}
+                onClick={() => setLocation(adminPanelUrl('/reset-password'))}
                 className="text-xs text-primary hover:underline"
               >
                 Forgot?

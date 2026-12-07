@@ -8,6 +8,7 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { parse as parseHtml } from "node-html-parser";
+import { adminPanelStartupLine, isAdminPanelRequest, withAdminPanelPath } from "./adminPanelPath";
 import { createApp } from "./app";
 import { setupVite, log } from "./vite";
 import { initializeTriviabot } from "./initializeTriviabot";
@@ -115,6 +116,7 @@ try {
   // when SIGNUP_LIMIT_PER_HOUR was set to something unreadable and ignored.
   const { signupLimitStartupLine } = await import("./security");
   log(signupLimitStartupLine());
+  log(adminPanelStartupLine());
 
   // importantly only setup vite in development and after
   // setting up all the other routes so the catch-all route
@@ -170,6 +172,12 @@ try {
 
       const indexPath = path.resolve(distPath, "index.html");
       const nonce = res.locals.nonce;
+      // Only the page served AT the admin panel's address learns that address
+      // (see server/adminPanelPath.ts); it is also kept out of search engines.
+      const adminPage = isAdminPanelRequest(req.originalUrl);
+      if (adminPage) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      }
 
       // Read and transform HTML with nonce injection using proper HTML parser
       fs.readFile(indexPath, 'utf8', (err, html) => {
@@ -179,7 +187,7 @@ try {
         }
 
         // Parse HTML with proper DOM parser for reliable nonce injection
-        const root = parseHtml(html);
+        const root = parseHtml(adminPage ? withAdminPanelPath(html) : html);
 
         // Add nonce to meta tag for client-side JavaScript access
         // This allows dynamic script/style creation to copy the nonce
