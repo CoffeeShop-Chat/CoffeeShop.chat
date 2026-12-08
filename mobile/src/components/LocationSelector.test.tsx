@@ -1,5 +1,6 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
+import {Platform} from 'react-native';
 import {PaperProvider, RadioButton} from 'react-native-paper';
 import {cafeLightTheme} from '../theme/cafeQuotidien';
 import LocationSelector, {type LocationData} from './LocationSelector';
@@ -7,7 +8,7 @@ import LocationSelector, {type LocationData} from './LocationSelector';
 jest.mock('react-native-geolocation-service', () => ({getCurrentPosition: jest.fn()}));
 jest.mock('react-native-permissions', () => ({
   request: jest.fn(),
-  PERMISSIONS: {ANDROID: {ACCESS_FINE_LOCATION: 'fine'}},
+  PERMISSIONS: {ANDROID: {ACCESS_FINE_LOCATION: 'fine'}, IOS: {LOCATION_WHEN_IN_USE: 'ios-when-in-use'}},
   RESULTS: {GRANTED: 'granted', DENIED: 'denied'},
 }));
 
@@ -183,5 +184,30 @@ describe('selecting GPS auto-fetches — the button is no longer the first step'
       await Promise.resolve();
     });
     expect(permissions().request).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The component once asked for Android's permission on every platform; on iOS that
+// permission does not exist, so the request could never be granted there.
+describe('asks for the location permission of the platform it runs on', () => {
+  const original = Platform.OS;
+  const runOn = (os: string) =>
+    Object.defineProperty(Platform, 'OS', {get: () => os, configurable: true});
+  afterEach(() => runOn(original));
+
+  it('requests "when in use" on iOS', async () => {
+    runOn('ios');
+    permissions().request.mockResolvedValue('granted');
+    const {setTypeAsync} = setup(null);
+    await setTypeAsync('gps');
+    expect(permissions().request).toHaveBeenCalledWith('ios-when-in-use');
+  });
+
+  it('requests fine location on Android', async () => {
+    runOn('android');
+    permissions().request.mockResolvedValue('granted');
+    const {setTypeAsync} = setup(null);
+    await setTypeAsync('gps');
+    expect(permissions().request).toHaveBeenCalledWith('fine');
   });
 });

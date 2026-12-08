@@ -1,5 +1,5 @@
 import React, {useRef, useState} from 'react';
-import {View, StyleSheet, ScrollView, Alert, TouchableOpacity} from 'react-native';
+import {View, StyleSheet, ScrollView, Alert, TouchableOpacity, Platform} from 'react-native';
 import {
   Button,
   Text,
@@ -81,8 +81,14 @@ export function LocationSelector({value, onChange}: LocationSelectorProps) {
     setGpsUnavailable(false);
 
     try {
-      // Request location permission
-      const result = await request(PERMISSIONS.ANDROID.ACCESS_FINE_LOCATION);
+      // Request location permission — each platform has its own. Asking iOS for
+      // Android's can never be granted. An approximate iOS location ("Precise: Off")
+      // is accepted here: a profile location is coarsened by the server anyway.
+      const result = await request(
+        Platform.OS === 'ios'
+          ? PERMISSIONS.IOS.LOCATION_WHEN_IN_USE
+          : PERMISSIONS.ANDROID.ACCESS_FINE_LOCATION,
+      );
 
       if (result !== RESULTS.GRANTED) {
         setGpsUnavailable(true);

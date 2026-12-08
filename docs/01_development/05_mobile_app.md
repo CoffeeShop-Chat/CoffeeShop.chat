@@ -240,6 +240,13 @@ server, location pre-granted or revoked with `xcrun simctl privacy`): inside the
 outside → "You need to be within 500 m …"; permission refused → "Allow it in Settings". Not checked:
 the system prompt (it cannot be tapped from a script), the "Precise: Off" path, a physical iPhone.
 
+**Profile location (`LocationSelector`) on iOS.** Its "Use GPS" option asks for
+`LOCATION_WHEN_IN_USE` on iOS and `ACCESS_FINE_LOCATION` on Android. Until 2026-12-08 it asked for
+the Android permission on both, which iOS can never grant, so GPS in the profile and in the sign-up
+location step could not work on an iPhone. Unlike the join check it accepts "Precise: Off": a
+profile location is coarsened by the server anyway. Pinned by `LocationSelector.test.tsx`; not yet
+run on a simulator or a physical iPhone.
+
 **Android — Google's "Location Accuracy" dialog.** When that setting is off, the first fix makes
 Android offer to turn it on. Both position requests (`getDevicePosition` and `LocationSelector`) pass
 `FIX_OPTIONS` from `deviceLocation.ts`, which sets `forceRequestLocation: true`: a "No thanks" then

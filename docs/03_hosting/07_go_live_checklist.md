@@ -59,6 +59,9 @@ every launch-critical var.
 
 - ☐ Configure the **nightly `pg_dump` cron on the VPS** writing off-box (runbook step B8) — the
   current launchd job is macOS-local and does **not** apply to Hetzner.
+- ☐ **Backup key:** create the `age` key pair on your own machine, set `BACKUP_AGE_RECIPIENT` in
+  `.env.production`, and store the private key somewhere that outlives your laptop (never on the
+  server). Without it no backup can be restored.
 - ☐ **Run one backup and a test restore** into a throwaway DB before accepting traffic. Backups
   aren't real until a restore is proven.
 

@@ -89,14 +89,14 @@ refused; `ufw status` shows only ports 22, 80, and 443.
 
 ---
 
-### B3 — Install Docker + rclone
+### B3 — Install Docker, rclone and age
 
 All subsequent steps run as `deploy` unless noted.
 
 ```bash
 curl -fsSL https://get.docker.com | sh
 usermod -aG docker deploy
-apt-get install -y rclone
+apt-get install -y rclone age
 ```
 
 **Verify** (re-login as `deploy` so the docker group takes effect):
@@ -104,6 +104,7 @@ apt-get install -y rclone
 ```bash
 docker compose version
 rclone version
+age --version
 ```
 
 Both commands should print version strings without errors.
@@ -242,20 +243,33 @@ and confirm a chat message delivers in real time (WebSocket through Caddy).
 rclone config
 ```
 
-2. Dry-run the backup script:
+2. Create the backup key pair — **on your own machine, not on the server**:
+
+```bash
+age-keygen -o coffeeshop-backup-key.txt     # prints "Public key: age1…"
+```
+
+   Put the public key in `/opt/geowhisper/.env.production` as `BACKUP_AGE_RECIPIENT=age1…`.
+   Keep `coffeeshop-backup-key.txt` somewhere that outlives your laptop (a password manager).
+   It never goes on the server: dumps hold personal data, and a copy of the key next to them
+   would undo the encryption. **Lose the key and every backup is unreadable** — there is no
+   recovery. With `BACKUP_AGE_RECIPIENT` unset the script refuses to run rather than write a
+   readable dump; `BACKUP_ALLOW_PLAINTEXT=yes` is the explicit opt-out.
+
+3. Dry-run the backup script:
 
 ```bash
 APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh
 ```
 
-Expected output ends with `backup complete: … (<N> bytes)`. Confirm the file
-appears in OneDrive:
+Expected output ends with `backup complete: … (<N> bytes, encrypted)`. Confirm the
+`.sql.gz.age` file appears in OneDrive:
 
 ```bash
 rclone ls onedrive:geowhisper-backups
 ```
 
-3. Add a nightly cron (as `deploy`):
+4. Add a nightly cron (as `deploy`):
 
 ```bash
 crontab -e
@@ -267,23 +281,25 @@ Add the line:
 15 2 * * * APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh >> /opt/geowhisper/backups/backup.log 2>&1
 ```
 
-4. **Prove restore** — a backup is not real until restore is proven. Pull the latest
-   dump into a scratch database, inspect it, then drop it:
+5. **Prove restore** — a backup is not real until restore is proven. Run this **from the
+   machine that holds the private key**: the dump is decrypted there and streamed back, so
+   the key never touches the server. It loads the latest dump into a scratch database,
+   counts the users, then drops it:
 
 ```bash
-cd /opt/geowhisper
-LATEST=$(ls -t backups/geowhisper-*.sql.gz | head -1)
-docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
-  psql -U geowhisper -d postgres -c "CREATE DATABASE gw_restore_test;"
-gunzip -c "$LATEST" | docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
-  psql -U geowhisper -d gw_restore_test >/dev/null
-docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
-  psql -U geowhisper -d gw_restore_test -c "SELECT count(*) FROM users;"
-docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db \
-  psql -U geowhisper -d postgres -c "DROP DATABASE gw_restore_test;"
+HOST=deploy@<IP>
+DC="cd /opt/geowhisper && docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db"
+LATEST=$(ssh $HOST 'ls -t /opt/geowhisper/backups/geowhisper-*.sql.gz.age | head -1')
+
+ssh $HOST "$DC psql -U geowhisper -d postgres -c 'CREATE DATABASE gw_restore_test;'"
+ssh $HOST "cat $LATEST" | age -d -i coffeeshop-backup-key.txt | gunzip \
+  | ssh $HOST "$DC psql -U geowhisper -d gw_restore_test >/dev/null"
+ssh $HOST "$DC psql -U geowhisper -d gw_restore_test -c 'SELECT count(*) FROM users;'"
+ssh $HOST "$DC psql -U geowhisper -d postgres -c 'DROP DATABASE gw_restore_test;'"
 ```
 
-**Verify:** restore loads without error and the `users` count looks sane.
+**Verify:** restore loads without error and the `users` count looks sane. A real restore
+is the same pipeline aimed at the live database, with the app stopped first.
 
 ---
 
