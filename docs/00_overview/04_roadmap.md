@@ -257,6 +257,16 @@ Follow-ups:
 |------|--------|-------|
 | Joining rules | Done | Per-server rule set at runtime in the admin Joining tab: open / code / nearby / nearby-or-code; location checked once at sign-up. Server, web and Android (Android in the source only: no build containing it has been released yet, it ships in the next build after 1.3; installed 1.3 and earlier still understand only "code required or not"). iOS is wired (Podfile permission handlers, `Info.plist` usage strings, "Precise: Off" handled like Android's Approximate) and was run on the simulator on 2026-12-02 (inside / outside the radius, permission refused); the system prompt, the "Precise: Off" path and a physical iPhone are still unchecked. |
 
+### Choose a server (2026-12)
+
+Spec: `docs/superpowers/specs/2026-12-01-choose-a-server-design.md`. The official app lets the user pick the server it talks to, so anyone can run their own.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| "About this server" (server + web admin) | Done | `GET /api/server-info` (`software`, `apiVersion` 1, name, operator, public joining rule, feature flags); name and operator are set in the admin Joining tab's "Server" block (`server_settings` row `identity`). First formal API version number. |
+| App reads its server from a store | Planned | `docs/superpowers/plans/2026-12-08-choose-a-server-2-mobile-store.md` |
+| Choose / Confirm screens, share link, self-hosting guide | Planned | `docs/superpowers/plans/2026-12-08-choose-a-server-3-mobile-screens.md` |
+
 ---
 
 ## Pro Tier

@@ -49,6 +49,7 @@ client/
                            #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
                            #     approve/deny/delete actions), wired in pages/admin.tsx
                            #   admin/JoiningSettings.tsx — admin "Joining" tab: rule, venue name, location, radius
+                           #   admin/ServerIdentitySettings.tsx — "Server" block above the Joining form: name, operator, contact
                            #   onboarding/InviteCard.tsx — invite-code input + validate + "Request an invitation" branch
                            #     (email + optional message + 18+ attestation, posts to POST /api/invite/request); the
                            #     reusable middle extracted from InviteStep.tsx (which is now a thin full-screen wrapper around JoinGate,
@@ -71,7 +72,7 @@ client/
     ├── hooks/             # Custom React hooks
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
-    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form)
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form), serverIdentity (admin form for the server's name and operator)
                            #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
                            #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
                            #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers
@@ -120,6 +121,7 @@ server/
 ├── friendRoutes.ts       # Friends endpoints (mounted at /api/friends): mutual-consent request/accept/decline/list/status; sanitizeFriendUser strips location + presence
 ├── inviteCodes.ts        # Closed-beta invite-code gate: isInviteGateEnabled(), generateCode/normalizeCode/formatCode, atomic claim
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
+├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
 ├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
 ├── badgeConfig.ts        # Env-tunable badge thresholds: BADGE_MIN_ANSWERS/BADGE_MIN_ACCURACY/BADGE_ACTIVE_WINDOW_DAYS

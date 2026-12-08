@@ -49,8 +49,9 @@ More detail:
 
 The server speaks plain HTTPS + JSON and a WebSocket; the reference is
 [`docs/01_development/06_api_and_websocket.md`](docs/01_development/06_api_and_websocket.md).
-The API is **not versioned yet and carries no stability promise** — expect changes while that is
-being worked out.
+`GET /api/server-info` says what a server is and carries an `apiVersion` number, which rises only
+when a change would break an existing client. Apart from that number there is **no stability
+promise yet** — expect additions while the interface settles.
 
 ## Trivia content
 

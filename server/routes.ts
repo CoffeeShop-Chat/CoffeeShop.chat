@@ -67,6 +67,7 @@ import { randomBytes } from "crypto";
 import { registerDuelRoutes } from "./duelRoutes";
 import { registerBadgeRoutes } from "./badgeRoutes";
 import { registerWellKnownRoutes } from "./wellKnown";
+import { registerServerInfoRoutes } from "./serverInfo";
 import { getBadgesForUsers, NO_BADGES } from "./badges";
 import { expireStaleDuels } from "./duelEngine";
 import { handleDuelWsMessage } from "./duelWebSocket";
@@ -1317,6 +1318,9 @@ I'm always learning! Your feedback helps me improve.`;
   // Android App Links: public assetlinks.json. Registered here (before the SPA/
   // static catch-all in server/index.ts) so Google's verifier fetch isn't swallowed.
   registerWellKnownRoutes(app);
+
+  // "About this server": public, lets an app tell a CoffeeShop server from any other website.
+  registerServerInfoRoutes(app);
 
   const { registerIosAttestationRoutes } = await import("./iosAttestationRoutes");
   registerIosAttestationRoutes(app, { authenticateSession, csrfProtection, apiLimiter });

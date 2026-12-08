@@ -49,6 +49,12 @@ let verifier: AttestationVerifier = new StubAttestationVerifier();
 export function getAttestationVerifier(): AttestationVerifier { return verifier; }
 export function setAttestationVerifier(v: AttestationVerifier): void { verifier = v; } // Phase 2b / tests
 
+/** True once a real verifier is installed (initAttestation(), or a test); false
+ *  while the load-time stub is in place. Published as features.beanEarning. */
+export function isAttestationConfigured(): boolean {
+  return !(verifier instanceof StubAttestationVerifier);
+}
+
 /** Wire the real per-platform verifiers from env; install a composite. Leaves the
  *  fail-closed stub if neither platform is configured. Call once at startup. */
 export function initAttestation(): void {

@@ -25,6 +25,12 @@ export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
 export const TIERS = ['free', 'pro'] as const;
 export const BEAN_REASONS = ['duel_earn', 'spend_pro'] as const;
 
+// API contract version, reported by GET /api/server-info. Raise it ONLY when a
+// change would break an app that is already installed (a removed or renamed
+// field, a changed meaning). Adding an endpoint or an optional field does not
+// count. The mobile app mirrors this value in mobile/src/types/constants.ts.
+export const API_VERSION = 1;
+
 // Badge display names, one per interest category. Display-layer ONLY — the API
 // always carries the `interest` key; renaming a badge is an edit here, no migration.
 export const BADGE_NAMES: Record<(typeof INTERESTS)[number], string> = {

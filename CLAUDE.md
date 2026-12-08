@@ -105,6 +105,7 @@ npm run test             # Jest tests
 - `security.ts` - Rate limiting, CSRF protection, input sanitization
 - `ipPseudonymization.ts` - SHA-256 hashing of client IPs (GDPR)
 - `adminRoutes.ts` - Admin panel API endpoints
+- `serverInfo.ts` - "about this server": stored identity (`server_settings` row `identity`), pure `buildServerInfo()`, and the public `GET /api/server-info`
 - Game engines: `triviaGameEngine.ts`
 - Services: `emailService.ts`, `notificationService.ts`, `matchService.ts`
 - Bot handlers: `initializeTriviabot.ts`, `initializeSupportbot.ts`, `initializeDuelBot.ts` (rating-neutral fallback opponent for async duels)
@@ -203,6 +204,12 @@ Mobile (mobile/tsconfig.json):
 - Venue coordinates leave the server only through `GET /api/admin/join-policy`. `GET /api/join/policy` and the admin audit row omit them (and `GET /api/join/policy` also returns `venueName`/`radiusMeters` as `null` unless the rule uses location); `POST /api/join/check` answers yes/no, never a distance. Caveat: because that check answers yes/no and the radius is public, someone determined can recover the venue's position to within metres in a few minutes — a venue must never be a private address.
 - **Location can be faked** (mock locations, third-party clients). The nearby rule is a convenience, not access control. coffeeshop.chat itself stays on `code`: its Terms §2.2 name invitations as the 18+ control.
 - `GET /api/invite/required` survives for installed app versions and reports `rule !== 'open'`; `POST /api/invite/validate` reports `valid: false` under `nearby` (no code can admit anyone there).
+
+### Server info and API version
+- `GET /api/server-info` (public, `Cache-Control: public, max-age=300`) is how an app tells a CoffeeShop server from any other website: `{ software: 'coffeeshop', apiVersion, name, operator, join, features, links }`. `server/serverInfo.ts#buildServerInfo` is the whole shape, pure.
+- `shared/constants.ts#API_VERSION` (currently `1`) rises **only** when a change would break an installed app. Additive changes do not raise it. The mobile app mirrors the value in `mobile/src/types/constants.ts` (see the `@shared/*` gotcha).
+- The name and operator live in the `server_settings` row `identity` (`shared/schema.ts#serverIdentitySchema`; all three fields optional, blank stored as `null`), edited in the admin Joining tab's "Server" block via `PUT /api/admin/server-identity`. With no row the name is the request's host name. Everything in it is public; the audit row leaves the contact out.
+- `features` is read from the modules that own each thing: `notificationService#getPushProjectId()`, `attestation#isAttestationConfigured()` (false for the stub, so a dev server reports `beanEarning: false`), `entitlements#VOICE_NOTES_AVAILABLE`. `join` is `toPublicJoinPolicy()`: venue coordinates never appear.
 
 ### Beans Economy (Phase 2a)
 - `users.beanBalance` — centibeans integer (1 Bean = 100 cb). The `bean_transactions` ledger is the source of truth; `beanBalance` is a denormalised cache kept in sync by `server/beanLedger.ts#applyBeanDelta`.

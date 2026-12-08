@@ -46,6 +46,19 @@ export function initializeFirebase() {
 // Call initialization on module load
 initializeFirebase();
 
+/** The Firebase project this server sends push through, or null when push is not
+ *  configured. Published as features.pushProjectId so an app can tell whether its
+ *  own device tokens would work here. A project id is not a secret. */
+export function getPushProjectId(): string | null {
+  if (!firebaseInitialized) return null;
+  try {
+    const id = admin.app().options.projectId;
+    return typeof id === "string" && id ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface NotificationPayload {
   title: string;
   body: string;

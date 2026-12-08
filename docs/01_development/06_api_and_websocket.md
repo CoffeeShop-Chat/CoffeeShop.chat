@@ -74,6 +74,13 @@ All three mutating endpoints write an audit row via `storage.logAdminAction` (`a
 | `GET` | `/api/admin/join-policy` | The effective rule **including** venue `latitude` / `longitude`. |
 | `PUT` | `/api/admin/join-policy` | Body: `shared/schema.ts#joinPolicySchema`. Applies immediately (no restart). `400 { message, errors }` on invalid input — the venue name, coordinates and radius (200–100000 m) are all required when the rule is `nearby` or `nearby_or_code`. Writes an `update_join_policy` audit row whose details hold `previousRule`, the new rule, venue name and radius but not the coordinates. |
 
+**Admin server identity** (`server/adminRoutes.ts`; `requireAdmin` + `apiLimiter`, the write also `csrfProtection`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/admin/server-identity` | `{ name, operatorName, operatorContact }`, each `string \| null`. |
+| `PUT` | `/api/admin/server-identity` | Body: `shared/schema.ts#serverIdentitySchema` (name ≤ 60, operator name ≤ 80, contact ≤ 200 characters; blank is stored as `null`). Replaces the whole identity and applies immediately. `400 { message, errors }` on invalid input. Writes an `update_server_identity` audit row whose details hold the name, the operator name and `hasContact`, but not the contact itself. |
+
 `GET /api/admin/users` rows include `joinedVia` (`open` \| `code` \| `nearby` \| `null` for accounts that predate joining rules).
 
 **`POST /api/users/anonymous` — 18+ attestation (required)**
@@ -240,10 +247,36 @@ http://localhost):
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/health` | Liveness + DB connectivity probe. No auth. Returns `{ status: "ok" \| "degraded", db, timestamp }`. |
+| `GET` | `/api/server-info` | "About this server". No auth, no CSRF, `Cache-Control: public, max-age=300`. See below. |
 | `GET` | `/api/interests/available` | Get interests that have ≥10 active trivia questions. |
 | `GET` | `/api/health/trivia` | Check trivia system health; returns question count and per-interest coverage. |
 | `GET` | `/api/avatars/:userId/:style/:seed?format=svg\|png` | Proxy DiceBear avatars through the server (avoids client-side CORS/firewall issues). `format` defaults to `svg` (unchanged web behavior); `png` was added for mobile — RN's `Image` cannot render SVG, so `mobile/src/utils/avatarUrl.ts#resolveAvatarUrl` requests `?format=png` (DiceBear `size=200`). An unrecognized `format` value returns `400`. Cached for 1 year. |
 | `GET` | `/api/voice/ice-servers` | Returns `{ iceServers: RTCIceServer[] }` for bootstrapping WebRTC peer connections. Authenticated (so anonymous scrapers cannot harvest TURN credentials). STUN-only by default; TURN is configured via `VOICE_ICE_SERVERS`. Rate-limited. |
+
+**`GET /api/server-info` — about this server**
+
+Lets an app tell a CoffeeShop server from any other website, and shows a newcomer who runs it before they join.
+
+```ts
+{
+  software: 'coffeeshop',
+  apiVersion: 1,
+  name: string,
+  operator: { name: string | null, contact: string | null },
+  join: { rule, venueName, radiusMeters },   // same as GET /api/join/policy; never venue coordinates
+  features: {
+    pushProjectId: string | null,            // Firebase project id; null when push is not configured
+    beanEarning: boolean,                    // true only when an attestation verifier is configured
+    voiceNotes: boolean
+  },
+  links: { terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md' }
+}
+```
+
+- `name`, `operator.name` and `operator.contact` come from the `server_settings` row `identity`, set in the admin panel's Joining tab ("Server" block). With nothing saved, `name` is the request's host name and the operator fields are `null`. All three are public.
+- `features` reports configuration, not a promise: `pushProjectId` is the project `firebase-admin` was initialised with (`server/notificationService.ts#getPushProjectId`); `beanEarning` is `server/attestation.ts#isAttestationConfigured()`; `voiceNotes` is `server/entitlements.ts#VOICE_NOTES_AVAILABLE`.
+
+**`apiVersion` policy.** `shared/constants.ts#API_VERSION` is the first formal version number this interface has had. It rises **only** when a change would break an app that is already installed — a removed or renamed field or endpoint, or a changed meaning. Adding an endpoint or an optional field does not raise it. An app that reads an `apiVersion` greater than the one it was built for must refuse to use that server rather than guess.
 
 ### Trivia Duels
 

@@ -1201,6 +1201,30 @@ export type JoinPolicy = z.infer<typeof joinPolicySchema>;
 /** What newcomers may see. Venue coordinates are admin-only. */
 export type PublicJoinPolicy = Pick<JoinPolicy, "rule" | "venueName" | "radiusMeters">;
 
+// ── Server identity ("about this server") ───────────────────────────────────
+// Stored in server_settings under the key 'identity'; published by GET /api/server-info.
+// Every field is optional: blank text is stored as null.
+const identityText = (max: number) =>
+  z.string().trim().max(max).nullable().default(null).transform((v) => (v ? v : null));
+
+export const serverIdentitySchema = z.object({
+  name: identityText(60),
+  operatorName: identityText(80),
+  operatorContact: identityText(200),
+});
+export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
+
+/** The body of GET /api/server-info. */
+export type ServerInfo = {
+  software: "coffeeshop";
+  apiVersion: number;
+  name: string;
+  operator: { name: string | null; contact: string | null };
+  join: PublicJoinPolicy;
+  features: { pushProjectId: string | null; beanEarning: boolean; voiceNotes: boolean };
+  links: { terms: string; privacy: string; childSafety: string };
+};
+
 export const ADMIN_ACTIONS = [
   "ban_user",
   "unban_user",

@@ -63,6 +63,11 @@ export function effectiveSelfEntitlement(
   return { tier: user.tier as "free" | "pro", proExpiresAt: user.proExpiresAt ?? null, isPro: false };
 }
 
+/** Whether this server offers voice notes at all. Phase 1: off for everyone.
+ *  Published as features.voiceNotes by GET /api/server-info. Typed as boolean
+ *  (not the literal false) so callers do not narrow it away. */
+export const VOICE_NOTES_AVAILABLE: boolean = false;
+
 /**
  * Does the user have access to voice notes? Phase 1: always false — voice ships
  * disabled because the only grantor (a completed fiat payment) does not exist yet.
@@ -70,5 +75,5 @@ export function effectiveSelfEntitlement(
  * payment-derived `voiceUnlocked` entitlement, not Pro-ness. See spec §7.2 / §4a.
  */
 export function hasVoiceAccess(_user: Pick<User, "id">): boolean {
-  return false;
+  return VOICE_NOTES_AVAILABLE;
 }

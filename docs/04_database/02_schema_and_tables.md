@@ -367,12 +367,14 @@ Runtime settings an admin can change without a restart. One row per key.
 
 | Column | Type | Notes |
 |---|---|---|
-| `key` | text, PK | `join_policy` is the only key today |
-| `value` | jsonb | Validated by the key's Zod schema on every read and write (`shared/schema.ts#joinPolicySchema`) |
+| `key` | text, PK | `join_policy` (who may sign up) or `identity` (the server's public name and operator) |
+| `value` | jsonb | Validated by the key's Zod schema on every read and write (`shared/schema.ts#joinPolicySchema`, `#serverIdentitySchema`) |
 | `updated_at` | timestamp | |
 | `updated_by` | uuid, nullable | Admin's user id. No foreign key, so erasing an admin never blocks |
 
 A missing `join_policy` row means "use `INVITE_GATE_ENABLED`"; a row that fails validation means `code` (fails closed).
+
+A missing or unreadable `identity` row means "no name set": `GET /api/server-info` then shows the request's host name and no operator.
 
 ---
 

@@ -21,6 +21,7 @@ import {
 } from './inviteRequests';
 import { formatCode } from './inviteCodes';
 import { getJoinPolicy, setJoinPolicy } from './joinPolicy';
+import { getServerIdentity, setServerIdentity } from './serverInfo';
 import type { AdminAction } from '@shared/schema';
 import {
   insertTriviaQuestionSchema,
@@ -758,6 +759,41 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       }
       console.error('Update join policy error:', safeDbError(error));
       res.status(500).json({ message: 'Failed to save the joining rule' });
+    }
+  });
+
+  // ========== SERVER IDENTITY ==========
+
+  // The name and operator that GET /api/server-info shows to people before they join.
+  app.get('/api/admin/server-identity', requireAdmin, apiLimiter, async (_req, res) => {
+    try {
+      res.json(await getServerIdentity());
+    } catch (error) {
+      console.error('Get server identity error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to load the server details' });
+    }
+  });
+
+  app.put('/api/admin/server-identity', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const admin = (req as any).admin;
+      const identity = await setServerIdentity(req.body, admin.userId);
+      // The contact is often an email address; keep it out of the audit trail.
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'update_server_identity',
+        targetType: 'server_settings',
+        targetId: SETTINGS_AUDIT_TARGET_ID,
+        details: { name: identity.name, operatorName: identity.operatorName, hasContact: identity.operatorContact !== null },
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json(identity);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: 'Invalid server details', errors: error.issues });
+      }
+      console.error('Update server identity error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to save the server details' });
     }
   });
 

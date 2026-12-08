@@ -14,6 +14,7 @@ import BugReportsQueue from '../components/admin/BugReportsQueue';
 import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
 import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
 import JoiningSettings from '../components/admin/JoiningSettings';
+import ServerIdentitySettings from '../components/admin/ServerIdentitySettings';
 import { adminPanelUrl } from '@/lib/adminPanelPath';
 
 export default function AdminPanel() {
@@ -315,7 +316,10 @@ export default function AdminPanel() {
 
           <TabsContent value="joining">
             <Card className="p-6">
-              <JoiningSettings />
+              <div className="flex flex-col gap-6">
+                <ServerIdentitySettings />
+                <JoiningSettings />
+              </div>
             </Card>
           </TabsContent>
         </Tabs>
