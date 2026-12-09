@@ -31,6 +31,8 @@ import {
 } from '@shared/schema';
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
+import { registerAdminTwoStepRoutes, adminCookieOptions } from './adminTwoStepRoutes';
+import { twoStepKey, PENDING_SESSION_MS } from './adminTwoStep';
 
 /**
  * Register admin-only API routes
@@ -40,6 +42,9 @@ import { randomBytes } from 'crypto';
 export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== ADMIN AUTHENTICATION ROUTES ==========
 
+  // The second sign-in step (required for every admin): server/adminTwoStepRoutes.ts.
+  registerAdminTwoStepRoutes(app);
+
   // Admin login - NO authenticateSession middleware (this creates the session)
   app.post('/api/admin/auth/login', loginLimiter, async (req, res) => {
     try {
@@ -47,6 +52,13 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
 
       if (!email || !password) {
         return res.status(400).json({ message: 'Email and password are required' });
+      }
+
+      // Every admin needs the second step, and its secrets need the server key.
+      // Without a valid key (production), admin sign-in is off: fail closed.
+      if (!twoStepKey().key) {
+        console.error('Admin sign-in refused: ADMIN_TWO_STEP_KEY is not set or not valid.');
+        return res.status(503).json({ message: 'Admin sign-in is not available on this server right now.' });
       }
 
       // Get admin by email
@@ -120,36 +132,27 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         });
       }
 
-      // Reset failed login attempts on successful login
-      await storage.resetAdminFailedLoginAttempts(admin.id);
-      await storage.updateAdminLastLogin(admin.id);
-
-      // Create admin session (24 hours)
+      // The password is right, but sign-in is not finished: the session stays
+      // half-open (no second_step_at, 10 minutes) until the second step. The
+      // failed-attempt counter is cleared only then, so wrong codes and wrong
+      // passwords share the 5-attempt limit.
       const sessionToken = randomBytes(32).toString('hex');
-      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
-
       await storage.createAdminSession({
         adminId: admin.id,
         sessionToken,
-        expiresAt
+        expiresAt: new Date(Date.now() + PENDING_SESSION_MS),
       });
-
-      // Set httpOnly cookie
-      res.cookie('adminSessionToken', sessionToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production' || !!process.env.HTTPS_ENABLED,
-        sameSite: 'strict',
-        maxAge: 24 * 60 * 60 * 1000, // 24 hours
-      });
+      res.cookie('adminSessionToken', sessionToken, adminCookieOptions(PENDING_SESSION_MS));
 
       logSecurityEvent({
         event: SecurityEvent.SESSION_CREATED,
         ipAddress: (req as any).hashedIp,
-        additionalData: { adminId: admin.id, email: maskEmail(admin.email) }
+        additionalData: { adminId: admin.id, email: maskEmail(admin.email), secondStep: 'pending' }
       });
 
       res.json({
-        message: 'Login successful',
+        message: 'Password accepted',
+        step: admin.twoStepEnabledAt ? 'code' : 'setup',
         admin: {
           id: admin.id,
           email: admin.email,
@@ -203,6 +206,11 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
           sameSite: 'strict',
         });
         return res.json({ isAdmin: false });
+      }
+
+      // Password accepted, second step still to do: say which one.
+      if (!result.session.secondStepAt) {
+        return res.json({ isAdmin: false, pendingStep: result.admin.twoStepEnabledAt ? 'code' : 'setup' });
       }
 
       res.json({

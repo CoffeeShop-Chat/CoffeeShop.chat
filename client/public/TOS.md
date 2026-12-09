@@ -1,10 +1,10 @@
 # TERMS OF SERVICE — CoffeeShop.chat (Closed Beta)
 
-**Operator:** Coffeeshop Limited, a company registered in Bangladesh, operating
-"CoffeeShop.chat" (the "**Operator**", "**we**", "**us**"). Contact: support@coffeeshop.chat.
+**Operator:** CoffeeShop.chat, an independent project (not a company) (the "**Operator**",
+"**we**", "**us**"). Contact: support@coffeeshop.chat.
 
-**Effective Date:** 15 December 2026
-**Version:** Beta-1.2 (previous versions archived at /legal/archive)
+**Effective Date:** 30 December 2026
+**Version:** Beta-1.2.1 (previous versions archived at /legal/archive)
 
 These Terms govern your participation in the **closed beta** of the CoffeeShop.chat service (the
 "**Service**"). By accepting an invitation and using the Service you agree to these Terms, the

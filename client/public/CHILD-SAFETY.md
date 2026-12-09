@@ -1,8 +1,8 @@
 # Child Safety Policy — CoffeeShop.chat
 
-**Operator:** Coffeeshop Limited, a company registered in Bangladesh, operating CoffeeShop.chat
+**Operator:** CoffeeShop.chat, an independent project (not a company)
 **Child safety contact:** safety@coffeeshop.chat (reports reviewed within 24 hours)
-**Last updated:** 10 July 2026
+**Last updated:** 10 December 2026
 
 CoffeeShop.chat is an adults-only (18+) service. We maintain a **zero-tolerance policy toward
 child sexual abuse and exploitation (CSAE)** in any form. This policy states our published

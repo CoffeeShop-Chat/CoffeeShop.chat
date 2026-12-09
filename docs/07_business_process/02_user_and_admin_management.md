@@ -103,6 +103,16 @@ All admin passwords — whether set via the script or changed in-panel — must 
 
 Passwords are hashed with bcrypt at 12 salt rounds. Auto-generated passwords are 16 characters produced by `generateSecurePassword()` in `server/passwordUtils.ts`.
 
+### 3.1 Second sign-in step (required for every admin)
+
+After the password, every admin types a 6-digit code from an authenticator app (any free one: Google Authenticator, Microsoft Authenticator, 2FAS, Aegis, Passwords on iPhone). There is no way to turn it off.
+
+- **First sign-in:** the panel shows a QR code (or a key to type), asks for one code to check it works, then shows 10 backup codes once. Keep them away from the phone, for example in a password manager.
+- **Every sign-in:** password, then a code. A code works once. Five wrong codes or passwords in a row pause sign-in for 15 minutes.
+- **In the panel, Security** (header): how many backup codes are left, **Make new codes** (the old ones stop working) and **Move to a new phone**. Both ask for a code from the current app.
+- **Lost phone:** sign in with a backup code. With no backup codes left, someone with server access runs the reset ([Runbook RB-11](../05_operations/02_runbooks.md)).
+- A password reset does not remove the second step.
+
 ---
 
 ## 4. Admin Panel URL

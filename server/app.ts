@@ -9,6 +9,7 @@ import * as Sentry from "@sentry/node";
 import { registerRoutes } from "./routes";
 import { log } from "./vite";
 import { ipPseudonymizationMiddleware } from "./ipPseudonymization";
+import { appBuildHeader } from "./appBuild";
 
 // CORS configuration - only applied to API routes
 // Build allowed origins from environment variable with sensible defaults
@@ -77,6 +78,8 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
   // Hashes client IP addresses before they reach logging or other handlers
   // Must run early, after trust proxy is set
   app.use(ipPseudonymizationMiddleware);
+  // Names the web build being served on API replies, so stale admin pages reload (server/appBuild.ts).
+  app.use(appBuildHeader);
 
   // Enable gzip/brotli compression for all responses
   // This significantly reduces payload size (typically 70-90% for text assets)

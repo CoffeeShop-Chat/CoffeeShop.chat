@@ -139,8 +139,9 @@ chmod 600 .env.production
 # Generate secrets:
 openssl rand -hex 24   # -> POSTGRES_PASSWORD (use the SAME value inside DATABASE_URL)
 openssl rand -hex 32   # -> IP_HASH_SECRET
+openssl rand -hex 32   # -> ADMIN_TWO_STEP_KEY (admin second sign-in step; required)
 # Edit .env.production: set POSTGRES_PASSWORD, the matching password in DATABASE_URL,
-# IP_HASH_SECRET, ALLOWED_ORIGINS=https://coffeeshop.chat, CANONICAL_HOST=coffeeshop.chat
+# IP_HASH_SECRET, ADMIN_TWO_STEP_KEY, ALLOWED_ORIGINS=https://coffeeshop.chat, CANONICAL_HOST=coffeeshop.chat
 nano .env.production
 ```
 

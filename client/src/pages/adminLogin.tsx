@@ -6,6 +6,9 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2, AlertCircle, ArrowRight } from 'lucide-react';
 import { adminPanelUrl } from '@/lib/adminPanelPath';
+import SecondStep from '@/components/admin/twoStep/SecondStep';
+import type { SecondStep as Step, SignedInAdmin } from '@/lib/adminTwoStep';
+import { reloadIfUpdated } from '@/lib/appBuild';
 
 export default function AdminLogin() {
   const [, setLocation] = useLocation();
@@ -14,6 +17,26 @@ export default function AdminLogin() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(null);
+  // After the password: the second sign-in step (code or set-up), required for every admin.
+  const [step, setStep] = useState<Step | null>(null);
+
+  // A password already accepted in this browser (page reloaded mid-sign-in): carry on at the second step.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/admin/check-auth', { credentials: 'include' })
+      .then((r) => (reloadIfUpdated(r) ? null : r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (data.isAdmin) setLocation(adminPanelUrl());
+        else if (data.pendingStep === 'code' || data.pendingStep === 'setup') setStep(data.pendingStep);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [setLocation]);
+
+  const openPanel = (admin: SignedInAdmin | null) => {
+    setLocation(adminPanelUrl(admin?.mustChangePassword ? '?changePassword=required' : ''));
+  };
 
   // Add noindex meta tag to prevent search engine indexing
   useEffect(() => {
@@ -44,6 +67,11 @@ export default function AdminLogin() {
         body: JSON.stringify({ email, password }),
       });
 
+      // The server was updated since this page loaded: an old page cannot do the
+      // new sign-in. Reload; the password is already accepted, so the new page
+      // carries on at the second step.
+      if (reloadIfUpdated(response)) return;
+
       const data = await response.json();
 
       if (!response.ok) {
@@ -60,12 +88,9 @@ export default function AdminLogin() {
         return;
       }
 
-      // Check if password change is required
-      if (data.admin?.mustChangePassword) {
-        setLocation(adminPanelUrl('?changePassword=required'));
-      } else {
-        setLocation(adminPanelUrl());
-      }
+      // Password accepted: the second step comes next.
+      setPassword('');
+      setStep(data.step === 'code' ? 'code' : 'setup');
     } catch (err) {
       setError('Network error. Please try again.');
       console.error('Login error:', err);
@@ -86,6 +111,14 @@ export default function AdminLogin() {
           </div>
         </div>
 
+        {step ? (
+          <SecondStep
+            step={step}
+            email={email || undefined}
+            onDone={openPanel}
+            onBackToPassword={(message) => { setStep(null); setError(message ?? ''); }}
+          />
+        ) : (<>
         <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">—— staff entrance ——</div>
         <h1 className="mt-2 font-display text-4xl leading-none">Mind the room.</h1>
         <p className="mt-2.5 text-[15px] text-muted-foreground">
@@ -164,6 +197,7 @@ export default function AdminLogin() {
             Every action here is recorded with timestamp + IP-hash. All login attempts are logged and monitored.
           </span>
         </div>
+        </>)}
       </div>
     </div>
   );

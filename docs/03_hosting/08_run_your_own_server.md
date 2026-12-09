@@ -35,6 +35,7 @@ In `.env.production`, these are the settings that matter on a server of your own
 | `APP_URL` | `https://chat.example.org` — the base of every link in the emails your server sends |
 | `RESEND_API_KEY` + `FROM_EMAIL` | a sender you have verified with Resend. Without them no email goes out: no login links, no password reset, no emailed invitations |
 | `INVITE_GATE_ENABLED` | `true` if the server should start invitation-only. It only sets the first joining rule; step 4 replaces it |
+| `ADMIN_TWO_STEP_KEY` | `openssl rand -hex 32` — required: without it nobody can sign in to the admin panel |
 | `ADMIN_PANEL_PATH` | optional: an address of your own for the admin panel |
 
 In `deploy/Caddyfile`, replace the site address with your host name and the `email` in the global
@@ -59,7 +60,12 @@ docker compose -f docker-compose.prod.yml --env-file .env.production exec app \
   npx tsx scripts/createAdmin.ts --email you@example.org
 ```
 
-Roles, password rules and the panel's address are in
+At your first sign-in the panel asks you to set up the second sign-in step: scan a QR code with
+any authenticator app (Google Authenticator, Microsoft Authenticator, 2FAS, Aegis, Passwords on
+iPhone) and keep the 10 backup codes it shows. Every admin needs it; there is no switch to turn it
+off.
+
+Roles, password rules, the second step and the panel's address are in
 [User and Admin Management](../07_business_process/02_user_and_admin_management.md).
 
 ## 4. Say who you are, and who may join

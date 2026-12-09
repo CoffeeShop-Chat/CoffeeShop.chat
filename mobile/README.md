@@ -595,7 +595,7 @@ Verify (joining rules — nearby):
 
 Verify (Terms — live ToS + offline fallback):
 1. On `Terms`, confirm a brief loader is shown then the live document renders (`fetchTos()` hits
-   `GET /TOS.md`) — spot-check it contains `Version: Beta-1.2` (the hardcoded summary fallback
+   `GET /TOS.md`) — spot-check it contains `Version: Beta-1.2.1` (the hardcoded summary fallback
    below does not have a version string, so this line alone disambiguates which one rendered).
 2. Reproduce the offline/fallback path: reach `Terms` (past invite validation, which needs the
    network), then make `GET /TOS.md` fail — either toggle emulator airplane mode

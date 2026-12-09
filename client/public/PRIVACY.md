@@ -1,10 +1,10 @@
 # Privacy Policy — CoffeeShop.chat (Closed Beta)
 
-**Data Controller:** Coffeeshop Limited, a company registered in Bangladesh, operating
-the CoffeeShop.chat service ("**the Operator**").
+**Data Controller:** the individual who runs CoffeeShop.chat, an independent project (not a
+company) ("**the Operator**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 1 December 2026, effective 15 December 2026. Versions: /legal/archive.
+**Last updated:** 10 December 2026, effective 30 December 2026. Versions: /legal/archive.
 
 This policy explains what personal data the closed beta of CoffeeShop.chat collects, why, and
 your rights. It is written to comply with the **Personal Data Protection Ordinance, 2025 of

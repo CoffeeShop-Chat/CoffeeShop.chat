@@ -9,8 +9,10 @@ Env:
   SEED_TOKEN  a valid seeded session token (sessionToken cookie)
   USER_JSON   the user object (from /api/users/me) for localStorage['user']
   ADMIN_EMAIL / ADMIN_PASS   admin panel creds
+  ADMIN_TOTP_SECRET          the admin's second-step key, once it is set up (an admin
+                             without one is set up here and the key printed once)
 """
-import os, json, sys
+import os, json, sys, hmac, hashlib, struct, time, base64
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("BASE", "http://localhost:5001")
@@ -24,6 +26,13 @@ os.makedirs(OUT, exist_ok=True)
 
 host = BASE.split("//", 1)[1].split(":")[0]
 port = int(BASE.rsplit(":", 1)[1]) if ":" in BASE.split("//", 1)[1] else 80
+
+def totp(secret):
+    # RFC 6238, as the admin panel's second sign-in step expects.
+    key = base64.b32decode(secret.replace(" ", "").upper() + "=" * (-len(secret.replace(" ", "")) % 8))
+    digest = hmac.new(key, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    return "%06d" % ((struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000)
 
 results = []
 def check(name, page, extra_ok=True):
@@ -78,6 +87,24 @@ with sync_playwright() as p:
         apage.fill("input[type=email], input[name=email]", ADMIN_EMAIL)
         apage.fill("input[type=password], input[name=password]", ADMIN_PASS)
         apage.click("button[type=submit], button:has-text('Login'), button:has-text('Sign in')")
+        apage.wait_for_timeout(3000)
+        # The second sign-in step: set it up (reading the key off the page), or type a code.
+        if apage.locator("[data-testid=text-two-step-key]").count():
+            apage.wait_for_function("document.querySelector('[data-testid=text-two-step-key]').textContent.trim().length > 20")
+            secret = apage.inner_text("[data-testid=text-two-step-key]").replace(" ", "")
+            apage.screenshot(path=f"{OUT}/05b-admin-two-step-setup.png", full_page=True)
+            apage.click("[data-testid=button-added-it]")
+            apage.keyboard.type(totp(secret))
+            apage.wait_for_selector("[data-testid=list-backup-codes]")
+            apage.screenshot(path=f"{OUT}/05c-admin-backup-codes.png", full_page=True)
+            apage.click("[data-testid=checkbox-codes-saved]")
+            apage.click("[data-testid=button-finish-setup]")
+            print(f"   set up two-step sign-in; next runs need ADMIN_TOTP_SECRET={secret}")
+        elif apage.locator("[data-testid=button-verify-code]").count():
+            secret = os.environ.get("ADMIN_TOTP_SECRET")
+            if not secret:
+                raise RuntimeError("the admin needs ADMIN_TOTP_SECRET for the second sign-in step")
+            apage.keyboard.type(totp(secret))
         apage.wait_for_timeout(3000)
         apage.screenshot(path=f"{OUT}/06-admin-panel.png", full_page=True)
         url_ok = "/login" not in apage.url

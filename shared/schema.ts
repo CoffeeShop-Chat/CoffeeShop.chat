@@ -327,6 +327,12 @@ export const admins = pgTable("admins", {
   lastLogin: timestamp("last_login"),
   createdAt: timestamp("created_at").defaultNow(),
   createdBy: uuid("created_by").references(() => users.id),
+  // Second sign-in step (TOTP). Secrets are AES-256-GCM with ADMIN_TWO_STEP_KEY,
+  // never plain text. See server/adminTwoStep.ts.
+  twoStepSecret: text("two_step_secret"),
+  twoStepPendingSecret: text("two_step_pending_secret"), // during set-up or a move to a new phone
+  twoStepEnabledAt: timestamp("two_step_enabled_at"),
+  twoStepLastStep: integer("two_step_last_step"), // last 30-second step accepted: a code works once
 }, (table) => [
   index("admins_user_id_idx").on(table.userId),
   index("admins_role_idx").on(table.role),
@@ -370,10 +376,23 @@ export const adminSessions = pgTable("admin_sessions", {
   sessionToken: text("session_token").notNull().unique(),
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // Null until the second sign-in step is done: requireAdmin refuses such a session.
+  secondStepAt: timestamp("second_step_at"),
 }, (table) => [
   index("admin_sessions_admin_id_idx").on(table.adminId),
   index("admin_sessions_session_token_idx").on(table.sessionToken),
   index("admin_sessions_expires_at_idx").on(table.expiresAt),
+]);
+
+// Admin backup codes for the second sign-in step: HMAC-SHA-256 with ADMIN_TWO_STEP_KEY, each usable once.
+export const adminBackupCodes = pgTable("admin_backup_codes", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  adminId: uuid("admin_id").notNull().references(() => admins.id, { onDelete: "cascade" }),
+  codeHash: text("code_hash").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("admin_backup_codes_admin_id_idx").on(table.adminId),
 ]);
 
 // Admin password reset tokens

@@ -23,6 +23,7 @@ This roadmap is derived from `ACTION_PLAN.md` (generated 2025-11-25, quality sco
 | CSP `unsafe-inline` production hardening | Planned | Tightening the production CSP to drop `unsafe-inline` was deferred from the Tier-1 remediation |
 | All critical/high dependency CVEs cleared | Done | Including the drizzle-orm SQL-injection fix; `npm audit --audit-level=high` is enforced in CI |
 | Password-reset session invalidation | Done | A successful password reset invalidates the user's existing sessions |
+| Admin second sign-in step (TOTP) | Done (2026-12-10) | Required for every admin: authenticator-app code or single-use backup code after the password; secrets encrypted with `ADMIN_TWO_STEP_KEY`; Security dialog; `scripts/resetAdminTwoStep.ts`. Also fixed: the panel's Logout sent no CSRF token, so it never ended the session. Design: `docs/superpowers/specs/2026-12-10-admin-two-step-signin-design.md` |
 | `sanitizeText` input hardening | Done | Hardened input sanitization in `server/security.ts` |
 | HSTS (1-year max-age, includeSubDomains, preload) | Done | Configured in `helmet()` call in `server/index.ts` |
 | CSRF protection | Done | `csrfProtection` and `generateCsrfToken` in `server/security.ts`; tokens persisted in `csrfTokens` table |

@@ -69,6 +69,12 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
     return res.status(401).json({ message: 'Invalid or expired admin session' });
   }
 
+  // Password accepted but the second sign-in step not done yet: nothing in the
+  // panel opens with the password alone. See server/adminTwoStepRoutes.ts.
+  if (!result.session.secondStepAt) {
+    return res.status(401).json({ message: 'Finish signing in first.', code: 'SECOND_STEP_REQUIRED' });
+  }
+
   // Attach admin info to request
   req.admin = {
     id: result.admin.id,

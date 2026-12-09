@@ -349,15 +349,25 @@ The device registers its App Attest key once before it can produce per-duel asse
 
 ### Admin endpoints (`/api/admin/*`)
 
-All admin endpoints require the `adminSessionToken` httpOnly cookie (set after `POST /api/admin/auth/login`).
+In production every `/api` reply carries `X-App-Build` (the built page's main script, `server/appBuild.ts`). The admin sign-in page and panel compare it with the build they are running and reload once when it differs, so an admin tab left open across a deploy does not keep an outdated sign-in (`client/src/lib/appBuild.ts`).
+
+All admin endpoints require the `adminSessionToken` httpOnly cookie **of a finished sign-in**: `POST /api/admin/auth/login` (password) only opens a half-open session (10 minutes) that `requireAdmin` refuses with `401` and `code: "SECOND_STEP_REQUIRED"` until the second step is done. Every admin must use the second step (TOTP authenticator app or a single-use backup code); see [Security Baseline §2](../08_security/01_security_baseline.md).
 
 **Authentication**
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/admin/auth/login` | Admin login. Rate limited. Sets `adminSessionToken` cookie. |
+| `POST` | `/api/admin/auth/login` | Admin password. Rate limited (`loginLimiter`). Sets a half-open `adminSessionToken` cookie (10 min) and answers `step: "code"` or `step: "setup"`. `503` when `ADMIN_TWO_STEP_KEY` is missing or invalid in production. |
+| `POST` | `/api/admin/auth/two-step/verify` | Finish sign-in with `{ code }` (6 digits from the app) or `{ backupCode }`. Half-open session; `loginLimiter`. Wrong → `401` with `attemptsRemaining`; the fifth wrong code or password → `403` with `lockedUntil` (15 min). Success → full 24-hour session, `backupCodesLeft`. |
+| `POST` | `/api/admin/auth/two-step/setup` | First sign-in only: makes a new secret (kept pending) and returns `{ secret, otpauthUrl, qrSvg }`. `409` once set up. |
+| `POST` | `/api/admin/auth/two-step/setup/confirm` | `{ code }` from the new app switches the step on, finishes the sign-in and returns the 10 `backupCodes` (shown once). |
+| `POST` | `/api/admin/auth/two-step/cancel` | Throws the half-open session away ("Back to sign in"). |
 | `POST` | `/api/admin/auth/logout` | Admin logout. CSRF required. |
-| `GET` | `/api/admin/check-auth` | Check if current admin session is valid. |
+| `GET` | `/api/admin/check-auth` | `{ isAdmin: true, admin }` for a finished sign-in; `{ isAdmin: false, pendingStep: "code" \| "setup" }` while only the password is done. |
+| `GET` | `/api/admin/two-step` | `{ enabledAt, backupCodesLeft }` for the Security dialog. |
+| `POST` | `/api/admin/two-step/backup-codes` | `{ code }` from the current app → 10 new `backupCodes`; the old ones stop working. CSRF + `loginLimiter`. |
+| `POST` | `/api/admin/two-step/move` | `{ code }` from the current app → a new pending secret `{ secret, otpauthUrl, qrSvg }` for a new phone. CSRF + `loginLimiter`. |
+| `POST` | `/api/admin/two-step/move/confirm` | `{ code }` from the new app makes it the admin's secret; the old app stops working. Backup codes are kept. CSRF + `loginLimiter`. |
 | `GET` | `/api/admin/csrf-token` | Get a CSRF token for the admin session. |
 | `POST` | `/api/admin/auth/change-password` | Change admin password. CSRF required. |
 | `POST` | `/api/admin/auth/request-reset` | Request admin password reset email. Rate limited. |

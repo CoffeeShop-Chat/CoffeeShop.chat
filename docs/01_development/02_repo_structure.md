@@ -49,6 +49,9 @@ client/
                            #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
                            #     approve/deny/delete actions), wired in pages/admin.tsx
                            #   admin/JoiningSettings.tsx — admin "Joining" tab: rule, venue name, location, radius
+                           #   admin/twoStep/ — the admin second sign-in step: SecondStep.tsx (code / backup code /
+                           #     three set-up screens, shown by pages/adminLogin.tsx after the password),
+                           #     SecurityDialog.tsx (header "Security": backup codes, new phone), CodeInput.tsx
                            #   admin/ServerIdentitySettings.tsx — "Server" block above the Joining form: name, operator, contact
                            #   onboarding/InviteCard.tsx — invite-code input + validate + "Request an invitation" branch
                            #     (email + optional message + 18+ attestation, posts to POST /api/invite/request); the
@@ -96,7 +99,12 @@ server/
 ├── instrument.ts         # Sentry init (env-gated by SENTRY_DSN); imported first by index.ts
 ├── routes.ts             # ~60 REST endpoints + /ws WebSocket handler
 ├── adminRoutes.ts        # Admin-only REST endpoints (reports, users, content, trivia)
-├── adminAuth.ts          # requireAdmin middleware (admin session validation)
+├── adminAuth.ts          # requireAdmin middleware (admin session validation; refuses a session without the second step)
+├── appBuild.ts           # X-App-Build on API replies: the built page's main script, so admin tabs open across a deploy reload
+├── adminTwoStep.ts       # Admin second sign-in step: pending/confirmed secrets, codes used once, backup codes, finishSession, resetAdminTwoStep
+├── adminTwoStepRoutes.ts # Its routes: /api/admin/auth/two-step/* (half-open session) and /api/admin/two-step/* (signed in, CSRF)
+├── adminTwoStepSecrets.ts # ADMIN_TWO_STEP_KEY: AES-256-GCM for secrets, HMAC for backup codes, the startup line
+├── totp.ts               # Pure TOTP (RFC 6238) + base32 + otpauth:// link
 ├── storage.ts            # DatabaseStorage class — all data-access logic via Drizzle ORM
 ├── db.ts                 # Database connection (auto-detects Neon vs standard pg)
 ├── security.ts           # Rate limiters, CSRF, sanitization, IP helpers, ban check
@@ -300,6 +308,7 @@ Standalone Node/TypeScript utility scripts (run with `tsx`) plus operational she
 | `scripts/migrateToProxyUrls.ts` | Migrates avatar URLs to the `/api/avatars/` proxy format |
 | `scripts/seedMockUsers.ts` | Creates mock users for local development |
 | `scripts/createAdmin.ts` | Creates the first admin user in the database |
+| `scripts/resetAdminTwoStep.ts` | `--email …`: clears an admin's second sign-in step (lost phone, no backup codes) and signs them out; audit-logged |
 | `scripts/setup-test-db.sh` | Provisions the dedicated `geowhisper_test` database used by the test suite |
 | `scripts/e2e/run.sh` | Live end-to-end feature-test orchestrator: boots the app against the test DB, seeds 50 users + 1 admin + 2 moderators, runs the harness, tears down |
 | `scripts/e2e/featureTest.ts` | The harness — drives every feature group over real HTTP + WebSocket + CSRF and writes `scripts/e2e/REPORT.md` |

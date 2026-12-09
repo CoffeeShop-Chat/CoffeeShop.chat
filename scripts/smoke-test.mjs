@@ -4,6 +4,8 @@
  * two registered seeded users (friends), plus admin + moderator. Prints a
  * PASS/FAIL table. Reads fixtures from env (see scripts/smoke-test.sh).
  */
+import { createHmac } from 'node:crypto';
+
 const BASE = process.env.BASE || 'http://localhost:5001';
 const REG1 = { id: process.env.REG1_ID, token: process.env.REG1_TOKEN }; // QuietPenguin (registered)
 const REG2 = { id: process.env.REG2_ID, token: process.env.REG2_TOKEN }; // MossyOwl (registered)
@@ -18,6 +20,41 @@ function record(area, name, ok, detail) {
   console.log(`[${tag}] ${area} :: ${name}${detail ? '  — ' + detail : ''}`);
 }
 const ok = (status, expected = [200, 201]) => expected.includes(status);
+
+// The admin second sign-in step (TOTP, RFC 6238). An admin who has not set it up
+// is set up here and the key printed once (dev-only test admins); after that the
+// run needs it in ADMIN_TOTP_SECRET / MOD_TOTP_SECRET.
+function base32Decode(text) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0, value = 0; const out = [];
+  for (const ch of text.toUpperCase().replace(/[\s=-]/g, '')) {
+    value = (value << 5) | alphabet.indexOf(ch); bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function totp(secret, step = Math.floor(Date.now() / 30000)) {
+  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(step));
+  const h = createHmac('sha1', base32Decode(secret)).update(counter).digest();
+  const o = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0');
+}
+/** Password, then the second step. Returns the admin cookie, or undefined. */
+async function adminSignIn(creds, secretEnv) {
+  const login = await req('POST', '/api/admin/auth/login', { body: creds });
+  const cookie = login.setCookies.find((c) => c.startsWith('adminSessionToken='))?.split(';')[0];
+  if (!ok(login.status) || !cookie) return { login };
+  if (login.json?.step === 'setup') {
+    const setup = await req('POST', '/api/admin/auth/two-step/setup', { cookie, body: {} });
+    const confirm = await req('POST', '/api/admin/auth/two-step/setup/confirm', { cookie, body: { code: totp(setup.json?.secret || '') } });
+    if (ok(confirm.status)) console.log(`   (set up two-step sign-in for ${creds.email}; next runs need ${secretEnv}=${setup.json.secret})`);
+    return { login, cookie: ok(confirm.status) ? cookie : undefined };
+  }
+  const secret = process.env[secretEnv];
+  if (!secret) { console.log(`   (${creds.email} needs ${secretEnv} for its second sign-in step)`); return { login }; }
+  const verify = await req('POST', '/api/admin/auth/two-step/verify', { cookie, body: { code: totp(secret) } });
+  return { login, cookie: ok(verify.status) ? cookie : undefined };
+}
 
 async function req(method, path, { token, csrf, body, cookie } = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -181,8 +218,7 @@ async function main() {
   record('beans', 'POST /api/me/pro/redeem (broke→402)', redeem.status === 402, `HTTP ${redeem.status} (expect 402)`);
 
   // ---------- ADMIN (super_admin) ----------
-  const adminLogin = await req('POST', '/api/admin/auth/login', { body: ADMIN });
-  const adminCookie = adminLogin.setCookies.find((c) => c.startsWith('adminSessionToken='))?.split(';')[0];
+  const { login: adminLogin, cookie: adminCookie } = await adminSignIn(ADMIN, 'ADMIN_TOTP_SECRET');
   record('admin', 'POST /api/admin/auth/login (super)', ok(adminLogin.status) && !!adminCookie, `HTTP ${adminLogin.status}`);
 
   const adminCsrfR = await req('GET', '/api/admin/csrf-token', { cookie: adminCookie });
@@ -199,8 +235,7 @@ async function main() {
   record('admin', 'DELETE /api/admin/users/:id/pro (revoke)', ok(revoke.status, [200, 201, 204]), `HTTP ${revoke.status}`);
 
   // ---------- MODERATOR (role separation) ----------
-  const modLogin = await req('POST', '/api/admin/auth/login', { body: MOD });
-  const modCookie = modLogin.setCookies.find((c) => c.startsWith('adminSessionToken='))?.split(';')[0];
+  const { login: modLogin, cookie: modCookie } = await adminSignIn(MOD, 'MOD_TOTP_SECRET');
   record('moderator', 'POST /api/admin/auth/login (mod)', ok(modLogin.status) && !!modCookie, `HTTP ${modLogin.status}`);
 
   const modCsrfR = await req('GET', '/api/admin/csrf-token', { cookie: modCookie });

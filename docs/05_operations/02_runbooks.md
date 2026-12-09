@@ -191,3 +191,24 @@ Full procedure, off-machine location, rotation, and the periodic restore drill a
 3. **"Not emailed" path**: after approving, check the row's `emailSent` flag in the queue. `emailSent: false` means Resend is unconfigured (`RESEND_API_KEY` unset) or the send failed — the approval still happened and the code is shown in the row (`XXXX-XXXX` format). Copy it and deliver it to the requester manually (e.g. by replying to whatever channel they used to reach you). The approval is **not** rolled back on a failed send, so don't re-approve — just resend the same code shown in the panel. Approved rows also show a `codeStatus` marker: `code used` means the requester already signed up with it; `code REVOKED` means it was revoked via the CLI — never hand out a used or revoked code.
 4. **Periodic purge of denied rows** (manual, no scheduled sweep — unlike the 90-day report-evidence job): `denied` rows hold a requester's email indefinitely until deleted. Periodically review the `Denied` tab and delete rows for requests you don't expect to revisit, via the row's **Delete** action (`DELETE /api/admin/invite-requests/:id`). Deleting also frees the email for a fresh re-application. See [Privacy and GDPR §11](../08_security/04_privacy_and_gdpr.md) for the retention rationale.
 5. Deleting a row never revokes an already-minted code — code revocation stays a separate, deliberate action via `scripts/mintInviteCodes.ts --revoke <CODE>` (see the Development Commands section of `CLAUDE.md`).
+
+---
+
+## RB-11: An Admin Lost Their Phone
+
+**When to use:** an admin cannot produce a code from their authenticator app.
+
+1. **They still have a backup code:** they sign in with it ("Use a backup code instead"). Moving to a new phone in **Security** needs a code from the old app, so if the old phone is gone for good, continue with step 2 to set the step up afresh.
+2. **No app and no backup codes:** on the server, inside the app container (whoever can run this can already read the database):
+
+   ```bash
+   cd /opt/geowhisper
+   docker compose -f docker-compose.prod.yml --env-file .env.production exec app \
+     npx tsx scripts/resetAdminTwoStep.ts --email <their admin email>
+   ```
+
+   This clears their secret and backup codes, ends all their admin sessions and writes `reset_two_step` to the admin audit log. At their next sign-in (password) they set the step up again and get new backup codes.
+3. Confirm who is asking before you reset: the reset is the only thing standing between a stolen password and the panel.
+
+**If `ADMIN_TWO_STEP_KEY` itself is lost or changed:** every stored secret becomes unreadable, so no admin can finish signing in. Set a new key (`openssl rand -hex 32`), restart (RB-01), and run the reset for each admin.
+

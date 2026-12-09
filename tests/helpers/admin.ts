@@ -23,6 +23,8 @@ export async function seedAdminSession() {
     adminId: admin.id,
     sessionToken,
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    // A finished sign-in (password and second step), as the panel requires.
+    secondStepAt: new Date(),
   });
   return { admin, adminCookie: `adminSessionToken=${sessionToken}` };
 }

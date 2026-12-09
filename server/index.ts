@@ -117,6 +117,8 @@ try {
   const { signupLimitStartupLine } = await import("./security");
   log(signupLimitStartupLine());
   log(adminPanelStartupLine());
+  const { resolveTwoStepKey, twoStepStartupLine } = await import("./adminTwoStepSecrets");
+  log(twoStepStartupLine(resolveTwoStepKey(process.env).status));
 
   // importantly only setup vite in development and after
   // setting up all the other routes so the catch-all route
@@ -138,6 +140,9 @@ try {
     }
 
     log(`Serving static files from: ${distPath}`);
+    // Tell pages which build is current (X-App-Build), so an old admin tab reloads.
+    const { buildIdFromIndexHtml, setAppBuild } = await import("./appBuild");
+    setAppBuild(buildIdFromIndexHtml(fs.readFileSync(path.resolve(distPath, "index.html"), "utf8")));
 
     // Add cache headers for static assets before serving
     app.use((req, res, next) => {

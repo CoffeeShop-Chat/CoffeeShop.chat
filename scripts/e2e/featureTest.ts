@@ -16,6 +16,7 @@ import { Pool } from 'pg';
 import { randomUUID, createHash } from 'crypto';
 import WebSocket from 'ws';
 import { hashPassword } from '../../server/passwordUtils';
+import { timeStep, totpCode } from '../../server/totp';
 
 const DB_URL = process.env.TEST_DATABASE_URL!;
 const BASE = process.env.E2E_BASE_URL || 'http://127.0.0.1:5099';
@@ -627,6 +628,17 @@ async function run() {
       const cookie = r.setCookie.find((c) => c.startsWith('adminSessionToken='));
       assert(cookie, 'no adminSessionToken cookie');
       const token = cookie!.split(';')[0].split('=')[1];
+      // The password alone opens a half-open session; seeded admins set up the
+      // second step here, reading the code from the secret the server returns.
+      eq(r.data?.step, 'setup', 'second step');
+      const blocked = await api('GET', '/api/admin/csrf-token', { adminCookie: token });
+      eq(blocked.status, 401, 'csrf before the second step');
+      const setup = await api('POST', '/api/admin/auth/two-step/setup', { adminCookie: token, body: {} });
+      eq(setup.status, 200, 'two-step setup');
+      const confirm = await api('POST', '/api/admin/auth/two-step/setup/confirm', {
+        adminCookie: token, body: { code: totpCode(setup.data.secret, timeStep(Date.now())) },
+      });
+      eq(confirm.status, 200, `two-step confirm: ${JSON.stringify(confirm.data)}`);
       const csrfRes = await api('GET', '/api/admin/csrf-token', { adminCookie: token });
       eq(csrfRes.status, 200, 'admin csrf status');
       assert(csrfRes.data?.token, 'no admin csrf token');

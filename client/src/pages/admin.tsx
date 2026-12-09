@@ -3,19 +3,21 @@ import { useLocation } from 'wouter';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
-import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail, DoorOpen } from 'lucide-react';
-import { setAdminCsrfTokenGetter, setAdminCsrfTokenRefresher } from '../lib/queryClient';
+import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail, DoorOpen, ShieldCheck } from 'lucide-react';
+import { apiRequest, setAdminCsrfTokenGetter, setAdminCsrfTokenRefresher } from '../lib/queryClient';
 import ReportQueue from '../components/admin/ReportQueue';
 import UserManagement from '../components/admin/UserManagement';
 import PostModeration from '../components/admin/PostModeration';
 import PostReportsQueue from '../components/admin/PostReportsQueue';
 import ChangePasswordModal from '../components/admin/ChangePasswordModal';
+import SecurityDialog from '../components/admin/twoStep/SecurityDialog';
 import BugReportsQueue from '../components/admin/BugReportsQueue';
 import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
 import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
 import JoiningSettings from '../components/admin/JoiningSettings';
 import ServerIdentitySettings from '../components/admin/ServerIdentitySettings';
 import { adminPanelUrl } from '@/lib/adminPanelPath';
+import { reloadIfUpdated } from '@/lib/appBuild';
 
 export default function AdminPanel() {
   const [location, setLocation] = useLocation();
@@ -24,6 +26,7 @@ export default function AdminPanel() {
   const [adminRole, setAdminRole] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showSecurity, setShowSecurity] = useState(false);
   const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
 
@@ -121,6 +124,9 @@ export default function AdminPanel() {
         credentials: 'include',
       });
 
+      // An admin tab left open across an update reloads to get the new page.
+      if (reloadIfUpdated(response)) return;
+
       if (!response.ok) {
         setLocation(adminPanelUrl('/login'));
         return;
@@ -152,10 +158,9 @@ export default function AdminPanel() {
 
   async function handleLogout() {
     try {
-      await fetch('/api/admin/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
+      // Through apiRequest: the route needs the admin CSRF token (a bare fetch got 403
+      // and left the session open).
+      await apiRequest('POST', '/api/admin/auth/logout');
     } catch (error) {
       console.error('Logout error:', error);
     } finally {
@@ -209,7 +214,16 @@ export default function AdminPanel() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowSecurity(true)}
+                data-testid="button-security"
+              >
+                <ShieldCheck className="w-4 h-4 mr-2" />
+                Security
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -226,6 +240,8 @@ export default function AdminPanel() {
           </div>
         </div>
       </div>
+
+      <SecurityDialog open={showSecurity} onClose={() => setShowSecurity(false)} email={adminEmail} />
 
       {/* Change Password Modal */}
       <ChangePasswordModal
