@@ -102,8 +102,8 @@ android {
         applicationId "com.coffeeshopmobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.5"
+        versionCode 7
+        versionName "1.6"
         buildConfigField "long", "PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER", "${project.properties['PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER'] ?: 0}L"
     }
     signingConfigs {
