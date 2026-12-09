@@ -319,7 +319,8 @@ Vitest test suite. Integration tests import the Express app via `server/app.ts`'
 tests/
 ├── unit/            # Unit tests
 ├── integration/     # Route/integration tests against the test DB
-└── helpers/         # Shared test helpers (resetDb, app/request setup)
+├── helpers/         # Shared test helpers (resetDb, app/request setup)
+└── setup/           # Loaded before every test file (vitest setupFiles): supertest listens on 127.0.0.1 only
 ```
 
 Coverage spans the anonymous-session lifecycle, CSRF enforcement, authorization/sanitization of `/api/users/:id`, password-reset session invalidation, GDPR export/erasure, and the request-id + `/api/health` plumbing. Run with `npm test` (or `npm run test:watch`).

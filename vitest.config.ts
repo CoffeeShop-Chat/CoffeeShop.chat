@@ -23,6 +23,8 @@ export default defineConfig({
     // Pass test env explicitly so it reaches Vitest worker processes.
     env: { NODE_ENV: "test", ...testEnv },
     include: ["tests/**/*.test.ts"],
+    // Makes supertest's throwaway servers listen on 127.0.0.1 only (see the file for why).
+    setupFiles: ["tests/setup/supertestLoopback.ts"],
     // Integration tests share one Postgres; run files serially to avoid cross-file truncation races.
     fileParallelism: false,
     hookTimeout: 30000,

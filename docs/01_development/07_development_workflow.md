@@ -88,6 +88,11 @@ npm run test:watch         # watch mode
 
 Tests are written with [Vitest](https://vitest.dev) + supertest (config in `vitest.config.ts`) and live in `tests/` (unit, integration, helpers). Integration tests import the Express app via the `createApp()` factory in `server/app.ts`, so routes are exercised against a real database — the dedicated `geowhisper_test` DB, never your dev database. A guarded `resetDb()` helper refuses to run unless it is pointed at the test DB.
 
+Two guards keep the suite from failing at random (both found on 2026-12-09; before them a random test failed in roughly one local run in three, and about one CI run in fifty):
+
+- **`resetDb()` runs its `TRUNCATE` again after a deadlock.** Some routes start work they do not wait for — the DuelBot's turn after `POST /api/duels` is the known one. That work can still be inside a transaction when the next test empties the tables, and the two can deadlock (Postgres error `40P01`). When the `TRUNCATE` is the side Postgres aborts, `resetDb()` repeats it, up to five times. Pinned by `tests/integration/resetDbDeadlock.test.ts`, which builds the deadlock on purpose. The left-over work itself is not stopped: a "DuelBot turn failed: Duel not found" line in test output is expected.
+- **supertest's throwaway servers listen on `127.0.0.1` only** (`tests/setup/supertestLoopback.ts`, loaded through `setupFiles` in `vitest.config.ts`). By itself supertest listens on every address with a port the system picks and then calls `127.0.0.1:<port>`; macOS will pick a port that another program on the machine already holds on `127.0.0.1` alone (an editor helper, a VPN client, a debugger), and that program answers the request instead of the app — a `401` or `404` from nowhere. The setup file relies on how Node resolves the host passed to `listen()`; if a Node upgrade changes that, every supertest request fails at once with a message naming the file. Pinned by `tests/unit/supertestLoopback.test.ts`.
+
 The suite (~23 tests) covers the anonymous-session lifecycle, CSRF enforcement, authorization/sanitization of `/api/users/:id`, password-reset session invalidation, GDPR export/erasure, and the request-id + `/api/health` plumbing.
 
 ### Live end-to-end feature harness

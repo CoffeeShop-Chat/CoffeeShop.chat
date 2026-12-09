@@ -24,7 +24,24 @@ export async function resetDb(): Promise<void> {
   )) as { rows: Array<{ tablename: string }> };
   const tables = rows.map((r) => `"${r.tablename}"`);
   if (tables.length === 0) return;
-  await pool.query(`TRUNCATE TABLE ${tables.join(", ")} RESTART IDENTITY CASCADE`);
+  // Some routes start work they do not wait for (the DuelBot's turn after
+  // POST /api/duels). If that work is inside a transaction when this runs, the
+  // two can deadlock: TRUNCATE takes its locks table by table. Postgres aborts
+  // one side with 40P01; when it picks this statement, run it again — by then
+  // the other side has its locks and finishes first. Without this the test
+  // after such a route failed about once in fifty CI runs.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await pool.query(`TRUNCATE TABLE ${tables.join(", ")} RESTART IDENTITY CASCADE`);
+      return;
+    } catch (error) {
+      const deadlock = (error as { code?: string } | null)?.code === PG_DEADLOCK_DETECTED;
+      if (!deadlock || attempt >= MAX_TRUNCATE_ATTEMPTS) throw error;
+    }
+  }
 }
+
+const PG_DEADLOCK_DETECTED = "40P01";
+const MAX_TRUNCATE_ATTEMPTS = 5;
 
 export { pool, db };
