@@ -38,6 +38,7 @@ import {InviteScreen} from './InviteScreen';
 
 const cafe = (rule: 'nearby' | 'nearby_or_code') => ({rule, venueName: 'Riverside Café', radiusMeters: 500});
 
+const mounted: renderer.ReactTestRenderer[] = [];
 const mount = async (policy: object) => {
   mockPolicyCached.mockResolvedValue(policy);
   let tree!: renderer.ReactTestRenderer;
@@ -48,8 +49,18 @@ const mount = async (policy: object) => {
       </PaperProvider>,
     );
   });
+  mounted.push(tree);
   return tree;
 };
+// Unmount after every test. Paper's TextInput keeps a timer running; left
+// mounted, it fires after Jest has torn this file's environment down and the
+// resulting error lands in whichever suite the worker runs next — a different
+// suite failed at random on most full runs.
+afterEach(async () => {
+  for (const tree of mounted.splice(0)) {
+    await act(async () => tree.unmount());
+  }
+});
 const has = (tree: renderer.ReactTestRenderer, testID: string) =>
   tree.root.findAll(n => n.props.testID === testID).length > 0;
 const press = async (tree: renderer.ReactTestRenderer, testID: string) => {

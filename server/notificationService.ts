@@ -1,8 +1,10 @@
 import admin from 'firebase-admin';
+import { readFileSync } from 'fs';
 import { db } from './db';
 import { deviceTokens } from '../shared/schema';
 import { eq, and } from 'drizzle-orm';
 import { appLogger as logger } from './logger';
+import { resolveFirebaseCredentials } from './firebaseCredentials';
 
 // Initialize Firebase Admin SDK
 // The service account key should be stored in environment variable or secure file
@@ -14,32 +16,34 @@ export function initializeFirebase() {
   }
 
   try {
-    // Check if Firebase credentials are available
-    const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
-    const projectId = process.env.FIREBASE_PROJECT_ID;
+    const credentials = resolveFirebaseCredentials(process.env, (path) => readFileSync(path, 'utf8'));
 
-    if (serviceAccountPath) {
-      // Initialize with service account file
-      const serviceAccount = require(serviceAccountPath);
+    if (credentials.kind === 'service_account') {
       admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-        projectId: projectId || serviceAccount.project_id,
+        // cert() accepts the key file's own snake_case fields at runtime.
+        credential: admin.credential.cert(credentials.serviceAccount as admin.ServiceAccount),
+        projectId: credentials.projectId,
       });
       firebaseInitialized = true;
-      logger.info('Firebase Admin SDK initialized with service account file');
-    } else if (projectId) {
-      // Initialize with Application Default Credentials (for deployed environments)
+      logger.info(
+        credentials.source === 'json'
+          ? 'Firebase Admin SDK initialized with the service account in FIREBASE_SERVICE_ACCOUNT_JSON'
+          : 'Firebase Admin SDK initialized with service account file',
+      );
+    } else if (credentials.kind === 'default_credentials') {
+      // Application Default Credentials (only available on Google infrastructure)
       admin.initializeApp({
-        projectId,
+        projectId: credentials.projectId,
       });
       firebaseInitialized = true;
       logger.info('Firebase Admin SDK initialized with Application Default Credentials');
     } else {
       logger.warn('Firebase credentials not configured. Push notifications will not work.');
-      logger.warn('Set FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_PROJECT_ID environment variable.');
+      logger.warn('Set FIREBASE_SERVICE_ACCOUNT_JSON, FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_PROJECT_ID.');
     }
   } catch (error) {
-    logger.error('Failed to initialize Firebase Admin SDK:', error);
+    // Message only: an error object from here could carry key material.
+    logger.error(`Failed to initialize Firebase Admin SDK: ${error instanceof Error ? error.message : 'unknown error'}`);
   }
 }
 

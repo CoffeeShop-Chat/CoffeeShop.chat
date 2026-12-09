@@ -7,6 +7,9 @@ import Markdown from 'react-native-markdown-display';
 import {fetchTos} from '@services/tosApi';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {useServer} from '@contexts/ServerContext';
+import {serverHost} from '@utils/serverAddress';
+import {TERMS_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
 
 type TermsRouteParams = {Terms: {userData?: AnonymousSignupData}};
 
@@ -17,10 +20,15 @@ export function TermsOfServiceScreen() {
   const [accepted, setAccepted] = useState(false);
   const [tosContent, setTosContent] = useState<string | null>(null);
   const [tosLoading, setTosLoading] = useState(true);
+  const [tosFailed, setTosFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const {server, isDefault} = useServer();
   const userData = route.params?.userData;
 
   useEffect(() => {
     let cancelled = false;
+    setTosLoading(true);
+    setTosFailed(false);
     fetchTos()
       .then(md => {
         if (!cancelled) {
@@ -28,10 +36,13 @@ export function TermsOfServiceScreen() {
         }
       })
       .catch(() => {
-        // Offline / server unreachable: fall back to the built-in summary —
-        // signup must never hard-block on connectivity (spec §3).
+        // Offline / server unreachable. On the default server the built-in
+        // summary stands in, so sign-up never hard-blocks on connectivity. That
+        // summary is the default server's own, though: on any other server
+        // sign-up stops until that server's Terms can be read (see `blocked`).
         if (!cancelled) {
           setTosContent(null);
+          setTosFailed(true);
         }
       })
       .finally(() => {
@@ -42,7 +53,10 @@ export function TermsOfServiceScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  // Nobody can accept Terms they were not shown.
+  const blocked = tosFailed && !isDefault;
 
   const handleAccept = () => {
     if (!userData) {
@@ -96,20 +110,31 @@ export function TermsOfServiceScreen() {
                     link: {color: theme.colors.cremaText, textDecorationLine: 'underline'},
                   }}
                   onLinkPress={url => {
-                    Linking.openURL(
-                      url.startsWith('/') ? `https://coffeeshop.chat${url}` : url,
-                    );
+                    Linking.openURL(url.startsWith('/') ? `${server}${url}` : url);
                     return false; // we handled it — suppress the default handler
                   }}>
                   {tosContent}
                 </Markdown>
+              ) : blocked ? (
+                <View>
+                  <Text style={{color: theme.colors.error}} testID="text-terms-error">
+                    ✕ {TERMS_UNAVAILABLE_MESSAGE}
+                  </Text>
+                  <Button
+                    mode="outlined"
+                    onPress={() => setAttempt(n => n + 1)}
+                    style={styles.retryButton}
+                    testID="button-retry-terms">
+                    Try again
+                  </Button>
+                </View>
               ) : (
                 <>
                   <Text
                     variant="bodySmall"
                     style={[styles.summaryNotice, {color: theme.colors.warnText}]}>
                     Summary — couldn't load the full Terms. The complete, current
-                    Terms are at coffeeshop.chat/terms.
+                    Terms are at {serverHost(server)}/terms.
                   </Text>
                   <Text variant="titleMedium" style={styles.sectionTitle}>
                     1. User Conduct
@@ -193,21 +218,23 @@ export function TermsOfServiceScreen() {
           <View style={styles.checkboxContainer}>
             <Pressable
               onPress={() => setAccepted(!accepted)}
-              disabled={tosLoading}
+              disabled={tosLoading || blocked}
               style={styles.checkboxItem}
               accessibilityRole="checkbox"
               accessibilityLabel="I have read and accept the Terms of Service and Privacy Policy"
-              accessibilityState={{checked: accepted, disabled: tosLoading}}
-              android_ripple={{color: theme.colors.outline}}>
+              accessibilityState={{checked: accepted, disabled: tosLoading || blocked}}
+              android_ripple={{color: theme.colors.outline}}
+              testID="checkbox-accept-terms">
               <View pointerEvents="none" style={styles.checkboxRow}>
-                <Checkbox status={accepted ? 'checked' : 'unchecked'} disabled={tosLoading} />
+                <Checkbox status={accepted ? 'checked' : 'unchecked'} disabled={tosLoading || blocked} />
                 <Text
                   style={[
                     styles.checkboxLabel,
                     {
-                      color: tosLoading
-                        ? theme.colors.onSurfaceDisabled
-                        : theme.colors.onSurface,
+                      color:
+                        tosLoading || blocked
+                          ? theme.colors.onSurfaceDisabled
+                          : theme.colors.onSurface,
                     },
                   ]}>
                   I have read and accept the Terms of Service and Privacy Policy
@@ -221,19 +248,19 @@ export function TermsOfServiceScreen() {
             By continuing you confirm you are 18+ and accept our{' '}
             <Text
               style={{color: theme.colors.cremaText}}
-              onPress={() => Linking.openURL('https://coffeeshop.chat/terms')}>
+              onPress={() => Linking.openURL(`${server}/terms`)}>
               Terms
             </Text>
             ,{' '}
             <Text
               style={{color: theme.colors.cremaText}}
-              onPress={() => Linking.openURL('https://coffeeshop.chat/privacy')}>
+              onPress={() => Linking.openURL(`${server}/privacy`)}>
               Privacy Policy
             </Text>
             , and{' '}
             <Text
               style={{color: theme.colors.cremaText}}
-              onPress={() => Linking.openURL('https://coffeeshop.chat/child-safety')}>
+              onPress={() => Linking.openURL(`${server}/child-safety`)}>
               Child Safety Policy
             </Text>
             .
@@ -244,9 +271,10 @@ export function TermsOfServiceScreen() {
             <Button
               mode="contained"
               onPress={handleAccept}
-              disabled={!accepted || tosLoading}
+              disabled={!accepted || tosLoading || blocked}
               style={styles.ctaButton}
-              contentStyle={styles.ctaContent}>
+              contentStyle={styles.ctaContent}
+              testID="button-accept-terms">
               Accept & Continue
             </Button>
             <Button
@@ -335,6 +363,10 @@ const styles = StyleSheet.create({
   },
   tosLoader: {
     marginVertical: 24,
+  },
+  retryButton: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
   },
   summaryNotice: {
     marginBottom: 12,

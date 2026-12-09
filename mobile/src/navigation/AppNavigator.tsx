@@ -7,7 +7,7 @@ import {
 import {adaptNavigationTheme} from 'react-native-paper';
 import {cafeLightTheme, cafeDarkTheme, useAppTheme} from '@/theme/cafeQuotidien';
 import {useThemeContext} from '@contexts/ThemeContext';
-import {navigationRef} from './navigationService';
+import {navigationRef, navigateWhenReady, flushPendingNavigation} from './navigationService';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {createStackNavigator} from '@react-navigation/stack';
 import {Text, View, StyleSheet, Alert} from 'react-native';
@@ -34,6 +34,10 @@ import {ResetPasswordScreen} from '@screens/auth/ResetPasswordScreen';
 
 // Onboarding screens
 import {TermsOfServiceScreen, ProfileSetupScreen, LocationScreen} from '@screens/onboarding';
+
+// Server choice (reachable signed out, from the welcome screen, and signed in, from Settings)
+import {ChooseServerScreen} from '@screens/server/ChooseServerScreen';
+import {ConfirmServerScreen} from '@screens/server/ConfirmServerScreen';
 
 // Main screens
 import {ActiveUsersScreen} from '@screens/main/ActiveUsersScreen';
@@ -217,6 +221,17 @@ function DeepLinkHandler() {
           if (navigationRef.isReady()) {
             (navigationRef as any).navigate('ResetPassword', {token: data.token});
           }
+        } else if (data.type === 'server' && data.address) {
+          // A share link only fills in the address. Checking it, and the
+          // confirmation screen, still stand between the link and a switch.
+          navigateWhenReady('ChooseServer', {address: data.address});
+        } else if (data.type === 'other-server' && data.host) {
+          // A link's token is only ever sent to the server that issued it.
+          Alert.alert(
+            'Link for another server',
+            `This link is for ${data.host}. Switch to that server first, then open the link again.`,
+            [{text: 'OK'}],
+          );
         }
       } catch (error) {
         console.error('Deep link handling error:', error);
@@ -262,6 +277,7 @@ export function AppNavigator() {
   return (
     <NavigationContainer
       ref={navigationRef}
+      onReady={flushPendingNavigation}
       theme={isDarkMode ? cafeNavDarkTheme : cafeNavLightTheme}>
       <DeepLinkHandler />
       <Stack.Navigator screenOptions={{headerShown: false}}>
@@ -325,6 +341,18 @@ export function AppNavigator() {
           // Authenticated with complete profile - show main app
           <Stack.Screen name="MainTabs" component={MainTabNavigator} />
         )}
+        {/* Present in every state, and listed last so they are never the first screen.
+            The bar carries only the back arrow, as on the design: each screen has its own heading. */}
+        <Stack.Screen
+          name="ChooseServer"
+          component={ChooseServerScreen}
+          options={{headerShown: true, title: ''}}
+        />
+        <Stack.Screen
+          name="ConfirmServer"
+          component={ConfirmServerScreen}
+          options={{headerShown: true, title: ''}}
+        />
       </Stack.Navigator>
     </NavigationContainer>
   );

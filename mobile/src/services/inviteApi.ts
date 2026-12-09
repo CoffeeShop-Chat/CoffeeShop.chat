@@ -36,6 +36,11 @@ async function requiredCached(): Promise<boolean> {
   return requiredPromise;
 }
 
+/** Drop the cached answer (tests; and a switch to a different server). */
+function clearRequiredCache(): void {
+  requiredPromise = null;
+}
+
 /**
  * Read-only validity check (no consume). Only a definitive server answer
  * resolves `false` for an invalid code — any thrown error (network, 5xx,
@@ -67,4 +72,4 @@ async function request(data: {email: string; message?: string; ageAttested: true
   }
 }
 
-export const inviteApi = {required, requiredCached, validate, request};
+export const inviteApi = {required, requiredCached, clearRequiredCache, validate, request};

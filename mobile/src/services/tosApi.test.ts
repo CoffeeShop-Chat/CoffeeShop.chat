@@ -1,5 +1,5 @@
-jest.mock('./apiClient', () => ({
-  API_BASE_URL: 'https://example.test',
+jest.mock('./serverStore', () => ({
+  getActiveServer: () => 'https://example.test',
 }));
 
 import {fetchTos} from './tosApi';
@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe('fetchTos', () => {
-  it('GETs {API_BASE_URL}/TOS.md and returns the markdown text', async () => {
+  it("GETs the active server's /TOS.md and returns the markdown text", async () => {
     const mockFetch = jest.fn().mockResolvedValue({
       ok: true,
       text: () => Promise.resolve('# TERMS OF SERVICE'),

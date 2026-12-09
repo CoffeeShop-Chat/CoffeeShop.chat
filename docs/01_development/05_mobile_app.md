@@ -121,6 +121,13 @@ Screens are organised into three sub-directories that mirror the navigation flow
 | `TermsOfServiceScreen.tsx` | Terms of service — renders the LIVE canonical ToS (via `tosApi.fetchTos()` + `react-native-markdown-display`), falling back to a built-in summary + visible notice if the fetch fails; on accept, pre-auth signups navigate to `LocationScreen` |
 | `LocationScreen.tsx` | Final pre-auth signup step (mirrors web): choose GPS / a city / anywhere via `LocationSelector`, then create the account — "anywhere" omits location fields |
 
+**`screens/server/`**
+
+| File | Description |
+|------|-------------|
+| `ChooseServerScreen.tsx` | Type a server address (fixed `https://` prefix) or arrive with one from a `coffeeshop://server/<host>` link; "Check server" asks the server what it is. Inline errors for a bad address, an unreachable server and "not a CoffeeShop server"; a `WarnCallout` when the server needs a newer app. Opened from Settings it also lists the servers this device has used — one tap switches back |
+| `ConfirmServerScreen.tsx` | Name, address, operator, contact and joining rule of the server just checked; a fixed warning that it is run by someone else; what works there and what does not. Its button is the only thing that switches server |
+
 **`screens/main/`**
 
 | File | Description |
@@ -133,7 +140,7 @@ Screens are organised into three sub-directories that mirror the navigation flow
 | `PostDetailsScreen.tsx` | Post with comments |
 | `ProfileScreen.tsx` | Own profile view |
 | `EditProfileScreen.tsx` | Profile editor — age/gender are **select-only** (picked from `AGE_RANGES`/`GENDERS`, no free text, so the submitted value always satisfies the server enum) and Save enables only when a field is actually dirty (a location-only edit now enables Save); the `InterestsSelector` min is scoped to 2 here vs 3 in `ProfileSetup`. Landed in the v1.2 feedback wave |
-| `SettingsScreen.tsx` | App settings |
+| `SettingsScreen.tsx` | App settings, including a Server section (current server, "Switch server") and, where push cannot work, "Push notifications are not available on this server" in place of the switch |
 | `IgnoredUsersScreen.tsx` | Manage ignored users |
 
 ### Components (`mobile/src/components/`)
@@ -153,6 +160,7 @@ Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom t
 
 | File | Description |
 |------|-------------|
+| `ServerContext.tsx` | `ServerProvider` + `useServer()`: loads the chosen server before anything else renders, and remounts everything below it when the server changes |
 | `UserContext.tsx` | Auth state and user profile; hydrates AsyncStorage first, then performs a bounded cookie-session check even when no user was cached |
 | `WebSocketContext.tsx` | WebSocket connection lifecycle and message dispatch |
 | `ThemeContext.tsx` | Light/dark mode toggle |
@@ -162,18 +170,20 @@ Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom t
 
 | File | Description |
 |------|-------------|
-| `apiClient.ts` | Typed fetch helpers that target the same REST API as the web client; exports `API_BASE_URL` (derived from `config/devServer.ts`) |
+| `apiClient.ts` | Typed fetch helpers that target the same REST API as the web client, on the **active server** (`serverStore`). Cookies and the CSRF token are kept per server; `clearSession()` clears one server only |
+| `serverStore.ts` | The one place that knows the server address: `DEFAULT_SERVER`, `getActiveServer()` / `setActiveServer()`, `knownServers()`, `fetchServerInfo()`, `loadActiveServerInfo()`; see "Choosing a server" below |
+| `legacySignInMigration.ts` | One-time move of the pre-server-choice keys (`user`, Keychain `csrf_token`) to the default server's per-server keys, so an update signs nobody out |
 | `queryClient.ts` | TanStack Query client configured for mobile (appropriate stale times and retry behaviour) |
 | `joinApi.ts` | The server's joining rule: fail-closed `policy()`, `policyCached()` (one fetch per app run; only a successful load is cached, a failed one is retried on the next call), `checkNearby(lat, lng)`; see "Joining rules" below |
 | `deviceLocation.ts` | `getDevicePosition()`: location permission + one fresh fix, no UI; rejects `DeviceLocationError` `denied` / `imprecise` (Android: only Approximate allowed) / `unavailable` |
 | `inviteApi.ts` | Closed-beta invite gate: fail-closed `required()`, its module-cached wrapper `requiredCached()` (one fetch per app run; no screen calls it now — the welcome and join screens use `joinApi.policyCached()`), `validate(code)`, `request({email, message?, ageAttested})`; see "Closed-beta invite gate" below |
-| `tosApi.ts` | `fetchTos()` GETs `{API_BASE_URL}/TOS.md` — the same static asset the web client renders; throws on a non-200, network failure, or empty body so the Terms screen owns the summary fallback |
+| `tosApi.ts` | `fetchTos()` GETs the active server's `/TOS.md` — the same static asset that server's web client renders; throws on a non-200, network failure, or empty body so the Terms screen owns the summary fallback |
 
 ### Config (`mobile/src/config/`)
 
 | File | Description |
 |------|-------------|
-| `devServer.ts` | One-flip local-dev server targeting — `USE_PRODUCTION_SERVER` (default `true`) and `DEV_SERVER_PORT` (`5001`, matching the server `.env` `PORT`). The single source consumed by both `apiClient.ts` (which exports `API_BASE_URL`) and `WebSocketContext.tsx`; release builds always hit production regardless of these values. |
+| `devServer.ts` | One-flip local-dev server targeting — `USE_PRODUCTION_SERVER` (default `true`) and `DEV_SERVER_PORT` (`5001`, matching the server `.env` `PORT`). Read only by `services/serverStore.ts`, which turns it into `DEFAULT_SERVER`; release builds always default to production regardless of these values. |
 
 ---
 
@@ -270,6 +280,63 @@ wired into the target (see `mobile/ios/IOS_SETUP_INSTRUCTIONS.md`).
 
 ---
 
+## Choosing a server
+
+The app is not tied to one server. `services/serverStore.ts` holds the address of the **active server**
+and is the only module that does; everything else asks `getActiveServer()`.
+
+- **Default.** `DEFAULT_SERVER` is `https://coffeeshop.chat` in release builds and the `config/devServer.ts`
+  switch in dev builds. A fork ships its own default by changing `RELEASE_SERVER` in `serverStore.ts`.
+- **Start-up.** `ServerProvider` (`contexts/ServerContext.tsx`) reads the saved choice (AsyncStorage
+  `@active_server`) before the first request and renders nothing until it has.
+- **One server at a time, each with its own sign-in.** Session cookies are scoped per host by the
+  platform cookie store; the CSRF token is in Keychain service `csrf_token:<host>`; the cached user is
+  in AsyncStorage `user:<host>`. Nothing from one server is ever sent to another, and logging out clears
+  the active server only.
+- **Switching.** `useServer().switchServer(url)` saves the choice, drops the per-server caches and
+  remounts the user, socket, notification and navigation trees. The server left behind keeps its
+  session on the device, so switching back goes straight into the app.
+- **Links.** An https verification, login or reset link is acted on only when it belongs to the active
+  server; a link for another server shows a message and its token is not sent anywhere.
+- **Updating from a version before server choice.** `services/legacySignInMigration.ts` moves the old
+  `user` and `csrf_token` entries to the default server's keys once (marker `@signin_per_server_v1`).
+- **On-device check (Android emulator, debug build, local server, 2026-12-08).** Signed up on the
+  version before this change, then loaded this one without reinstalling: the app opened on the main
+  tabs as the same user (profile fetched, WebSocket reconnected, no new sign-up); a message to
+  TriviaBot was delivered and answered; AsyncStorage held `user:10.0.2.2:5001` and the marker only;
+  after logout the welcome screen showed on two relaunches and the device's cookie store was empty
+  (the Android removal by an expired cookie works over http). **Seen there, and since fixed:** on
+  the first launch after the update the 5-second session check in `UserContext` logged "Session
+  check timed out" although the server had answered within a second. It was not the update: when the
+  Android notification-permission prompt appears at launch it puts the app in the background about
+  30 ms after the check has sent its request, nothing reaches JavaScript until the prompt is
+  answered, and then the response and the overdue timer arrive together. The check's timer used to
+  reject outright and so beat the answer. It now only cancels the request (an answer that has
+  already arrived is unaffected and is used), with a 2-second backstop for a request that never
+  settles. Re-run on the emulator with the prompt left unanswered for 14 seconds: no error. Pinned
+  by `UserContext.test.tsx`. **Not checked:** an https server (where the session cookie is
+  `Secure`), a release build, a physical phone, iOS.
+- **Choosing.** From the welcome screen ("Use a different server") or Settings ("Switch server"):
+  `ChooseServerScreen` checks the address, `ConfirmServerScreen` shows who runs the server and what
+  does not work there, and only its button switches. A `coffeeshop://server/<host>` link opens the
+  first screen with the address filled in and switches nothing by itself. The wording on both
+  screens, the welcome screen's server line and the Settings note follows the design canvas
+  "Choose a server — mobile screens" (artboards 1–5) and lives in `utils/serverCopy.ts` (plus
+  `joinRuleSummary` in `utils/joinPolicy.ts`), pinned by their tests. Kept apart from the canvas
+  on purpose: Settings uses the existing option rows; the "On this server" lines follow what the
+  server reports, so push and Beans read "Works:" on a server that supports them.
+- **What differs on a server that is not the default.** Push: the device token is registered only
+  when the server's `features.pushProjectId` is the Firebase project the app was built with
+  (`services/pushRegistration.ts`); otherwise nothing is registered and Settings says so. Bean
+  earning: no attestation headers unless `features.beanEarning` is true. Emailed login links open
+  that server's website. Terms: if the server's `/TOS.md` cannot be loaded, sign-up stops — the
+  built-in summary is the default server's and is never shown for another.
+- **Leaving a server.** The app asks it to forget this device's push token first (best effort), so
+  a notification from a server the app is no longer on cannot open the wrong conversation.
+- **Running a server of your own:** [Run Your Own Server](../03_hosting/08_run_your_own_server.md).
+
+---
+
 ## Shared types from `shared/`
 
 The mobile app imports domain types directly from the monorepo root's `shared/schema.ts` via a Babel module-resolver alias (`@shared`). This ensures the same `User`, `Message`, `Post`, `INTERESTS`, and `AGE_RANGES` types are used across web and mobile without duplication.
@@ -293,9 +360,10 @@ The mobile app uses `@react-native-firebase/messaging` to receive FCM push notif
 The backend uses `firebase-admin` (version ^13.6.0). Initialisation is handled lazily in `server/notificationService.ts`. Two credential strategies are supported:
 
 - **Development**: set `FIREBASE_SERVICE_ACCOUNT_PATH` to the absolute path of a service account JSON file downloaded from Firebase Console → Project Settings → Service Accounts. Permissions: `chmod 600 /path/to/serviceAccountKey.json`.
-- **Production / cloud**: set `FIREBASE_PROJECT_ID` only. Application Default Credentials (ADC) are used automatically on Google Cloud Run, Cloud Functions, and similar managed environments.
+- **Docker / the single-VPS production stack**: set `FIREBASE_SERVICE_ACCOUNT_JSON` to the key as one line of JSON, single-quoted in `.env.production` (`jq -c . serviceAccountKey.json` prints the line). The app container cannot see files on the host, so the path variant cannot work there. Until 2026-12-08 it also failed in any production build: the file was loaded with `require()`, which the bundled ESM server does not have; it is now read with `fs`.
+- **Google infrastructure**: set `FIREBASE_PROJECT_ID` only. Application Default Credentials (ADC) are used automatically on Google Cloud Run, Cloud Functions, and similar managed environments.
 
-If neither variable is set, the service logs a warning and push notifications are silently skipped — all other functionality continues normally.
+`server/firebaseCredentials.ts#resolveFirebaseCredentials` decides which applies (JSON, then path, then project id) and is pure and unit-tested; an unusable key is reported by the name of its setting, never by its content. If nothing is set, the service logs a warning and push notifications are silently skipped — all other functionality continues normally. `GET /api/server-info` → `features.pushProjectId` shows from outside whether push is configured.
 
 When a message is sent to an offline user, `sendMessageNotification(receiverId, senderUsername, content, senderId)` is called. The service fetches all active `device_tokens` for `receiverId` and sends via `admin.messaging().sendEachForMulticast()`. Tokens that FCM reports as invalid (`messaging/registration-token-not-registered`) are automatically deactivated in the `device_tokens` table.
 
@@ -335,8 +403,7 @@ By default a dev build targets production (`USE_PRODUCTION_SERVER = true` in
 `mobile/src/config/devServer.ts`) so an unconfigured checkout behaves like the shipped app. To
 target a local backend instead: set `USE_PRODUCTION_SERVER = false` in that file, then start the
 server on `DEV_SERVER_PORT` (`5001`) from the repo root — `PORT=5001 INVITE_GATE_ENABLED=true npm run dev`. The Android
-emulator reaches the host as `10.0.2.2`; the iOS simulator as `localhost`; `apiClient.ts`
-(`API_BASE_URL`) and `WebSocketContext.tsx` both derive their base URL from this single config.
+emulator reaches the host as `10.0.2.2`; the iOS simulator as `localhost`; `services/serverStore.ts` turns this single config into `DEFAULT_SERVER`, which `apiClient.ts` and `WebSocketContext.tsx` follow.
 Revert before committing.
 
 ---

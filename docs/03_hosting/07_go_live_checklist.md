@@ -33,6 +33,10 @@ every launch-critical var.
 - ☐ **`RESEND_API_KEY` + `FROM_EMAIL`** — required for verification / magic-link / password-reset
   emails (a verified Resend sender).
 - ☐ **`SENTRY_DSN`** — server error capture from day one.
+- ☐ **`FIREBASE_SERVICE_ACCOUNT_JSON`** — the Firebase service account key as one single-quoted line
+  of JSON, for push notifications. Optional; without it the server sends no push at all. A key file
+  path does not work in the container. Verify after boot: `GET /api/server-info` shows a
+  `pushProjectId`.
 - ☐ **`VITE_FIREBASE_*` (×7)** — must be present **at build time** on the box for web push (they
   are baked into the client bundle). Optional; web push is off if unset.
 - ☐ **Deliberately left UNSET** during the free-Pro phase (fail-closed):

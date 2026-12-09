@@ -9,6 +9,7 @@ import {
   nearbyHelp,
   tooFarMessage,
   welcomeNote,
+  joinRuleSummary,
   locationProblemMessage,
   isJoinRefused,
   joinRefusalAlert,
@@ -132,5 +133,19 @@ describe('joinRefusalAlert', () => {
     expect(joinRefusalAlert('403: A valid invite code is required.')).toEqual(expected);
     expect(joinRefusalAlert('403: something else')).toEqual(expected);
     expect(joinRefusalAlert(undefined)).toEqual(expected);
+  });
+});
+
+describe('joinRuleSummary', () => {
+  it('says who may join, for each rule', () => {
+    // The four values of the JOINING row on the design canvas (artboard 4).
+    expect(joinRuleSummary({rule: 'open', venueName: null, radiusMeters: null})).toBe('Open to anyone');
+    expect(joinRuleSummary({rule: 'code', venueName: null, radiusMeters: null})).toBe('Invitation code needed');
+    expect(joinRuleSummary({rule: 'nearby', venueName: 'Riverside Café', radiusMeters: 500})).toBe(
+      'Be near Riverside Café',
+    );
+    expect(joinRuleSummary({rule: 'nearby_or_code', venueName: 'Riverside Café', radiusMeters: 2500})).toBe(
+      'Be near Riverside Café, or have a code',
+    );
   });
 });

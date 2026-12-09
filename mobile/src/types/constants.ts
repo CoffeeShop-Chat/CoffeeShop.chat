@@ -27,3 +27,8 @@ export const BADGE_NAMES: Record<string, string> = {
   Photography: 'Photography Pro',
   Anime: 'Anime Otaku',
 };
+
+// The newest server interface this app understands. Mirrors
+// shared/constants.ts#API_VERSION (tests/unit/apiVersionMirror.test.ts keeps the
+// two equal). A server that reports a higher apiVersion is refused as "too new".
+export const API_VERSION = 1;

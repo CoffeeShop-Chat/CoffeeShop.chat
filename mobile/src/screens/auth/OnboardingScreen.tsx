@@ -11,10 +11,13 @@ import type {PublicJoinPolicy} from '@shared/schema';
 import {joinApi} from '@services/joinApi';
 import {welcomeNote} from '@utils/joinPolicy';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {useServer} from '@contexts/ServerContext';
+import {serverHost} from '@utils/serverAddress';
 
 export function OnboardingScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
+  const {server} = useServer();
   const [error, _setError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
 
@@ -132,6 +135,19 @@ export function OnboardingScreen() {
           </Text>
         </View>
       </Surface>
+
+      {/* One line under the card: which server this is, and the way to another one. */}
+      <View style={styles.serverLine}>
+        <Eyebrow style={{color: theme.colors.onSurfaceVariant}}>{`server · ${serverHost(server)}`}</Eyebrow>
+        <Button
+          mode="text"
+          compact
+          textColor={theme.colors.cremaText}
+          onPress={() => navigation.navigate('ChooseServer' as never)}
+          testID="button-change-server">
+          Use a different server
+        </Button>
+      </View>
     </ScrollView>
   );
 }
@@ -216,6 +232,11 @@ const styles = StyleSheet.create({
   },
   footerText: {
     textAlign: 'center',
+  },
+  serverLine: {
+    alignItems: 'center',
+    marginTop: 16,
+    gap: 2,
   },
 });
 

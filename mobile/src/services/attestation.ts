@@ -1,6 +1,8 @@
 import { NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from './apiClient';
+import { getActiveServerInfo, isDefaultServer, loadActiveServerInfo } from './serverStore';
+import { attestationAllowed } from '../utils/serverCopy';
 
 const TTL_MS = 240_000; // 4 min — under the server's 5-min freshness window
 
@@ -48,9 +50,18 @@ export async function getAttestationToken(
   userId: string,
   duelId: string,
 ): Promise<AttestationResult | null> {
+  // Where the server does not verify attestation there is nothing to earn, so
+  // nothing is sent: no token on the answer, and no iOS key registration either.
+  if (!(await earningSupported())) return null;
   if (Platform.OS === 'android') return androidToken(userId, duelId);
   if (Platform.OS === 'ios') return iosToken(userId, duelId);
   return null;
+}
+
+/** The default server: yes, as before. Any other: only when it says Bean earning is on. */
+async function earningSupported(): Promise<boolean> {
+  if (isDefaultServer()) return true;
+  return attestationAllowed(false, getActiveServerInfo() ?? (await loadActiveServerInfo()));
 }
 
 async function androidToken(userId: string, duelId: string): Promise<AttestationResult | null> {

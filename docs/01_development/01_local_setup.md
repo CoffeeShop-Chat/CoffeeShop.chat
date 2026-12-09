@@ -48,7 +48,8 @@ Open `.env` in an editor. The required and optional variables are described belo
 | `PORT` | HTTP port (default: `5000`) |
 | `NODE_ENV` | `development` or `production` (default: `development`) |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | Absolute path to a Firebase service account JSON file — enables FCM push notifications |
-| `FIREBASE_PROJECT_ID` | Firebase project ID — use with Application Default Credentials in deployed environments |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | The same key as one line of JSON (single-quoted in an env file) — the form to use in Docker, where the container cannot see a key file. Wins over the path when both are set |
+| `FIREBASE_PROJECT_ID` | Firebase project ID — on its own it selects Application Default Credentials (Google infrastructure only); next to a key it overrides the key's project |
 | `EMAIL_FROM` | Sender address for transactional emails |
 | `EMAIL_USER` / `EMAIL_PASS` | SMTP credentials |
 | `SMTP_HOST` / `SMTP_PORT` | SMTP server settings (default host: `smtp.gmail.com`, port: `587`) |
@@ -142,4 +143,4 @@ See [Development Workflow](./07_development_workflow.md) for the full list of np
 
 **HTTPS redirect loop** — If you are running locally behind a proxy that terminates TLS, set `TRUST_PROXY=1` and ensure the proxy forwards the `X-Forwarded-Proto` header.
 
-**Push notifications not arriving** — Verify `FIREBASE_SERVICE_ACCOUNT_PATH` points to a valid service account file and the path has read permissions (`chmod 600`). See `FIREBASE_SETUP_BACKEND.md` for full troubleshooting.
+**Push notifications not arriving** — Verify `FIREBASE_SERVICE_ACCOUNT_PATH` points to a valid service account file and the path has read permissions (`chmod 600`), or that `FIREBASE_SERVICE_ACCOUNT_JSON` holds the whole key on one single-quoted line. The startup log says which credentials were used, or names the setting that could not be read; `GET /api/server-info` shows `features.pushProjectId` when push is configured.

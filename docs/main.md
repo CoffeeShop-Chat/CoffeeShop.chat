@@ -50,6 +50,7 @@ This documentation is written as docs-as-code. Keep it versioned with the reposi
 - [04 Future Hosting and Migration](./03_hosting/04_future_hosting_and_migration.md)
 - [05 Running with Docker](./03_hosting/05_running_with_docker.md)
 - [06 Hetzner Deployment](./03_hosting/06_hetzner_deployment.md)
+- [08 Run Your Own Server](./03_hosting/08_run_your_own_server.md)
 
 ### 04 Database
 

@@ -1,32 +1,59 @@
 const fetchMock = jest.fn();
 (globalThis as any).fetch = fetchMock;
+
+// Cookies and Keychain entries are held per URL / per service, like the real
+// stores, so a test can see exactly which server's data a call touched.
+const mockCookies: Record<string, Record<string, {name: string; value: string}>> = {};
 jest.mock('@react-native-cookies/cookies', () => ({
   __esModule: true,
   default: {
-    get: jest.fn().mockResolvedValue({}),
-    set: jest.fn(),
-    clearAll: jest.fn(),
+    get: jest.fn(async (url: string) => mockCookies[url] ?? {}),
+    set: jest.fn(async () => true),
+    setFromResponse: jest.fn(async () => true),
+    clearByName: jest.fn(async () => true),
+    clearAll: jest.fn(async () => true),
   },
 }));
+const mockKeychain: Record<string, string> = {};
 jest.mock('react-native-keychain', () => ({
-  getGenericPassword: jest
-    .fn()
-    .mockResolvedValue({ password: 'csrf-test-token' }),
-  setGenericPassword: jest.fn(),
-  resetGenericPassword: jest.fn(),
+  getGenericPassword: jest.fn(async ({service}: {service: string}) =>
+    service in mockKeychain ? {password: mockKeychain[service]} : false,
+  ),
+  setGenericPassword: jest.fn(async (_user: string, password: string, {service}: {service: string}) => {
+    mockKeychain[service] = password;
+    return true;
+  }),
+  resetGenericPassword: jest.fn(async ({service}: {service: string}) => {
+    delete mockKeychain[service];
+    return true;
+  }),
 }));
+let mockServer = 'https://coffeeshop.chat';
+jest.mock('./serverStore', () => ({getActiveServer: () => mockServer}));
 
+import {Platform} from 'react-native';
+import CookieManager from '@react-native-cookies/cookies';
 import { apiClient } from './apiClient';
 
+const A = 'https://coffeeshop.chat';
+const B = 'https://chat.example.org';
+const okResponse = (body: unknown = { ok: true }, headers: Record<string, string> = {}) => ({
+  ok: true,
+  text: async () => JSON.stringify(body),
+  json: async () => body,
+  headers: { get: (name: string) => headers[name] ?? null },
+});
+
 beforeEach(() => {
+  jest.clearAllMocks(); // call history only — the store-backed implementations above stay
   fetchMock.mockReset();
-  fetchMock.mockResolvedValue({
-    ok: true,
-    text: async () => JSON.stringify({ ok: true }),
-    headers: { get: () => null },
-  });
-  // Reset internal CSRF token cache so Keychain mock is consulted each time
-  (apiClient as any).csrfToken = null;
+  fetchMock.mockResolvedValue(okResponse());
+  mockServer = A;
+  for (const key of Object.keys(mockCookies)) delete mockCookies[key];
+  for (const key of Object.keys(mockKeychain)) delete mockKeychain[key];
+  mockKeychain['csrf_token:coffeeshop.chat'] = 'csrf-test-token';
+  // Reset the in-memory CSRF cache so the Keychain mock is consulted each time
+  (apiClient as any).csrfTokens.clear();
 });
 
 describe('apiClient extraHeaders', () => {
@@ -74,5 +101,122 @@ describe('apiClient error logging hygiene', () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
     await expect(apiClient.get('/api/users/me')).rejects.toThrow('Network request failed');
     expect(errorSpy).toHaveBeenCalledWith('API request failed:', expect.anything());
+  });
+});
+
+describe('apiClient talks to the active server', () => {
+  it('builds every URL from the server store, at the time of the request', async () => {
+    await apiClient.get('/api/users/me');
+    expect(fetchMock.mock.calls[0][0]).toBe('https://coffeeshop.chat/api/users/me');
+    mockServer = B;
+    await apiClient.get('/api/users/me');
+    expect(fetchMock.mock.calls[1][0]).toBe('https://chat.example.org/api/users/me');
+  });
+});
+
+describe('sign-in data is kept per server', () => {
+  it("a request never carries another server's cookie", async () => {
+    mockCookies[A] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-A' } };
+    mockCookies[B] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-B' } };
+
+    await apiClient.get('/api/users/me');
+    expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('sessionToken=SESSION-ON-A');
+
+    mockServer = B;
+    await apiClient.get('/api/users/me');
+    expect(fetchMock.mock.calls[1][0]).toBe('https://chat.example.org/api/users/me');
+    expect(fetchMock.mock.calls[1][1].headers.Cookie).toBe('sessionToken=SESSION-ON-B');
+    expect(JSON.stringify(fetchMock.mock.calls[1])).not.toContain('SESSION-ON-A');
+    expect((CookieManager.get as jest.Mock).mock.calls.map(c => c[0])).toEqual([A, B]);
+  });
+
+  it('each server has its own CSRF token, fetched from that server', async () => {
+    mockServer = B; // no token stored for B yet
+    fetchMock
+      .mockResolvedValueOnce(okResponse({ csrfToken: 'csrf-from-B' })) // GET <B>/api/csrf-token
+      .mockResolvedValueOnce(okResponse());
+    await apiClient.post('/api/x', { a: 1 });
+    expect(fetchMock.mock.calls[0][0]).toBe('https://chat.example.org/api/csrf-token');
+    expect(fetchMock.mock.calls[1][1].headers['X-CSRF-Token']).toBe('csrf-from-B');
+    expect(mockKeychain).toEqual({
+      'csrf_token:coffeeshop.chat': 'csrf-test-token',
+      'csrf_token:chat.example.org': 'csrf-from-B',
+    });
+
+    mockServer = A;
+    await apiClient.post('/api/x', { a: 1 });
+    expect(fetchMock.mock.calls[2][0]).toBe('https://coffeeshop.chat/api/x');
+    expect(fetchMock.mock.calls[2][1].headers['X-CSRF-Token']).toBe('csrf-test-token');
+  });
+
+  it('a reply that arrives after a switch is filed under the server that sent it', async () => {
+    let reply!: (value: unknown) => void;
+    fetchMock.mockReturnValueOnce(new Promise(resolve => (reply = resolve)));
+    const pending = apiClient.get('/api/users/me'); // sent to A
+    // Let the request reach fetch, then switch before the reply comes back.
+    for (let i = 0; i < 5; i++) {
+      await Promise.resolve();
+    }
+    expect(fetchMock.mock.calls[0][0]).toBe('https://coffeeshop.chat/api/users/me');
+    mockServer = B;
+    reply(okResponse({ id: 'u1' }, { 'X-CSRF-Token': 'rotated-on-A' }));
+    await pending;
+    expect(mockKeychain['csrf_token:coffeeshop.chat']).toBe('rotated-on-A');
+    expect(mockKeychain['csrf_token:chat.example.org']).toBeUndefined();
+  });
+});
+
+describe('apiClient.clearSession', () => {
+  beforeEach(() => {
+    mockCookies[A] = {
+      sessionToken: { name: 'sessionToken', value: 'SESSION-ON-A' },
+      other: { name: 'other', value: '1' },
+    };
+    mockCookies[B] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-B' } };
+    mockKeychain['csrf_token:chat.example.org'] = 'csrf-from-B';
+  });
+
+  it("iOS: removes the active server's cookies by name and nothing else", async () => {
+    await apiClient.clearSession();
+    expect((CookieManager.clearByName as jest.Mock).mock.calls).toEqual([
+      [A, 'sessionToken'],
+      [A, 'other'],
+    ]);
+    expect(CookieManager.clearAll).not.toHaveBeenCalled();
+    expect(mockKeychain).toEqual({ 'csrf_token:chat.example.org': 'csrf-from-B' });
+  });
+
+  it('Android: overwrites each cookie with an expired one (there is no delete-by-name there)', async () => {
+    const android = jest.replaceProperty(Platform, 'OS', 'android');
+    try {
+      await apiClient.clearSession();
+    } finally {
+      android.restore();
+    }
+    expect((CookieManager.setFromResponse as jest.Mock).mock.calls).toEqual([
+      [A, 'sessionToken=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+      [A, 'other=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+    ]);
+    expect(CookieManager.clearByName).not.toHaveBeenCalled();
+    expect(CookieManager.clearAll).not.toHaveBeenCalled();
+  });
+
+  it('forgets the CSRF token it held in memory for that server', async () => {
+    await apiClient.post('/api/x', { a: 1 }); // caches A's token in memory
+    await apiClient.clearSession();
+    expect(await apiClient.getCsrfToken()).toBeNull();
+  });
+
+  it("a 401 clears the session of the server that answered, not another server's", async () => {
+    mockServer = B;
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({ message: 'unauthorized' }),
+      headers: { get: () => null },
+    });
+    await expect(apiClient.get('/api/users/me')).rejects.toThrow('Session expired');
+    expect((CookieManager.clearByName as jest.Mock).mock.calls).toEqual([[B, 'sessionToken']]);
+    expect(mockKeychain).toEqual({ 'csrf_token:coffeeshop.chat': 'csrf-test-token' });
   });
 });

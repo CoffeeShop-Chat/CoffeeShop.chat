@@ -49,7 +49,7 @@ async function policyCached(): Promise<PublicJoinPolicy> {
   return policyPromise;
 }
 
-/** Drop the cached rule (tests; and any future switch to a different server). */
+/** Drop the cached rule (tests; a refused sign-up; and ServerProvider on a switch of server). */
 function clearPolicyCache(): void {
   policyPromise = null;
 }

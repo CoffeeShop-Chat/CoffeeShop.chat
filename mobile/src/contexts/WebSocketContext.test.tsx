@@ -30,6 +30,11 @@ jest.mock('react-native', () => ({
   Platform: {OS: 'ios'},
 }));
 
+let mockServer = 'https://coffeeshop.chat';
+jest.mock('@services/serverStore', () => ({
+  getActiveServer: () => mockServer,
+}));
+
 import {WebSocketProvider, useWebSocket} from './WebSocketContext';
 
 // ── Controllable fake WebSocket ─────────────────────────────────────────────
@@ -125,6 +130,7 @@ beforeEach(() => {
   mockAppStateRemove.mockClear();
   mockAppStateListener = null;
   mockCookieGet.mockReset().mockResolvedValue({sessionToken: {value: 'tok'}});
+  mockServer = 'https://coffeeshop.chat';
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -144,6 +150,21 @@ afterEach(() => {
   });
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('WebSocketContext uses the active server', () => {
+  it("opens that server's socket with that server's session token", async () => {
+    await mount();
+    expect(mockCookieGet).toHaveBeenCalledWith('https://coffeeshop.chat');
+    expect(last().url).toBe('wss://coffeeshop.chat/ws?token=tok');
+  });
+
+  it('follows the server store to another server', async () => {
+    mockServer = 'https://chat.example.org:8443';
+    await mount();
+    expect(mockCookieGet).toHaveBeenCalledWith('https://chat.example.org:8443');
+    expect(last().url).toBe('wss://chat.example.org:8443/ws?token=tok');
+  });
 });
 
 describe('WebSocketContext lifecycle', () => {

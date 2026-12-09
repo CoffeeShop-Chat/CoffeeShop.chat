@@ -7,23 +7,13 @@ import React, {
   useRef,
   ReactNode,
 } from 'react';
-import {AppState, Platform} from 'react-native';
+import {AppState} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
 import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
-import {USE_PRODUCTION_SERVER, DEV_SERVER_PORT} from '../config/devServer';
 import {shouldReconnectOnForeground} from '@utils/websocketReconnect';
-
-// API base URL for cookie retrieval (must match apiClient)
-const getDevBaseUrl = () => {
-  if (Platform.OS === 'android') {
-    return `http://10.0.2.2:${DEV_SERVER_PORT}`;
-  }
-  return `http://localhost:${DEV_SERVER_PORT}`;
-};
-
-const API_BASE_URL =
-  __DEV__ && !USE_PRODUCTION_SERVER ? getDevBaseUrl() : 'https://coffeeshop.chat';
+import {getActiveServer} from '@services/serverStore';
+import {webSocketUrl} from '@utils/serverAddress';
 
 interface WebSocketContextType {
   socket: WebSocket | null;
@@ -101,11 +91,11 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   );
 
   /**
-   * Get session token from cookies
+   * Get one server's session token from its cookies
    */
-  const getSessionToken = async (): Promise<string | null> => {
+  const getSessionToken = async (server: string): Promise<string | null> => {
     try {
-      const cookies = await CookieManager.get(API_BASE_URL);
+      const cookies = await CookieManager.get(server);
       if (cookies.sessionToken) {
         return cookies.sessionToken.value;
       }
@@ -197,7 +187,11 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
       try {
         // Get session token from cookies for WebSocket authentication
         // React Native WebSocket doesn't support custom headers, so we pass token via query param
-        const sessionToken = await getSessionToken();
+        // The address comes from the server store. This provider sits below
+        // ServerProvider, which remounts it on a switch: the old server's socket
+        // is closed by this effect's cleanup and a new one opens here.
+        const server = getActiveServer();
+        const sessionToken = await getSessionToken(server);
 
         // The effect may have torn down during the async cookie read; bail
         // before creating an orphan socket that nothing would ever close.
@@ -215,16 +209,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
 
         // Build WebSocket URL with token as query parameter
         // React Native WebSocket doesn't support custom headers, so we pass token in URL
-        const getDevWsUrl = () => {
-          if (Platform.OS === 'android') {
-            return `ws://10.0.2.2:${DEV_SERVER_PORT}/ws`;
-          }
-          return `ws://localhost:${DEV_SERVER_PORT}/ws`;
-        };
-        const baseWsUrl =
-          __DEV__ && !USE_PRODUCTION_SERVER ? getDevWsUrl() : 'wss://coffeeshop.chat/ws';
-
-        const wsUrl = `${baseWsUrl}?token=${encodeURIComponent(sessionToken)}`;
+        const wsUrl = `${webSocketUrl(server)}?token=${encodeURIComponent(sessionToken)}`;
 
         console.log('Connecting to WebSocket...');
         const ws = new WebSocket(wsUrl);

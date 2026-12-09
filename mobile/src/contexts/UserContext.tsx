@@ -9,6 +9,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
 import {queryClient} from '@services/queryClient';
+import {getActiveServer} from '@services/serverStore';
+import {userStorageKey} from '@utils/serverAddress';
 
 interface UserContextType {
   user: UserWithInterests | null;
@@ -23,12 +25,19 @@ interface UserContextType {
 
 const UserContext = createContext<UserContextType | undefined>(undefined);
 const SESSION_CHECK_TIMEOUT_MS = 5_000;
+// After the check cancels its request, how long an answer that is already
+// arriving may still take before the check is abandoned.
+const SESSION_CHECK_GRACE_MS = 2_000;
 
 export function UserProvider({children}: {children: ReactNode}) {
   const [user, setUserState] = useState<UserWithInterests | null>(null);
   const [csrfToken, setCsrfTokenState] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
+  // Each server's cached user lives under its own key (`user:<host>`). The key
+  // is fixed for this provider's lifetime: ServerProvider remounts everything
+  // below it when the server changes, so a new server gets a new provider.
+  const [userKey] = useState(() => userStorageKey(getActiveServer()));
 
   // Load user from AsyncStorage on mount
   useEffect(() => {
@@ -36,14 +45,14 @@ export function UserProvider({children}: {children: ReactNode}) {
 
     const loadUserFromStorage = async () => {
       try {
-        const savedUser = await AsyncStorage.getItem('user');
+        const savedUser = await AsyncStorage.getItem(userKey);
         if (active && savedUser) {
           const parsedUser = JSON.parse(savedUser);
           setUserState(parsedUser);
         }
       } catch (error) {
         console.error('Failed to load user from storage:', error);
-        await AsyncStorage.removeItem('user');
+        await AsyncStorage.removeItem(userKey);
       } finally {
         if (active) {
           setStorageReady(true);
@@ -55,7 +64,7 @@ export function UserProvider({children}: {children: ReactNode}) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [userKey]);
 
   // Validate the cookie after storage hydration, including when no user was cached.
   useEffect(() => {
@@ -65,13 +74,34 @@ export function UserProvider({children}: {children: ReactNode}) {
 
     let active = true;
     const controller = new AbortController();
+    let timedOut = false;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
+    let graceId: ReturnType<typeof setTimeout> | undefined;
+    // Two steps, because a timer can be merely OVERDUE. When Android's
+    // notification prompt puts the app in the background just after the request
+    // leaves, nothing reaches JavaScript until the prompt is answered; then the
+    // response and this timer are delivered together. So the timer only CANCELS
+    // the request: one still in flight ends as a timeout, one whose answer has
+    // already arrived is unaffected and wins. The second timer is the backstop
+    // for a request that never settles, so the app cannot stay on its splash.
+    const abandoned = new Promise<never>((_, reject) => {
       timeoutId = setTimeout(() => {
+        timedOut = true;
         controller.abort();
-        reject(new Error('Session check timed out'));
+        graceId = setTimeout(
+          () => reject(new Error('Session check timed out')),
+          SESSION_CHECK_GRACE_MS,
+        );
       }, SESSION_CHECK_TIMEOUT_MS);
     });
+    const clearTimers = () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+      if (graceId) {
+        clearTimeout(graceId);
+      }
+    };
 
     const validateSession = async () => {
       try {
@@ -81,7 +111,7 @@ export function UserProvider({children}: {children: ReactNode}) {
             undefined,
             controller.signal,
           ),
-          timeout,
+          abandoned,
         ]);
         if (active) {
           setUserState(serverUser);
@@ -94,19 +124,21 @@ export function UserProvider({children}: {children: ReactNode}) {
           if (active) {
             setUserState(null);
           }
-          AsyncStorage.removeItem('user').catch((cleanupError) => {
+          AsyncStorage.removeItem(userKey).catch((cleanupError) => {
             console.error('Failed to clear cached user:', cleanupError);
           });
           apiClient.clearSession().catch((cleanupError) => {
             console.error('Failed to clear session:', cleanupError);
           });
         } else {
-          console.error('Failed to validate session:', error);
+          // Our own cancellation surfaces as an AbortError; say what it was.
+          console.error(
+            'Failed to validate session:',
+            timedOut ? new Error('Session check timed out') : error,
+          );
         }
       } finally {
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
+        clearTimers();
         if (active) {
           setAuthReady(true);
         }
@@ -116,12 +148,10 @@ export function UserProvider({children}: {children: ReactNode}) {
     validateSession();
     return () => {
       active = false;
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-      }
+      clearTimers();
       controller.abort();
     };
-  }, [storageReady]);
+  }, [storageReady, userKey]);
 
   // Save user to AsyncStorage when it changes
   useEffect(() => {
@@ -132,9 +162,9 @@ export function UserProvider({children}: {children: ReactNode}) {
     const saveUserToStorage = async () => {
       try {
         if (user) {
-          await AsyncStorage.setItem('user', JSON.stringify(user));
+          await AsyncStorage.setItem(userKey, JSON.stringify(user));
         } else {
-          await AsyncStorage.removeItem('user');
+          await AsyncStorage.removeItem(userKey);
         }
       } catch (error) {
         console.error('Failed to save user to storage:', error);
@@ -142,7 +172,7 @@ export function UserProvider({children}: {children: ReactNode}) {
     };
 
     saveUserToStorage();
-  }, [storageReady, user]);
+  }, [storageReady, user, userKey]);
 
   // Wrapper for setUser that also updates CSRF token if needed
   const setUser = async (newUser: UserWithInterests | null) => {
@@ -177,7 +207,7 @@ export function UserProvider({children}: {children: ReactNode}) {
     // Clear all client-side state
     setUserState(null);
     setCsrfTokenState(null);
-    await AsyncStorage.removeItem('user');
+    await AsyncStorage.removeItem(userKey);
     await apiClient.clearSession();
     queryClient.clear();
   };

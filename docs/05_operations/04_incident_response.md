@@ -136,13 +136,13 @@ SupportBot seeds 13 FAQ entries from `server/seedSupportFaqs.ts` on first run. I
 3. Restart the server.
 4. Revoke or invalidate any old connection strings that were exposed.
 
-### FIREBASE_SERVICE_ACCOUNT_PATH (service account JSON)
+### FIREBASE_SERVICE_ACCOUNT_PATH / FIREBASE_SERVICE_ACCOUNT_JSON (service account key)
 
 1. In Firebase Console → **Project Settings → Service Accounts**, revoke the compromised key.
 2. Generate a new private key and download the JSON file.
 3. Store the new file in a secure, non-version-controlled location with `chmod 600`.
-4. Update `FIREBASE_SERVICE_ACCOUNT_PATH` in the environment.
-5. Restart the server. Confirm log: `Firebase Admin SDK initialized with service account file`.
+4. Update the environment: `FIREBASE_SERVICE_ACCOUNT_PATH` where the server reads a key file, or — on the Docker production stack — replace the value of `FIREBASE_SERVICE_ACCOUNT_JSON` in `.env.production` with the new key as one line (`jq -c . <file>`, single-quoted).
+5. Restart the server. Confirm log: `Firebase Admin SDK initialized with service account file`, or `… with the service account in FIREBASE_SERVICE_ACCOUNT_JSON`.
 
 ### After any rotation
 

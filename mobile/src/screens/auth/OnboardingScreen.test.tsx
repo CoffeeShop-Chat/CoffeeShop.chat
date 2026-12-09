@@ -12,8 +12,14 @@ jest.mock('@services/joinApi', () => ({
   },
 }));
 
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({navigate: jest.fn()}),
+  useNavigation: () => ({navigate: mockNavigate}),
+}));
+
+let mockServer = 'https://coffeeshop.chat';
+jest.mock('@contexts/ServerContext', () => ({
+  useServer: () => ({server: mockServer, isDefault: true, switchServer: jest.fn()}),
 }));
 
 const mount = async (policy: object) => {
@@ -28,8 +34,9 @@ const mount = async (policy: object) => {
   });
   return tree;
 };
-const eyebrows = (tree: renderer.ReactTestRenderer) => tree.root.findAll(n => n.props.testID === 'eyebrow-text').length;
 const text = (tree: renderer.ReactTestRenderer) => JSON.stringify(tree.toJSON());
+// The server line under the card is an eyebrow too, so look for this one by its words.
+const inviteOnlyEyebrow = (tree: renderer.ReactTestRenderer) => text(tree).includes('INVITE ONLY');
 
 describe('OnboardingScreen — joining-rule signal', () => {
   beforeEach(() => {
@@ -38,21 +45,48 @@ describe('OnboardingScreen — joining-rule signal', () => {
 
   it('code: "invite only" eyebrow and the invitation note', async () => {
     const tree = await mount({rule: 'code', venueName: null, radiusMeters: null});
-    expect(eyebrows(tree)).toBeGreaterThan(0);
+    expect(inviteOnlyEyebrow(tree)).toBe(true);
     expect(text(tree)).toContain('The beta is invitation-only');
   });
 
   it('open: no eyebrow and no note', async () => {
     const tree = await mount({rule: 'open', venueName: null, radiusMeters: null});
-    expect(eyebrows(tree)).toBe(0);
+    expect(inviteOnlyEyebrow(tree)).toBe(false);
     expect(text(tree)).not.toContain('invitation-only');
   });
 
   it('nearby rules: no "invite only" eyebrow; the note names the venue', async () => {
     const nearby = await mount({rule: 'nearby', venueName: 'Riverside Café', radiusMeters: 500});
-    expect(eyebrows(nearby)).toBe(0);
+    expect(inviteOnlyEyebrow(nearby)).toBe(false);
     expect(text(nearby)).toContain('Join when you are at Riverside Café.');
     const either = await mount({rule: 'nearby_or_code', venueName: 'Riverside Café', radiusMeters: 500});
     expect(text(either)).toContain('Join when you are at Riverside Café, or with a code.');
+  });
+});
+
+describe('OnboardingScreen — the server line', () => {
+  beforeEach(() => {
+    mockPolicyCached.mockReset();
+    mockNavigate.mockReset();
+    mockServer = 'https://coffeeshop.chat';
+  });
+
+  it('names the server the app is on', async () => {
+    const tree = await mount({rule: 'open', venueName: null, radiusMeters: null});
+    expect(text(tree)).toContain('SERVER · COFFEESHOP.CHAT');
+    mockServer = 'https://chat.example.org:8443';
+    const other = await mount({rule: 'open', venueName: null, radiusMeters: null});
+    expect(text(other)).toContain('SERVER · CHAT.EXAMPLE.ORG:8443');
+  });
+
+  it('"Use a different server" opens Choose a server', async () => {
+    const tree = await mount({rule: 'code', venueName: null, radiusMeters: null});
+    const button = tree.root.findAll(
+      n => n.props.testID === 'button-change-server' && typeof n.props.onPress === 'function',
+    )[0];
+    await act(async () => {
+      button.props.onPress();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('ChooseServer');
   });
 });

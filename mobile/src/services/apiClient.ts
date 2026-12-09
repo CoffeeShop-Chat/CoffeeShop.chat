@@ -1,43 +1,36 @@
 import CookieManager from '@react-native-cookies/cookies';
 import * as Keychain from 'react-native-keychain';
 import {Platform} from 'react-native';
-import {USE_PRODUCTION_SERVER, DEV_SERVER_PORT} from '../config/devServer';
+import {getActiveServer} from './serverStore';
+import {csrfKeychainService} from '../utils/serverAddress';
 
-// Android emulator: 10.0.2.2 maps to the host machine's localhost.
-// iOS simulator: can use localhost directly.
-const getDevBaseUrl = () => {
-  if (Platform.OS === 'android') {
-    return `http://10.0.2.2:${DEV_SERVER_PORT}`;
-  }
-  return `http://localhost:${DEV_SERVER_PORT}`;
-};
-
-export const API_BASE_URL =
-  __DEV__ && !USE_PRODUCTION_SERVER ? getDevBaseUrl() : 'https://coffeeshop.chat';
-
+/**
+ * Talks to the ACTIVE server (services/serverStore.ts). Sign-in data is kept
+ * per server and never crosses over: cookies are read and written for one
+ * server's URL, and each server has its own CSRF token (Keychain service
+ * `csrf_token:<host>`). Every method that touches that data takes the server
+ * it is for; left out, it means the active server.
+ */
 class ApiClient {
-  private baseUrl: string;
-  private csrfToken: string | null = null;
-
-  constructor(baseUrl: string) {
-    this.baseUrl = baseUrl;
-  }
+  // In-memory copy of each server's CSRF token, keyed by server URL.
+  private csrfTokens = new Map<string, string>();
 
   /**
    * Get CSRF token from secure storage
    */
-  async getCsrfToken(): Promise<string | null> {
-    if (this.csrfToken) {
-      return this.csrfToken;
+  async getCsrfToken(server: string = getActiveServer()): Promise<string | null> {
+    const cached = this.csrfTokens.get(server);
+    if (cached) {
+      return cached;
     }
 
     try {
       const credentials = await Keychain.getGenericPassword({
-        service: 'csrf_token',
+        service: csrfKeychainService(server),
       });
       if (credentials) {
-        this.csrfToken = credentials.password;
-        return this.csrfToken;
+        this.csrfTokens.set(server, credentials.password);
+        return credentials.password;
       }
     } catch (error) {
       console.error('Failed to get CSRF token from keychain:', error);
@@ -49,11 +42,11 @@ class ApiClient {
   /**
    * Store CSRF token in secure storage
    */
-  async storeCsrfToken(token: string): Promise<void> {
-    this.csrfToken = token;
+  async storeCsrfToken(token: string, server: string = getActiveServer()): Promise<void> {
+    this.csrfTokens.set(server, token);
     try {
       await Keychain.setGenericPassword('csrf_token', token, {
-        service: 'csrf_token',
+        service: csrfKeychainService(server),
       });
     } catch (error) {
       console.error('Failed to store CSRF token in keychain:', error);
@@ -63,11 +56,11 @@ class ApiClient {
   /**
    * Refresh CSRF token from server
    */
-  async refreshCsrfToken(): Promise<void> {
+  async refreshCsrfToken(server: string = getActiveServer()): Promise<void> {
     try {
       // Get CSRF token from the dedicated endpoint
-      const cookieString = await this.getCookieHeader();
-      const response = await fetch(`${this.baseUrl}/api/csrf-token`, {
+      const cookieString = await this.getCookieHeader(server);
+      const response = await fetch(`${server}/api/csrf-token`, {
         method: 'GET',
         credentials: 'include',
         headers: cookieString ? { 'Cookie': cookieString } : {},
@@ -77,7 +70,7 @@ class ApiClient {
         // CSRF token comes in response body as JSON
         const data = await response.json();
         if (data.csrfToken) {
-          await this.storeCsrfToken(data.csrfToken);
+          await this.storeCsrfToken(data.csrfToken, server);
           console.log('CSRF token refreshed successfully');
         }
       } else {
@@ -91,9 +84,9 @@ class ApiClient {
   /**
    * Get cookies and format as Cookie header string
    */
-  async getCookieHeader(): Promise<string> {
+  async getCookieHeader(server: string = getActiveServer()): Promise<string> {
     try {
-      const cookies = await CookieManager.get(this.baseUrl);
+      const cookies = await CookieManager.get(server);
       const cookieString = Object.entries(cookies)
         .map(([name, cookie]) => `${name}=${cookie.value}`)
         .join('; ');
@@ -107,7 +100,7 @@ class ApiClient {
   /**
    * Extract and store cookies from response
    */
-  async storeCookiesFromResponse(response: Response): Promise<void> {
+  async storeCookiesFromResponse(response: Response, server: string = getActiveServer()): Promise<void> {
     try {
       const setCookieHeader = response.headers.get('set-cookie');
       if (setCookieHeader) {
@@ -118,7 +111,7 @@ class ApiClient {
           const [nameValue] = cookie.split(';');
           const [name, value] = nameValue.split('=');
           if (name && value) {
-            await CookieManager.set(this.baseUrl, {
+            await CookieManager.set(server, {
               name: name.trim(),
               value: value.trim(),
             });
@@ -129,7 +122,7 @@ class ApiClient {
       // Extract CSRF token if present
       const csrfToken = response.headers.get('X-CSRF-Token');
       if (csrfToken) {
-        await this.storeCsrfToken(csrfToken);
+        await this.storeCsrfToken(csrfToken, server);
       }
     } catch (error) {
       console.error('Failed to store cookies from response:', error);
@@ -146,7 +139,11 @@ class ApiClient {
     extraHeaders?: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<T> {
-    const url = `${this.baseUrl}${endpoint}`;
+    // The server is fixed for the whole request. If the person switches server
+    // while this is in flight, the reply's cookies and CSRF token are still
+    // filed under the server that sent them.
+    const server = getActiveServer();
+    const url = `${server}${endpoint}`;
     const headers: Record<string, string> = {};
 
     // Add Content-Type for requests with body
@@ -155,7 +152,7 @@ class ApiClient {
     }
 
     // CRITICAL: Manually add Cookie header (React Native doesn't do this automatically!)
-    const cookieString = await this.getCookieHeader();
+    const cookieString = await this.getCookieHeader(server);
     if (cookieString) {
       headers['Cookie'] = cookieString;
     }
@@ -179,13 +176,13 @@ class ApiClient {
       !csrfExemptEndpoints.includes(endpoint);
 
     if (requiresCsrf) {
-      let csrfToken = await this.getCsrfToken();
+      let csrfToken = await this.getCsrfToken(server);
 
       // If no token, try to refresh
       if (!csrfToken) {
         console.log('No CSRF token available, attempting to refresh...');
-        await this.refreshCsrfToken();
-        csrfToken = await this.getCsrfToken();
+        await this.refreshCsrfToken(server);
+        csrfToken = await this.getCsrfToken(server);
       }
 
       if (csrfToken) {
@@ -211,7 +208,7 @@ class ApiClient {
       });
 
       // Store cookies from response
-      await this.storeCookiesFromResponse(response);
+      await this.storeCookiesFromResponse(response, server);
 
       // Handle non-OK responses
       if (!response.ok) {
@@ -232,8 +229,8 @@ class ApiClient {
         if (response.status === 403 && (errorMessage.includes('CSRF') || errorMessage.includes('csrf'))) {
           console.log('CSRF error detected, refreshing token and retrying...');
           // Refresh token and retry once
-          await this.refreshCsrfToken();
-          const newCsrfToken = await this.getCsrfToken();
+          await this.refreshCsrfToken(server);
+          const newCsrfToken = await this.getCsrfToken(server);
           if (newCsrfToken) {
             headers['X-CSRF-Token'] = newCsrfToken;
             const retryResponse = await fetch(url, {
@@ -243,7 +240,7 @@ class ApiClient {
               credentials: 'include',
               signal,
             });
-            await this.storeCookiesFromResponse(retryResponse);
+            await this.storeCookiesFromResponse(retryResponse, server);
             if (retryResponse.ok) {
               const retryText = await retryResponse.text();
               if (retryText) {
@@ -262,8 +259,8 @@ class ApiClient {
         }
 
         if (response.status === 401) {
-          // Clear stored credentials on 401
-          await this.clearSession();
+          // Clear stored credentials on 401 — for the server that said so, no other
+          await this.clearSession(server);
           throw new Error('Session expired. Please log in again.');
         }
 
@@ -297,15 +294,39 @@ class ApiClient {
   }
 
   /**
-   * Clear all session data (cookies and CSRF token)
+   * Clear ONE server's session data (its cookies and its CSRF token). Never
+   * CookieManager.clearAll(): that would sign the person out of every server.
    */
-  async clearSession(): Promise<void> {
+  async clearSession(server: string = getActiveServer()): Promise<void> {
+    this.csrfTokens.delete(server);
     try {
-      await CookieManager.clearAll();
-      await Keychain.resetGenericPassword({service: 'csrf_token'});
-      this.csrfToken = null;
+      await this.clearCookies(server);
     } catch (error) {
-      console.error('Failed to clear session:', error);
+      console.error('Failed to clear cookies:', error);
+    }
+    try {
+      await Keychain.resetGenericPassword({service: csrfKeychainService(server)});
+    } catch (error) {
+      console.error('Failed to clear CSRF token:', error);
+    }
+  }
+
+  /**
+   * Remove every cookie stored for one server's URL. iOS can delete a cookie by
+   * name. Android cannot (CookieManager.clearByName rejects there), so each
+   * cookie is overwritten with one that has already expired, which removes it.
+   */
+  private async clearCookies(server: string): Promise<void> {
+    const cookies = await CookieManager.get(server);
+    for (const name of Object.keys(cookies)) {
+      if (Platform.OS === 'ios') {
+        await CookieManager.clearByName(server, name);
+      } else {
+        await CookieManager.setFromResponse(
+          server,
+          `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
+        );
+      }
     }
   }
 
@@ -338,5 +359,5 @@ class ApiClient {
 }
 
 // Export singleton instance
-export const apiClient = new ApiClient(API_BASE_URL);
+export const apiClient = new ApiClient();
 export default apiClient;

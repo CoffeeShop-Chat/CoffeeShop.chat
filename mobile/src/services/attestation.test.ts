@@ -16,10 +16,51 @@ jest.mock('react-native', () => ({
   },
 }));
 
+let mockDefaultServer = true;
+let mockServerInfo: unknown = null;
+const mockLoadServerInfo = jest.fn();
+jest.mock('./serverStore', () => ({
+  isDefaultServer: () => mockDefaultServer,
+  getActiveServerInfo: () => mockServerInfo,
+  loadActiveServerInfo: (...a: any[]) => mockLoadServerInfo(...a),
+}));
+
 import { getAttestationToken, clearAttestationCache } from './attestation';
 import { Platform } from 'react-native';
 
-beforeEach(() => { mockRequestIntegrityToken.mockReset(); clearAttestationCache(); (Platform as any).OS = 'android'; });
+beforeEach(() => {
+  mockRequestIntegrityToken.mockReset();
+  clearAttestationCache();
+  (Platform as any).OS = 'android';
+  mockDefaultServer = true;
+  mockServerInfo = null;
+  mockLoadServerInfo.mockReset().mockResolvedValue(null);
+});
+
+describe('getAttestationToken on a server that is not the default', () => {
+  const infoWith = (beanEarning: boolean) => ({ features: { pushProjectId: null, beanEarning, voiceNotes: false } });
+  beforeEach(() => { mockDefaultServer = false; mockRequestIntegrityToken.mockResolvedValue('TOKEN_1'); });
+
+  it('sends nothing where the server does not offer Bean earning', async () => {
+    mockServerInfo = infoWith(false);
+    expect(await getAttestationToken('u1', 'd1')).toBeNull();
+    expect(mockRequestIntegrityToken).not.toHaveBeenCalled();
+  });
+  it('sends nothing when the server could not be asked', async () => {
+    expect(await getAttestationToken('u1', 'd1')).toBeNull();
+    expect(mockLoadServerInfo).toHaveBeenCalledTimes(1);
+    expect(mockRequestIntegrityToken).not.toHaveBeenCalled();
+  });
+  it('works as usual where the server says Bean earning is on', async () => {
+    mockServerInfo = infoWith(true);
+    expect(await getAttestationToken('u1', 'd1')).toEqual({ token: 'TOKEN_1', platform: 'android' });
+    expect(mockLoadServerInfo).not.toHaveBeenCalled();
+  });
+  it('asks the server when its answer is not in memory yet', async () => {
+    mockLoadServerInfo.mockResolvedValue(infoWith(true));
+    expect(await getAttestationToken('u1', 'd1')).toEqual({ token: 'TOKEN_1', platform: 'android' });
+  });
+});
 
 describe('getAttestationToken', () => {
   it('returns the native token on success', async () => {

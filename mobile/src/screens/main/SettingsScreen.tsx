@@ -5,6 +5,9 @@ import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native'
 import {useUser} from '@contexts/UserContext';
 import {useNotifications} from '@contexts/NotificationContext';
 import {useThemeContext} from '@contexts/ThemeContext';
+import {useServer} from '@contexts/ServerContext';
+import {serverHost} from '@utils/serverAddress';
+import {PUSH_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
 import {SettingsOption} from '@components/SettingsOption';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
@@ -22,8 +25,9 @@ export function SettingsScreen() {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<Record<string, {openLinkEmail?: boolean} | undefined>, string>>();
   const {user, setUser, logout} = useUser();
-  const {hasPermission, requestPermission, fcmToken} = useNotifications();
+  const {hasPermission, requestPermission, fcmToken, pushAvailable} = useNotifications();
   const {themeMode, setThemeMode} = useThemeContext();
+  const {server} = useServer();
   const queryClient = useQueryClient();
 
   // Fetch email credential status
@@ -373,23 +377,44 @@ export function SettingsScreen() {
         </View>
 
         <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
-          <SettingsOption
-            icon="bell"
-            title="Push Notifications"
-            subtitle={
-              hasPermission
-                ? 'Notifications enabled'
-                : 'Tap to enable notifications'
-            }
-            type="switch"
-            switchValue={hasPermission}
-            onSwitchChange={async enabled => {
-              if (enabled) {
-                const granted = await requestPermission();
-                if (!granted) {
+          {pushAvailable === false ? (
+            <SettingsOption
+              icon="bell-off"
+              title="Push Notifications"
+              subtitle={PUSH_UNAVAILABLE_MESSAGE}
+              showChevron={false}
+            />
+          ) : (
+            <SettingsOption
+              icon="bell"
+              title="Push Notifications"
+              subtitle={
+                hasPermission
+                  ? 'Notifications enabled'
+                  : 'Tap to enable notifications'
+              }
+              type="switch"
+              switchValue={hasPermission}
+              onSwitchChange={async enabled => {
+                if (enabled) {
+                  const granted = await requestPermission();
+                  if (!granted) {
+                    Alert.alert(
+                      'Permission Required',
+                      'To enable notifications, please allow notification permission in your device settings.',
+                      [
+                        {text: 'Cancel', style: 'cancel'},
+                        {
+                          text: 'Open Settings',
+                          onPress: () => Linking.openSettings(),
+                        },
+                      ],
+                    );
+                  }
+                } else {
                   Alert.alert(
-                    'Permission Required',
-                    'To enable notifications, please allow notification permission in your device settings.',
+                    'Disable Notifications',
+                    'To disable notifications, please turn them off in your device settings.',
                     [
                       {text: 'Cancel', style: 'cancel'},
                       {
@@ -399,21 +424,9 @@ export function SettingsScreen() {
                     ],
                   );
                 }
-              } else {
-                Alert.alert(
-                  'Disable Notifications',
-                  'To disable notifications, please turn them off in your device settings.',
-                  [
-                    {text: 'Cancel', style: 'cancel'},
-                    {
-                      text: 'Open Settings',
-                      onPress: () => Linking.openSettings(),
-                    },
-                  ],
-                );
-              }
-            }}
-          />
+              }}
+            />
+          )}
 
           {fcmToken && (
             <>
@@ -434,6 +447,33 @@ export function SettingsScreen() {
               />
             </>
           )}
+        </Surface>
+
+        {/* Server Section */}
+        <View style={styles.sectionHeader}>
+          <Text variant="labelSmall" style={[styles.sectionTitle, {color: theme.colors.onSurfaceVariant}]}>
+            SERVER
+          </Text>
+        </View>
+
+        <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          <SettingsOption
+            icon="server"
+            title="Server"
+            value={serverHost(server)}
+            showChevron={false}
+          />
+          {rule}
+
+          <SettingsOption
+            icon="swap-horizontal"
+            title="Switch server"
+            subtitle="Each server keeps its own sign-in on this phone. Switching does not log you out here."
+            onPress={() => {
+              // @ts-ignore - navigation types
+              navigation.navigate('ChooseServer', {fromSettings: true});
+            }}
+          />
         </Surface>
 
         {/* About Section */}

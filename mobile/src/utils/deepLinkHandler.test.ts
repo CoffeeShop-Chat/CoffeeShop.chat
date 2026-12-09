@@ -6,10 +6,12 @@ jest.mock('@services/apiClient', () => ({
   },
 }));
 
+import {Linking} from 'react-native';
 import {
   handleMagicLinkLogin,
   handleEmailVerification,
   parseDeepLink,
+  setupDeepLinkListener,
 } from './deepLinkHandler';
 
 beforeEach(() => {
@@ -58,5 +60,42 @@ describe('handleEmailVerification (sibling path unchanged)', () => {
   it('GETs /api/users/verify-email/:token', async () => {
     await handleEmailVerification('vtok');
     expect(mockGet).toHaveBeenCalledWith('/api/users/verify-email/vtok');
+  });
+});
+
+describe('setupDeepLinkListener', () => {
+  it('acts on the link that launched the app once per app run, however often it is set up', async () => {
+    const getInitialURL = jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('coffeeshop://magic-link/AbC123');
+    const addEventListener = jest
+      .spyOn(Linking, 'addEventListener')
+      .mockReturnValue({remove: jest.fn()} as unknown as ReturnType<typeof Linking.addEventListener>);
+    const settle = async () => {
+      for (let i = 0; i < 3; i++) {
+        await Promise.resolve();
+      }
+    };
+    try {
+      const first = jest.fn();
+      const stopFirst = setupDeepLinkListener(first);
+      await settle();
+      expect(first).toHaveBeenCalledWith({type: 'magic-link', token: 'AbC123'});
+
+      // The navigator is mounted again (a switch of server): same launch link, no second run.
+      stopFirst();
+      const second = jest.fn();
+      setupDeepLinkListener(second);
+      await settle();
+      expect(second).not.toHaveBeenCalled();
+      expect(getInitialURL).toHaveBeenCalledTimes(1);
+
+      // Links that arrive while the app is open still reach the newest listener.
+      expect(addEventListener).toHaveBeenCalledTimes(2);
+      const onUrl = addEventListener.mock.calls[1][1] as (event: {url: string}) => void;
+      onUrl({url: 'coffeeshop://verify-email/tok9'});
+      expect(second).toHaveBeenCalledWith({type: 'verify', token: 'tok9'});
+    } finally {
+      getInitialURL.mockRestore();
+      addEventListener.mockRestore();
+    }
   });
 });

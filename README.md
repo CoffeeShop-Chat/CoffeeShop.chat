@@ -42,7 +42,9 @@ npm run dev                 # server + web client on PORT (default 5000)
 More detail:
 
 - Local setup — [`docs/01_development/01_local_setup.md`](docs/01_development/01_local_setup.md)
-- Running your own production instance — [`docs/03_hosting/`](docs/03_hosting/)
+- Running your own server, which the official app can connect to —
+  [`docs/03_hosting/08_run_your_own_server.md`](docs/03_hosting/08_run_your_own_server.md)
+  (the rest of [`docs/03_hosting/`](docs/03_hosting/) has the deployment detail)
 - Mobile app — [`mobile/README.md`](mobile/README.md)
 
 ## Building your own client

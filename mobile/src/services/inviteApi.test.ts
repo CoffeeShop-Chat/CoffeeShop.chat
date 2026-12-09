@@ -77,4 +77,16 @@ describe('inviteApi.requiredCached', () => {
     const fresh = require('./inviteApi');
     expect(await fresh.inviteApi.requiredCached()).toBe(true);
   });
+  it('asks again once the cache is dropped (a switch to a different server)', async () => {
+    inviteApi.clearRequiredCache();
+    mockGet.mockResolvedValue({required: false});
+    expect(await inviteApi.requiredCached()).toBe(false);
+    expect(await inviteApi.requiredCached()).toBe(false);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+
+    inviteApi.clearRequiredCache();
+    mockGet.mockResolvedValue({required: true});
+    expect(await inviteApi.requiredCached()).toBe(true);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
 });

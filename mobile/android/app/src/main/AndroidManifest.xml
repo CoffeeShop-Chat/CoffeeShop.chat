@@ -42,6 +42,9 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="coffeeshop" android:host="verify" />
             <data android:scheme="coffeeshop" android:host="magic-link" />
+            <!-- Share link to a server: coffeeshop://server/<host>. Opens "Choose a
+                 server" with the address filled in; it never switches by itself. -->
+            <data android:scheme="coffeeshop" android:host="server" />
         </intent-filter>
         <!-- Android App Links: emailed https magic links open the app instead of the
              browser. autoVerify makes Android fetch coffeeshop.chat's

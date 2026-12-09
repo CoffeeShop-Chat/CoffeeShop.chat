@@ -1,9 +1,7 @@
-// AvatarTile → resolveAvatarUrl → apiClient, whose real module pulls in
-// @react-native-cookies/cookies + react-native-keychain (untransformed native
-// modules Jest can't parse). Mock the API_BASE_URL boundary the same way
-// avatarUrl.test.ts does, so this suite doesn't have to load that chain.
-jest.mock('@services/apiClient', () => ({
-  API_BASE_URL: 'http://localhost:5001',
+// AvatarTile → resolveAvatarUrl → serverStore. Mock the active-server boundary
+// the same way avatarUrl.test.ts does.
+jest.mock('@services/serverStore', () => ({
+  getActiveServer: () => 'http://localhost:5001',
 }));
 
 import React from 'react';

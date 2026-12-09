@@ -87,6 +87,20 @@ Once the closed test has run **12+ testers for 14+ consecutive days** (personal-
 from Step 1), apply for production access from the Play Console. Production access review is a
 separate, additional review from the closed-testing review in Step 3/6.
 
+## If a reviewer asks about servers chosen by the user
+
+The app can connect to a server other than coffeeshop.chat when the user types its address. Apps
+that work this way are established on the store, but Google expects apps with user content to be
+moderated, so a reviewer may ask. The answer has three parts:
+
+1. **The default server is moderated** — coffeeshop.chat, as described in this submission.
+2. **Another server is the user's informed choice.** Before connecting, the app shows a
+   confirmation screen naming the server's operator and stating that coffeeshop.chat cannot see or
+   act on anything there. A link can never switch the server by itself.
+3. **Each server has its own Terms**, shown at sign-up; the app refuses sign-up on a server whose
+   Terms it cannot load. The 18+ confirmation is in the app for every server. Reports and blocks
+   go to the operator of the server the user is on.
+
 ---
 
 ## Related

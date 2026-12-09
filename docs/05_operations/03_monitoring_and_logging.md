@@ -184,7 +184,8 @@ Firebase credentials not configured. Push notifications will not work.
 | Variable | Purpose |
 |---|---|
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | Path to service account JSON (development) |
-| `FIREBASE_PROJECT_ID` | Project ID for Application Default Credentials (production) |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | The service account key as one line of JSON (Docker / the single-VPS production stack) |
+| `FIREBASE_PROJECT_ID` | Project ID for Application Default Credentials (Google infrastructure only) |
 
 Never commit the service account JSON file. Add `serviceAccountKey.json` and `firebase-adminsdk-*.json` to `.gitignore`.
 

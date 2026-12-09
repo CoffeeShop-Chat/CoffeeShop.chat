@@ -105,6 +105,7 @@ server/
 ├── emailService.ts       # Nodemailer / Resend transactional email
 ├── matchService.ts       # Interest-based user scoring algorithm
 ├── notificationService.ts# Firebase Admin SDK — FCM push notifications
+├── firebaseCredentials.ts # Which Firebase credentials apply (JSON in env, key file, or project id); pure
 ├── passwordUtils.ts      # bcrypt hashing, password strength validation
 ├── ipPseudonymization.ts # GDPR-compliant IP hashing middleware
 ├── loadEnv.ts            # Loads .env before any module is imported
@@ -214,6 +215,9 @@ mobile/
                       #   main/DuelsHubScreen.tsx — duel list, create challenge, leaderboard entry
                       #   main/DuelScreen.tsx — in-progress duel question/answer flow
                       #   main/FriendsScreen.tsx — friends list / requests tabs (no location/presence)
+                      #   server/ChooseServerScreen.tsx — type or receive a server address, check it
+                      #   server/ConfirmServerScreen.tsx — who runs the server, what works there; the
+                      #     only button that switches server
     ├── components/   # Shared RN UI components
                       #   CafeTabBar.tsx — custom bottom tab bar (crema active tint + top indicator,
                       #     hairline, mono micro-labels, tabBarBadge dot); themes the 5 main tabs
@@ -224,11 +228,17 @@ mobile/
                       #     stamp-initial fallback (never blank)
                       #   ui/ — Café Quotidien design primitives: Eyebrow.tsx (mono uppercase
                       #     micro-label), WarnCallout.tsx (boxed warn-toned callout)
-    ├── contexts/     # UserContext, WebSocketContext, ThemeContext, NotificationContext
+    ├── contexts/     # ServerContext (loads the server choice first; a switch remounts everything below),
+                      #   UserContext, WebSocketContext, ThemeContext, NotificationContext
     ├── navigation/   # React Navigation stacks (AppNavigator.tsx + navigationService.ts)
     ├── config/       # devServer.ts — one-flip local-dev targeting (USE_PRODUCTION_SERVER,
-                      #     DEV_SERVER_PORT=5001); single source consumed by apiClient.ts + WebSocketContext.tsx
-    ├── services/     # apiClient.ts (exports API_BASE_URL), queryClient.ts
+                      #     DEV_SERVER_PORT=5001); read only by services/serverStore.ts
+    ├── services/     # apiClient.ts (talks to the active server; per-server cookies + CSRF), queryClient.ts
+                      #   serverStore.ts — THE one place that knows the server address: DEFAULT_SERVER,
+                      #     getActiveServer/setActiveServer, knownServers, fetchServerInfo
+                      #   legacySignInMigration.ts — one-time move of the old sign-in keys to per-server keys
+                      #   pushRegistration.ts — push only where it can work; unregister before leaving a server
+                      #   appFirebase.ts — the Firebase project this build was made with
                       #   authApi.ts — anonymous account creation (createAnonymousUser → POST /api/users/anonymous,
                       #     sends ageAttested; establishes the session cookie)
                       #   duelApi.ts — typed fetch helpers for the /api/duels endpoints (mobile)
@@ -240,13 +250,17 @@ mobile/
                       #   inviteApi.ts — closed-beta invite gate: fail-closed required() + its module-cached
                       #     requiredCached() (one fetch/app-run; no screen calls it now),
                       #     validate(code), request({email,message?,ageAttested})
-                      #   tosApi.ts — fetchTos() GETs {API_BASE_URL}/TOS.md (live canonical ToS); throws on
+                      #   tosApi.ts — fetchTos() GETs the active server's /TOS.md (its live Terms); throws on
                       #     non-200/network/empty so the Terms screen owns the summary fallback
     ├── types/        # Mobile-specific TypeScript types; also hand-mirrors @shared/* runtime VALUES for the
                       #   @shared babel alias (see CLAUDE.md gotcha) — schema.ts mirrors INTERESTS/AGE_RANGES/GENDERS,
-                      #   constants.ts mirrors BADGE_NAMES
+                      #   constants.ts mirrors BADGE_NAMES and API_VERSION (the latter pinned by tests/unit/apiVersionMirror.test.ts)
     └── utils/        # Utility helpers
                       #   avatarUrl.ts — absolutizes the server's relative avatar path as ?format=png
+                      #   serverAddress.ts — pure server-address helpers: normalizeServerAddress, per-server
+                      #     key names, webSocketUrl, parseServerInfo (no native imports)
+                      #   serverCopy.ts — pure: choose-a-server messages, pushAllowed / attestationAllowed,
+                      #     the "On this server" lines
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
                       #   joinPolicy.ts — pure joining-rule helpers: fail-closed parsing, rule-dependent copy,
                       #     joinRefusalAlert (no native imports, so screens can use it under Jest)

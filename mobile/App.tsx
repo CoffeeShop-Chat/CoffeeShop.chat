@@ -14,6 +14,7 @@ import {cafeLightTheme, cafeDarkTheme} from '@/theme/cafeQuotidien';
 
 // Contexts
 import {ThemeProvider, useThemeContext} from '@contexts/ThemeContext';
+import {ServerProvider} from '@contexts/ServerContext';
 import {UserProvider} from '@contexts/UserContext';
 import {WebSocketProvider} from '@contexts/WebSocketContext';
 import {NotificationProvider} from '@contexts/NotificationContext';
@@ -30,17 +31,20 @@ function AppContent() {
 
   return (
     <PaperProvider theme={theme}>
-      <UserProvider>
-        <NotificationProvider>
-          <WebSocketProvider>
-            <StatusBar
-              barStyle={isDarkMode ? 'light-content' : 'dark-content'}
-              backgroundColor={theme.colors.background}
-            />
-            <AppNavigator />
-          </WebSocketProvider>
-        </NotificationProvider>
-      </UserProvider>
+      {/* Waits for the saved server choice, and remounts everything below when it changes. */}
+      <ServerProvider>
+        <UserProvider>
+          <NotificationProvider>
+            <WebSocketProvider>
+              <StatusBar
+                barStyle={isDarkMode ? 'light-content' : 'dark-content'}
+                backgroundColor={theme.colors.background}
+              />
+              <AppNavigator />
+            </WebSocketProvider>
+          </NotificationProvider>
+        </UserProvider>
+      </ServerProvider>
     </PaperProvider>
   );
 }

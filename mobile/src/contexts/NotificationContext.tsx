@@ -10,9 +10,9 @@ import {Platform, PermissionsAndroid, Alert} from 'react-native';
 import messaging, {
   FirebaseMessagingTypes,
 } from '@react-native-firebase/messaging';
-import firebase from '@react-native-firebase/app';
 import {useUser} from './UserContext';
-import apiClient from '@services/apiClient';
+import {appFirebaseProjectId} from '@services/appFirebase';
+import {pushAvailableOnActiveServer, registerPushToken} from '@services/pushRegistration';
 import {navigate} from '@navigation/navigationService';
 
 export interface NotificationPayload {
@@ -31,6 +31,8 @@ export interface NotificationPayload {
 interface NotificationContextType {
   fcmToken: string | null;
   hasPermission: boolean;
+  /** Whether push can work on the active server; null until that is known. */
+  pushAvailable: boolean | null;
   requestPermission: () => Promise<boolean>;
   refreshToken: () => Promise<void>;
 }
@@ -43,6 +45,21 @@ export function NotificationProvider({children}: {children: ReactNode}) {
   const [fcmToken, setFcmToken] = useState<string | null>(null);
   const [hasPermission, setHasPermission] = useState(false);
   const {user} = useUser();
+  // null = not known yet. This provider is remounted when the server changes
+  // (ServerProvider), so the answer is about one server for its whole life.
+  const [pushAvailable, setPushAvailable] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    pushAvailableOnActiveServer().then(available => {
+      if (active) {
+        setPushAvailable(available);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   /**
    * Request notification permission
@@ -98,6 +115,11 @@ export function NotificationProvider({children}: {children: ReactNode}) {
    * Get or refresh FCM token
    */
   const refreshToken = useCallback(async () => {
+    // On a server where push cannot work, nothing is fetched and nothing is
+    // registered: this device's token is never sent to it.
+    if (!pushAvailable) {
+      return;
+    }
     try {
       // Debug builds ship with a placeholder google-services.json
       // ("current_key": "YOUR_API_KEY"), so messaging().getToken() always
@@ -105,8 +127,7 @@ export function NotificationProvider({children}: {children: ReactNode}) {
       // error level. Skip the fetch entirely when Firebase isn't really
       // configured; a release build with a real key never matches this and
       // falls through to the normal getToken()/console.error path below.
-      const apiKey = firebase.app().options.apiKey;
-      if (!apiKey || apiKey.startsWith('YOUR_')) {
+      if (!appFirebaseProjectId()) {
         console.log(
           'Firebase not configured — FCM disabled (expected in debug builds)',
         );
@@ -119,20 +140,13 @@ export function NotificationProvider({children}: {children: ReactNode}) {
 
       // Register token with backend if user is authenticated
       if (user && token) {
-        await apiClient.post('/api/notifications/register', {
-          fcmToken: token,
-          platform: Platform.OS,
-          deviceInfo: {
-            os: Platform.OS,
-            osVersion: Platform.Version,
-          },
-        });
+        await registerPushToken(token, true);
         console.log('FCM token registered with backend');
       }
     } catch (error) {
       console.error('Error getting FCM token:', error);
     }
-  }, [user]);
+  }, [user, pushAvailable]);
 
   /**
    * Handle notification press - navigate to relevant screen
@@ -265,10 +279,9 @@ export function NotificationProvider({children}: {children: ReactNode}) {
       console.log('FCM token refreshed:', token);
       setFcmToken(token);
 
-      if (user) {
-        apiClient.post('/api/notifications/register', {
-          fcmToken: token,
-          platform: Platform.OS,
+      if (user && pushAvailable) {
+        registerPushToken(token, false).catch(error => {
+          console.error('Error registering refreshed FCM token:', error);
         });
       }
     });
@@ -278,13 +291,15 @@ export function NotificationProvider({children}: {children: ReactNode}) {
       unsubscribeOnNotificationOpenedApp?.();
       unsubscribeOnTokenRefresh();
     };
-  }, [user, refreshToken, handleNotificationPress]);
+  }, [user, pushAvailable, refreshToken, handleNotificationPress]);
 
   /**
    * Request permission when user logs in
    */
   useEffect(() => {
-    if (user && !hasPermission) {
+    // Not on a server where push cannot work: asking for a permission that
+    // does nothing there would only confuse.
+    if (user && !hasPermission && pushAvailable) {
       // Auto-request permission when user logs in
       requestPermission().then(granted => {
         if (granted) {
@@ -292,11 +307,12 @@ export function NotificationProvider({children}: {children: ReactNode}) {
         }
       });
     }
-  }, [user, hasPermission, requestPermission, refreshToken]);
+  }, [user, hasPermission, pushAvailable, requestPermission, refreshToken]);
 
   const value: NotificationContextType = {
     fcmToken,
     hasPermission,
+    pushAvailable,
     requestPermission,
     refreshToken,
   };

@@ -199,6 +199,11 @@ React Native **does not automatically send cookies** like web browsers. Our `api
 3. Manually attaches `Cookie` header to all requests
 4. Handles CSRF tokens via secure keychain storage
 
+Sign-in data is kept **per server** (the app can talk to servers other than the default one — see
+"Choosing a server" in `docs/01_development/05_mobile_app.md`): cookies are read and written for the
+active server's URL, the CSRF token is in Keychain service `csrf_token:<host>`, and the cached user is
+in AsyncStorage `user:<host>`. Logging out clears the active server only — never `CookieManager.clearAll()`.
+
 #### WebSocket Authentication
 
 WebSockets in React Native don't support custom headers. The backend must extract session cookies from the WebSocket upgrade request. Our implementation includes:
@@ -472,6 +477,52 @@ Verify:
 
 ---
 
+## Choose a server — on-device verification (manual; not in CI)
+
+The app can talk to a server other than the default one. Jest covers the address handling, the
+two screens, the switch, and the push / Bean / Terms rules; what it cannot show is real cookies,
+real navigation after a switch, and the share link reaching the app.
+
+Use two **local** servers, never production. They need two host names, because cookies are kept
+per host name and ignore the port: `10.0.2.2:5001` (the dev default) and
+`http://<your LAN address>:5002`.
+
+1. `USE_PRODUCTION_SERVER = false`; `PORT=5001 npm run dev` and `PORT=5002 npm run dev`;
+   rebuild the app (`npm run android`); `adb shell pm clear com.coffeeshopmobile`.
+2. Under the welcome card: "SERVER · 10.0.2.2:5001" and "Use a different server". Sign up.
+3. Settings → Switch server → `http://<LAN>:5002` → Check server → the confirmation screen
+   (name, operator, contact, joining rule, the warning, what does not work) → Continue to their
+   Terms → the other server's welcome screen. Sign up there.
+4. Settings there says "Push notifications are not available on this server".
+5. Settings → Switch server → tap `10.0.2.2:5001` under "Servers you have used" → straight in,
+   still signed in. Switch back the same way → still signed in there too.
+6. Log out on one server; the other stays signed in.
+7. `adb shell am start -W -a android.intent.action.VIEW -d "coffeeshop://server/http://<LAN>:5002" com.coffeeshopmobile`
+   → Choose a server with the address filled in, nothing switched. Repeat after
+   `adb shell am force-stop com.coffeeshopmobile` (cold start).
+8. Unreachable (`http://10.0.2.2:5999`), not a server (any other web server — e.g.
+   `python3 -m http.server 5003`, then `http://10.0.2.2:5003`; an outside site only works if the
+   emulator has internet), too new (start a server with `API_VERSION = 2` in
+   `shared/constants.ts`, uncommitted) each show their own message.
+9. On the second server, start sign-up, stop that server before the Terms step, continue: the
+   Terms step shows an error and "Try again" with Accept disabled; start the server, Try again.
+
+Last run: 2026-12-09, Android emulator, debug build 1.5 — every step above passed.
+
+Tips learned on that run: type addresses slowly (`adb shell input text` drops characters in this
+field on a slow emulator — check the field before pressing Check server); dismiss React Native's
+debug banners, which sit over the tab bar; and if Android shows "isn't responding" while the
+app's threads are idle (seen once, not reproducible), press Wait.
+
+Known unknowns: iOS has been run under Jest only; a release build refuses `http://`, so these
+steps need real https servers there.
+
+A fork that wants its own default server changes `RELEASE_SERVER` in
+`src/services/serverStore.ts`, and for push and Bean earning also its Firebase project and store
+listing.
+
+---
+
 ## Invite gate — on-device verification (manual; not in CI)
 
 The closed-beta invite gate (`OnboardingScreen.tsx` welcome signal + `InviteScreen.tsx` +
@@ -580,6 +631,8 @@ To test a dev build against a local server, edit `mobile/src/config/devServer.ts
    (Android emulator reaches the host as `10.0.2.2`; iOS simulator as `localhost`.)
 3. Revert `USE_PRODUCTION_SERVER` to `true` before committing — dev builds default to production
    on purpose so an unconfigured checkout behaves like the shipped app.
+4. The flag sets the **default** server only. If a different server was chosen in the app, that choice
+   is saved on the device and wins; clear it with `adb shell pm clear com.coffeeshopmobile`.
 
 Known unknowns to check first:
 - The CSRF-exempt list in `apiClient.ts` must include `/api/invite/validate` and

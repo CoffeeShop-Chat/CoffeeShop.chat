@@ -57,6 +57,20 @@ export function tooFarMessage(policy: PublicJoinPolicy): string {
   return `You need to be within ${radiusOf(policy)} of ${venueOf(policy)} ${how}. Try again when you are there.`;
 }
 
+/** One sentence saying who may join; shown before someone switches to a server. */
+export function joinRuleSummary(policy: PublicJoinPolicy): string {
+  switch (policy.rule) {
+    case 'open':
+      return 'Open to anyone';
+    case 'code':
+      return 'Invitation code needed';
+    case 'nearby':
+      return `Be near ${venueOf(policy)}`;
+    case 'nearby_or_code':
+      return `Be near ${venueOf(policy)}, or have a code`;
+  }
+}
+
 /** One line under the welcome screen's sign-up button; null when sign-up is open. */
 export function welcomeNote(policy: PublicJoinPolicy): string | null {
   switch (policy.rule) {

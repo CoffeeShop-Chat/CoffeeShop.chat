@@ -1,5 +1,6 @@
 import {Linking} from 'react-native';
 import apiClient from '@services/apiClient';
+import {getActiveServer} from '@services/serverStore';
 import {parseDeepLink, type DeepLinkData} from './parseDeepLink';
 
 // Pure URL parsing lives in ./parseDeepLink (unit-tested, no native imports).
@@ -49,6 +50,12 @@ export async function handleMagicLinkLogin(
   }
 }
 
+// The link that launched the app is acted on ONCE per app run. This listener is
+// set up again whenever the navigator is mounted again — which a switch of
+// server does — and the platform keeps answering getInitialURL() with the same
+// link; without this guard a switch would act on the launch link a second time.
+let initialUrlHandled = false;
+
 /**
  * Setup deep link listener
  */
@@ -56,18 +63,21 @@ export function setupDeepLinkListener(
   callback: (data: DeepLinkData) => void,
 ): () => void {
   // Handle initial URL (app opened from deep link)
-  Linking.getInitialURL().then(url => {
-    if (url) {
-      const data = parseDeepLink(url);
-      if (data.type) {
-        callback(data);
+  if (!initialUrlHandled) {
+    initialUrlHandled = true;
+    Linking.getInitialURL().then(url => {
+      if (url) {
+        const data = parseDeepLink(url, getActiveServer());
+        if (data.type) {
+          callback(data);
+        }
       }
-    }
-  });
+    });
+  }
 
   // Handle subsequent deep links (app already open)
   const subscription = Linking.addEventListener('url', event => {
-    const data = parseDeepLink(event.url);
+    const data = parseDeepLink(event.url, getActiveServer());
     if (data.type) {
       callback(data);
     }
