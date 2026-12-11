@@ -6,6 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { MIN_PER_CELL, FLOOR_BY_DIFFICULTY, AI_BATCH_PER_CELL } from "../server/triviaConfig";
 import { makeClaudeProvider, makeCodexProvider } from "../server/ai/cliProviders";
 import { generateBatch } from "../server/ai/generateBatch";
+import { loadSimilarityIndex } from "../server/triviaSimilarityPool";
 
 // Thin cells (below the floor for their difficulty — FLOOR_BY_DIFFICULTY, which
 // defaults to MIN_PER_CELL per cell). Pass `onlyInterests` to restrict the sweep
@@ -96,7 +97,9 @@ async function main() {
     }
     console.log(`Topology: ${providers[0].name} generates → ${providers[1].name} validates (source=${sourceLabel})`);
   }
-  const out = await generateBatch({ cells, providers, isKnownHash: knownHash, topology: batchTopology, sourceLabel });
+  // Reworded copies of questions already in the database are dropped before verification.
+  const rewordedCopies = await loadSimilarityIndex();
+  const out = await generateBatch({ cells, providers, isKnownHash: knownHash, rewordedCopies, topology: batchTopology, sourceLabel });
   mkdirSync("data", { recursive: true });
   const path = `data/ai-trivia-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
   writeFileSync(path, JSON.stringify({ generatedAt: new Date().toISOString(), questions: out }, null, 2));

@@ -1,4 +1,6 @@
 import { storage } from './storage';
+import { THE_TRIVIA_API_CATEGORY_MAP } from './triviaImportCategories';
+import { createImportGuard } from './triviaSimilarityPool';
 
 interface TheTriviaAPIQuestion {
   question: { text: string };
@@ -10,19 +12,12 @@ interface TheTriviaAPIQuestion {
 
 const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-// The Trivia API category slug → our INTERESTS value.
-const CATEGORY_MAP: Record<string, string> = {
-  music: 'Music',
-  sport_and_leisure: 'Sports',
-  film_and_tv: 'Movies',
-  arts_and_literature: 'Literature',
-  history: 'Philosophy',
-  society_and_culture: 'Philosophy',
-  science: 'Science',
-  geography: 'Travel',
-  food_and_drink: 'Food',
-  general_knowledge: 'Science',
-};
+// The Trivia API category slug → our INTERESTS value (shared table; general
+// knowledge and society & culture are no longer imported, 2026-12-11).
+const CATEGORY_MAP = THE_TRIVIA_API_CATEGORY_MAP;
+
+/** Refuses text with leftover HTML codes and reworded copies (server/triviaSimilarityPool.ts). */
+const acceptable = createImportGuard();
 
 async function fetchCategory(slug: string, interest: string, perCategory: number): Promise<{ imported: number; skipped: number }> {
   let imported = 0, skipped = 0;
@@ -35,6 +30,7 @@ async function fetchCategory(slug: string, interest: string, perCategory: number
       if (!Array.isArray(data) || data.length === 0) break;
       for (const q of data) {
         if (q.incorrectAnswers?.length !== 3) { skipped++; continue; }
+        if (!(await acceptable(interest, q.question.text, q.correctAnswer, q.incorrectAnswers))) { skipped++; continue; }
         const created = await storage.createTriviaQuestion({
           interest, difficulty: q.difficulty, question: q.question.text,
           correctAnswer: q.correctAnswer, wrongAnswers: q.incorrectAnswers,

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { generateBatch } from "../../server/ai/generateBatch";
 import type { QuestionProvider, RawCandidate } from "../../server/ai/questionProvider";
+import { createSimilarityIndex } from "../../server/triviaSimilarity";
 
 const good: RawCandidate = { interest: "Gaming", difficulty: "easy", question: "Who makes the Xbox?", correctAnswer: "Microsoft", wrongAnswers: ["Sony","Nintendo","Sega"] };
 const malformed: RawCandidate = { ...good, question: "x", wrongAnswers: ["a","b"] as any };
@@ -59,5 +60,21 @@ describe("generateBatch", () => {
     // claude's generate threw but was caught; gpt's `good` still flows through (both verify ok) → published.
     expect(out.length).toBe(1);
     expect(out[0].status).toBe("published");
+  });
+  it("drops reworded copies of known questions and of each other before anyone verifies them", async () => {
+    const copyOfKnown: RawCandidate = { interest: "Gaming", difficulty: "easy", question: "Which company makes the Xbox consoles?", correctAnswer: "Microsoft", wrongAnswers: ["Sony", "Nintendo", "Sega"] };
+    const fresh: RawCandidate = { interest: "Gaming", difficulty: "easy", question: "Which plumber is Nintendo's mascot?", correctAnswer: "Mario", wrongAnswers: ["Link", "Kirby", "Samus"] };
+    const freshAgain: RawCandidate = { ...fresh, question: "Which plumber is the mascot of Nintendo?" };
+    const filler = Array.from({ length: 40 }, (_, i) => ({ interest: "Filler", question: `Which company makes plumber mascot consoles ${i}?`, correctAnswer: `x${i}` }));
+    const rewordedCopies = createSimilarityIndex([{ interest: "Gaming", question: "Which company makes the Xbox?", correctAnswer: "Microsoft" }, ...filler]);
+    const verified: string[] = [];
+    const author: QuestionProvider = { name: "claude", generate: async () => [copyOfKnown, fresh, freshAgain], verify: async () => ({ approve: true, confidence: 0.95, issues: [] }) };
+    const validator: QuestionProvider = { name: "gpt", generate: async () => [], verify: async (c) => { verified.push(c.question); return { approve: true, confidence: 0.95, issues: [] }; } };
+    const out = await generateBatch({
+      cells: [{ interest: "Gaming", difficulty: "easy", count: 3 }],
+      providers: [author, validator], isKnownHash: () => false, rewordedCopies, topology: "gen-validate",
+    });
+    expect(out.map((q) => q.question)).toEqual([fresh.question]);
+    expect(verified).toEqual([fresh.question]); // the copies cost no verifier calls
   });
 });

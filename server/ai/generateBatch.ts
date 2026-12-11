@@ -4,6 +4,7 @@ import { classify, type Verdict } from "./classify";
 import { mapLimit } from "./concurrency";
 import { AI_CONCURRENCY } from "../triviaConfig";
 import type { QuestionProvider, GenSpec, RawCandidate } from "./questionProvider";
+import type { SimilarityIndex } from "../triviaSimilarity";
 
 export interface PreparedQuestion {
   interest: string; difficulty: string; question: string;
@@ -17,6 +18,11 @@ export interface GenerateBatchInput {
   cells: GenSpec[];
   providers: QuestionProvider[];     // exactly 2 (generate + cross-verify)
   isKnownHash: (hash: string) => boolean | Promise<boolean>;
+  // Optional: a reworded copy of a known question (same interest + answer, close
+  // wording; server/triviaSimilarity.ts). Checked before verification, so copies
+  // cost no verifier calls. Candidates that pass are counted, so a batch cannot
+  // hold two copies of one fact either.
+  rewordedCopies?: SimilarityIndex;
   concurrency?: number;              // max concurrent CLI calls (default AI_CONCURRENCY)
   // Topology of the two providers:
   //  - "cross" (default): both author every cell AND both verify every candidate
@@ -87,7 +93,15 @@ export async function generateBatch(input: GenerateBatchInput): Promise<Prepared
     candidates.push({ ...a, hash });
   }
   const known = await mapLimit(candidates, limit, (u) => Promise.resolve(input.isKnownHash(u.hash)));
-  const unique = candidates.filter((_, i) => !known[i]);
+  const unique = candidates.filter((u, i) => {
+    if (known[i]) return false;
+    const idx = input.rewordedCopies;
+    if (!idx) return true;
+    const q = { interest: u.cell.interest, question: u.c.question, correctAnswer: u.c.correctAnswer };
+    if (idx.findCopy(q)) return false;
+    idx.add(q);
+    return true;
+  });
 
   // ── Phase 3: verify each unique candidate. In "cross" both providers verify
   // (two verdicts, run in parallel per candidate); in "gen-validate" only the

@@ -337,7 +337,9 @@ Generation is a **local developer workflow** — it does NOT run on the server a
 **Flow:**
 1. `npm run generate:trivia:ai` — identifies thin interest×difficulty cells, drives both CLIs to produce candidate questions, cross-verifies them against each other, and writes a batch JSON to `data/ai-trivia-*.json`.
 2. Spot-check the batch and use the admin review queue to clear any `pending_review` items.
-3. `npm run import:trivia:ai <batch.json>` — imports the batch into `triviaQuestions` with source/status metadata; safe to re-run (deduplication via `normalized_hash`).
+3. `npm run import:trivia:ai <batch.json>` — imports the batch into `triviaQuestions` with source/status metadata; safe to re-run (deduplication via `normalized_hash`, plus reworded copies skipped — see below).
+
+**Reworded copies and category mapping (2026-12-11).** The exact-text `normalized_hash` misses rewordings; a production QC found 2,411 of them, plus 678 mis-filed imports in Philosophy. Every import path now refuses a question with the same interest, the same answer and TF-IDF cosine ≥ 0.7 to an existing or earlier-in-batch one (`server/triviaSimilarity.ts`, pure; `server/triviaSimilarityPool.ts` loads it from the DB and provides `createImportGuard()` for importers). The generator checks it **before** verification. Importer category tables live in `server/triviaImportCategories.ts`: mixed "general knowledge" categories are never imported — do not map one wholesale to an interest again. Details: `docs/05_operations/05_bot_operations.md`.
 
 **Tiering logic:** both-approve high-confidence → `status=published, source=ai:consensus`; disagreement or low confidence → `status=pending_review`; both-reject → dropped.
 

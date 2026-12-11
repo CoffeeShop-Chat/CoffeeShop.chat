@@ -20,7 +20,18 @@ GeoWhisper ships two first-party bots: **TriviaBot** and **SupportBot**. Both ar
 
 The built-in dataset (`server/seedTriviaQuestions.ts`) ships **222 sample questions** across 10 interests (Technology, Sports, Food, Music, Gaming, Art, Books, Travel, Philosophy, Fitness), 3 difficulties each. This is the fallback if no external import has been run.
 
-The production database was last bulk-imported on 2025-11-28 and contains **3,120 questions**:
+**Current state (2026-12-11, after a quality check and clean-up):** 9,518 servable questions, 223–761 per interest. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
+
+**Quality check and clean-up, 2026-12-11.** A 1% random sample of production (121 questions) found ~98% of answers correct but two systemic problems, both fixed on production that day:
+- **Mis-filed imports.** The importers mapped whole source categories ("General Knowledge", "History", "Society & culture") to Philosophy and The Trivia API's general knowledge to Science: 678 of Philosophy's 889 questions were imports of that kind. 661 were re-filed into their real interest, 111 that fit none were switched off. Philosophy is now thin at medium (22) and hard (33).
+- **Reworded copies.** Only identical wording was caught, so 2,411 questions were the same fact reworded (23 Picasso questions were three facts). They were switched off, one kept per fact.
+Also switched off: 14 wrong or disputed answers. Fixed: 3 answers, 14 leftover HTML codes, 11 problems found in the sample. Nothing was deleted: switched-off rows have `status='rejected'`, `is_active=false` and `meta.qc='2026-12-11'` (copies also `meta.duplicateOf`), so one UPDATE undoes it. A dump of the table from before is on the server in `backups/trivia-questions-before-cleanup-2026-12-11.sql.gz`, with a change record beside it.
+
+**Philosophy refilled the same day:** 273 new medium and hard questions, so Philosophy has 168 easy, 183 medium and 145 hard. They were generated with `AI_TOPOLOGY=claude-dual` against a **local mirror of production's question table** (so the duplicate and copy checks saw what production has), reviewed by hand, then imported with `scripts/import-ai-trivia.ts` inside the production app container. Two lessons: a bare "hard" topic produced specialist-level questions (untranslated technical terms, minor figures), so the hard topics carried the audience in the topic text ("hard for a well-read general trivia player, not specialist scholarship"); and the reworded-copy check misses repeats whose answers are worded differently ("Moore's paradox" / "G. E. Moore's"), so a looser same-category review that ignores the answer found 21 more, removed by hand.
+
+Both causes are closed in the code: the category tables (`server/triviaImportCategories.ts`) no longer import mixed general-knowledge categories, and every import path refuses reworded copies (below).
+
+The production database was last bulk-imported on 2025-11-28 and contained **3,120 questions**:
 
 | Interest | Questions | Coverage |
 |---|---|---|
@@ -55,7 +66,7 @@ The production database was last bulk-imported on 2025-11-28 and contains **3,12
 | `npm run backfill:trivia:hash` | Backfills `normalized_hash` on existing rows and deactivates duplicates — run before `db:push` on a DB that already has questions. |
 | `npm run trivia:stats` | Prints per-interest question counts and difficulty breakdown. Set `TRIVIA_MIN_PER_CELL` to tune the coverage-floor warning threshold (default 20). |
 
-All import scripts are idempotent: deduplication is enforced at the DB level via a SHA-256 `normalized_hash` unique index (Phase 1+). Inserts use `onConflictDoNothing`, so re-running a fetch is safe. The serving layer (`getRandomQuestion`, `pickDuelQuestionIds`) only considers `is_active = true AND status = 'published'` questions and records each serve in `user_question_history` so the same question is not repeated for a given user across solo games and duels.
+All import scripts are idempotent: deduplication is enforced at the DB level via a SHA-256 `normalized_hash` unique index (Phase 1+). Inserts use `onConflictDoNothing`, so re-running a fetch is safe. That hash only catches identical wording, so on top of it every import path — the two importers, `import:trivia:ai` and the AI generator (before verification, so copies cost no verifier calls) — refuses **reworded copies**: same interest, same correct answer, and wording close by TF-IDF cosine ≥ 0.7 (`server/triviaSimilarity.ts`; the threshold was hand-checked in the 2026-12-11 clean-up, where 0.6 merged different facts). The importers also refuse text that still holds an HTML code after decoding (`server/triviaText.ts`). Questions created one at a time in the admin panel are not checked. The serving layer (`getRandomQuestion`, `pickDuelQuestionIds`) only considers `is_active = true AND status = 'published'` questions and records each serve in `user_question_history` so the same question is not repeated for a given user across solo games and duels.
 
 ### Difficulty Progression (`server/triviaGameEngine.ts`)
 

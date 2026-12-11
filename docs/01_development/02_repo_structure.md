@@ -100,6 +100,10 @@ server/
 ├── routes.ts             # ~60 REST endpoints + /ws WebSocket handler
 ├── adminRoutes.ts        # Admin-only REST endpoints (reports, users, content, trivia)
 ├── adminAuth.ts          # requireAdmin middleware (admin session validation; refuses a session without the second step)
+├── triviaSimilarity.ts   # Reworded-copy check for trivia (same interest + answer, TF-IDF cosine ≥ 0.7), pure
+├── triviaSimilarityPool.ts # Loads that check from the DB; createImportGuard() for importers (also refuses leftover HTML codes)
+├── triviaImportCategories.ts # OpenTDB / The Trivia API category → interest tables (no mixed general-knowledge categories)
+├── triviaText.ts         # Complete HTML-code decoder for imported trivia text
 ├── appBuild.ts           # X-App-Build on API replies: the built page's main script, so admin tabs open across a deploy reload
 ├── adminTwoStep.ts       # Admin second sign-in step: pending/confirmed secrets, codes used once, backup codes, finishSession, resetAdminTwoStep
 ├── adminTwoStepRoutes.ts # Its routes: /api/admin/auth/two-step/* (half-open session) and /api/admin/two-step/* (signed in, CSRF)

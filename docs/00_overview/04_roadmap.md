@@ -144,6 +144,16 @@ The following items are mentioned in project documentation or inferred from open
 
 ---
 
+### Trivia pool quality (2026-12-11)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| 1% QC of production + clean-up | Done | 12,053 → 9,518 servable: 661 imports re-filed, 111 misfits and 14 wrong answers off, 2,411 reworded copies off. See `docs/05_operations/05_bot_operations.md` |
+| Stop the causes | Done | Reworded-copy check on every import path; importer category tables fixed; complete HTML decoder |
+| Refill Philosophy medium/hard | Done (2026-12-11) | 273 new questions (Sonnet writes, Opus checks), generated against a local mirror of production and reviewed by hand: 21 repeats and a first, too specialist hard batch removed. Philosophy now 168 / 183 / 145 |
+| Rewrite easy questions with joke wrong answers | Planned | e.g. "Arms / Feet / Neck / Ears" |
+| `trivia_questions.last_served_at` | Not used | Defined and indexed, but no code writes it |
+
 ## Trivia Badges
 
 ### Engineering (Done — shipped 2026-07-06)
