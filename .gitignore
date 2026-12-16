@@ -39,3 +39,6 @@ data/trivia-questions-export.json
 
 # Private legal / audit working papers
 docs/10_governance/legal-review-package_*.md
+scripts/e2e-multiuser/node_modules/
+scripts/e2e-multiuser/out/
+scripts/e2e-multiuser/package-lock.json
