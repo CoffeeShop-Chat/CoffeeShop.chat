@@ -10,7 +10,12 @@
 // each invite code, then waits for YOU to finish that window's sign-up
 // (I agree, location, profile, 18+). See README.md.
 
-import { chromium, devices } from "playwright";
+// BROWSER=off runs the same multi-user checks over HTTP + WebSocket from Node,
+// with one cookie jar per user, for machines that can't run Chromium. Checks
+// that need a screen (UI posting, on-screen text, screenshots, layout) are skipped.
+const UI = (process.env.BROWSER ?? "on") !== "off";
+const { chromium, devices } = UI ? await import("playwright") : {};
+const WS = UI ? null : (await import("ws")).default;
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 
@@ -33,6 +38,7 @@ const OUT = new URL(`./out/${new Date().toISOString().replace(/[:.]/g, "-")}/`, 
 mkdirSync(OUT, { recursive: true });
 
 if (TARGET === "live") {
+  if (!UI) throw new Error("Live run needs the browser (BROWSER=on): you finish each sign-up yourself.");
   if (CODES.length < USERS) throw new Error(`Live run needs ${USERS} invite codes in CODES (got ${CODES.length}).`);
   if (HEADLESS) throw new Error("Live run must be headed (HEADLESS=false): you finish each sign-up yourself.");
 }
@@ -84,6 +90,8 @@ class TestUser {
   }
 
   async open() {
+    this.consoleErrors = [];
+    if (!UI) { this.jar = {}; this._events = []; return; }
     this.ctx = await this.browser.newContext({
       ...devices["Pixel 7"],
       geolocation: { latitude: this.lat, longitude: this.lng },
@@ -100,6 +108,21 @@ class TestUser {
   // Same-origin fetch from inside the page, so the request carries exactly what
   // the real web client sends: the httpOnly cookie and the page's Origin.
   async api(method, path, body) {
+    if (!UI) {
+      const headers = { "Content-Type": "application/json", Origin: BASE, Referer: `${BASE}/`, "User-Agent": `e2e-multiuser/${this.label}` };
+      const cookie = Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ");
+      if (cookie) headers.Cookie = cookie;
+      if (method !== "GET" && this.csrf) headers["X-CSRF-Token"] = this.csrf;
+      const res = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      for (const c of res.headers.getSetCookie?.() || []) {
+        const [kv] = c.split(";"); const i = kv.indexOf("=");
+        if (i > 0) this.jar[kv.slice(0, i).trim()] = kv.slice(i + 1).trim();
+      }
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch {}
+      return { status: res.status, json, text: text.slice(0, 500) };
+    }
     return this.page.evaluate(async ({ method, path, body, csrf }) => {
       const headers = { "Content-Type": "application/json" };
       if (method !== "GET" && csrf) headers["X-CSRF-Token"] = csrf;
@@ -134,7 +157,7 @@ class TestUser {
     };
     const r = await this.api("POST", "/api/users/anonymous", body);
     if (r.status !== 200 && r.status !== 201) throw new Error(`${this.label}: sign-up returned ${r.status} ${r.text}`);
-    await this.page.reload({ waitUntil: "domcontentloaded" });
+    if (UI) await this.page.reload({ waitUntil: "domcontentloaded" });
   }
 
   // Live: type the code, then wait for the person to finish the sign-up screens.
@@ -155,6 +178,18 @@ class TestUser {
   // A second WebSocket per user that records every server event, so the test can
   // check real-time delivery without depending on the chat screen's markup.
   async listen() {
+    if (!UI) {
+      const cookie = Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ");
+      await new Promise((resolve, reject) => {
+        const ws = new WS(BASE.replace(/^http/, "ws") + "/ws", { headers: { Cookie: cookie, Origin: BASE } });
+        this.ws = ws;
+        ws.on("message", (d) => { try { this._events.push(JSON.parse(String(d))); } catch {} });
+        ws.on("open", () => setTimeout(resolve, 300));
+        ws.on("error", (e) => reject(new Error(`WebSocket error ${e.message}`)));
+        ws.on("close", (code, reason) => this._events.push({ type: "__closed", code, reason: String(reason) }));
+      });
+      return;
+    }
     await this.page.evaluate(() => new Promise((resolve, reject) => {
       window.__e2e = [];
       const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
@@ -165,17 +200,19 @@ class TestUser {
       ws.onclose = (ev) => window.__e2e.push({ type: "__closed", code: ev.code, reason: ev.reason });
     }));
   }
-  async events() { return this.page.evaluate(() => window.__e2e || []); }
-  async wsSend(obj) { return this.page.evaluate((o) => window.__e2eWs.send(JSON.stringify(o)), obj); }
+  async events() { return UI ? this.page.evaluate(() => window.__e2e || []) : this._events; }
+  async wsSend(obj) { return UI ? this.page.evaluate((o) => window.__e2eWs.send(JSON.stringify(o)), obj) : this.ws.send(JSON.stringify(obj)); }
   async waitEvent(pred, timeoutMs = 10_000) {
     return waitFor(async () => (await this.events()).find(pred), timeoutMs);
   }
   async wsClosedEvent() { return (await this.events()).find((e) => e.type === "__closed"); }
 
   async shot(name) {
+    if (!UI) return;
     await this.page.screenshot({ path: `${OUT}${this.label}-${name}.png`, fullPage: true }).catch(() => {});
   }
   async goTab(tab) {
+    if (!UI) return;
     await this.page.goto(`${BASE}/#${tab}`, { waitUntil: "domcontentloaded" });
     await this.page.getByTestId(`tab-${tab}`).click({ timeout: 10_000 }).catch(() => {});
     await sleep(1200);
@@ -183,7 +220,7 @@ class TestUser {
 }
 
 // ---------- the run ----------
-const browser = await chromium.launch({ headless: HEADLESS });
+const browser = UI ? await chromium.launch({ headless: HEADLESS }) : null;
 const users = Array.from({ length: USERS }, (_, i) => new TestUser(browser, i));
 const [U1, U2, U3, U4, U5] = users;
 
@@ -243,6 +280,10 @@ try {
   let postId;
   const postText = `e2e ${RUN} hello from U1 at ${new Date().toISOString().slice(11, 19)}`;
   await step("Feed", "U1 posts from the Local tab", async () => {
+    if (!UI) {
+      const c = await U1.api("POST", "/api/posts", { content: postText });
+      if (c.status >= 300) throw new Error(`POST /api/posts ${c.status} ${c.text}`);
+    } else {
     await U1.goTab("local");
     const input = U1.page.getByTestId("input-new-post");
     if (!(await input.isVisible().catch(() => false))) {
@@ -251,6 +292,7 @@ try {
     }
     await input.fill(postText, { timeout: 8000 });
     await U1.page.getByTestId("button-submit-post").click();
+    }
     const found = await waitFor(async () => {
       const r = await U1.api("GET", "/api/posts/local");
       return (Array.isArray(r.json) ? r.json : []).find((p) => p.content === postText);
@@ -267,6 +309,7 @@ try {
         const p = (Array.isArray(r.json) ? r.json : []).find((x) => x.id === postId);
         if (!p) return fail("Feed", `${u.label} sees U1's post (API)`, `status ${r.status}, ${Array.isArray(r.json) ? r.json.length : "?"} posts`);
         pass("Feed", `${u.label} sees U1's post (API)`, typeof p.distance === "number" ? `distance ${p.distance}` : "");
+        if (!UI) return;
         await u.goTab("local");
         const visible = await u.page.getByText(postText).first().isVisible().catch(() => false);
         (visible ? pass : fail)("Feed", `${u.label} sees U1's post on screen`);
@@ -299,7 +342,7 @@ try {
   }
 
   // 4. Direct messages in real time, both directions
-  const dm = `e2e ${RUN} DM U1->U2`;
+  const dm = `e2e ${RUN} DM U1 to U2`;
   await step("Chat", "U1 -> U2 real time", async () => {
     await U1.wsSend({ type: "sendMessage", receiverId: U2.id, content: dm });
     const sent = await U1.waitEvent((e) => e.type === "messageSent" && e.message?.content === dm, 8000);
@@ -308,12 +351,13 @@ try {
     (got ? pass : fail)("Chat", "U2 receives U1's message live", got ? "" : JSON.stringify((await U2.events()).filter((e) => e.type === "error").slice(-2)));
     const unread = await U2.api("GET", "/api/messages/unread/count");
     info("Chat", "U2 unread count", JSON.stringify(unread.json));
+    if (!UI) return;
     await U2.goTab("chat");
     const onScreen = await U2.page.getByText(U1.username).first().isVisible().catch(() => false);
     (onScreen ? pass : fail)("Chat", "U2's Chat tab lists the conversation with U1");
     await U2.shot("02-chat-list");
   });
-  const reply = `e2e ${RUN} DM U2->U1`;
+  const reply = `e2e ${RUN} DM U2 to U1`;
   await step("Chat", "U2 -> U1 reply", async () => {
     await U2.wsSend({ type: "sendMessage", receiverId: U1.id, content: reply });
     const got = await U1.waitEvent((e) => e.type === "newMessage" && e.message?.content === reply, 8000);
@@ -506,7 +550,8 @@ try {
   }
 
   // 10. Phone screenshots of every tab for every user
-  for (const u of users) {
+  if (!UI) info("Layout", "screen checks skipped", "BROWSER=off: no screenshots, on-screen or layout checks");
+  for (const u of UI ? users : []) {
     for (const tab of ["local", "active", "chat", "duels", "profile"]) {
       await u.goTab(tab);
       await u.shot(`10-tab-${tab}`);
@@ -525,7 +570,7 @@ try {
   const lines = [
     `# CoffeeShop multi-user test`,
     ``,
-    `- Target: ${TARGET} (${BASE})`,
+    `- Target: ${TARGET} (${BASE})${UI ? "" : ", no browser (BROWSER=off)"}`,
     `- Run: ${RUN}, ${new Date().toISOString()}`,
     `- Users: ${users.map((u) => `${u.label}=${u.username || "?"}`).join(", ")}`,
     `- Result: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ")}`,
@@ -543,6 +588,7 @@ try {
     console.log("Windows stay open for 2 minutes so you can look around. Ctrl+C to close sooner.");
     await sleep(120_000);
   }
-  await browser.close();
+  await browser?.close();
+  for (const u of users) u.ws?.close();
   process.exitCode = results.some((r) => r.status === "FAIL") ? 1 : 0;
 }

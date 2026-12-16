@@ -8,6 +8,7 @@
     "live": "TARGET=live HEADLESS=false node run.mjs"
   },
   "dependencies": {
-    "playwright": "^1.49.0"
+    "playwright": "^1.49.0",
+    "ws": "^8.23.3"
   }
 }

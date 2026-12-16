@@ -24,6 +24,8 @@ normal way and can also run against the live site.
 | Layout | screenshots of all 5 tabs for every user; flags any tab wider than the phone screen |
 | Console | browser console errors per user |
 
+Note: the server strips `<` and `>` from all user text, so test messages avoid them.
+
 Each run writes `out/<time>/report.md`, `results.json` and the screenshots. The
 exit code is 1 if any check failed.
 
@@ -98,6 +100,7 @@ The server limits some things per IP address, and all 5 users share yours:
 | `BASE_URL` | `http://localhost:5050` / `https://coffeeshop.chat` | server to test |
 | `CODES` | none | comma-separated invite codes (required for live) |
 | `HEADLESS` | `true` local, `false` live | show the browser windows |
+| `BROWSER` | `on` | `off` runs every multi-user check over HTTP + WebSocket from Node (one cookie jar per user), for machines without Chromium. Skips UI posting, on-screen, screenshot and layout checks. Local only. |
 | `MODERATION` | `on` local, `off` live | run ignore and report checks |
 | `LAT`, `LNG` | 23.7808, 90.4142 | where the users stand |
 | `SIGNUP_WAIT_MIN` | 15 | minutes to wait for each manual live sign-up |
