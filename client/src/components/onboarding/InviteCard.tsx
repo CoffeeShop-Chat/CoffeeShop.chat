@@ -4,6 +4,9 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowRight, Loader2, LogIn } from 'lucide-react';
+import { trackEvent } from '@/lib/analytics';
+import { getAdAttribution } from '@/lib/adAttribution';
+import { trackMetaLead } from '@/lib/metaPixel';
 
 export function InviteCard({ onValid, onSignIn }: { onValid: (code: string) => void; onSignIn?: () => void }) {
   const [code, setCode] = useState('');
@@ -49,7 +52,21 @@ export function InviteCard({ onValid, onSignIn }: { onValid: (code: string) => v
         credentials: 'include',
         body: JSON.stringify({ email: email.trim(), message: message.trim() || undefined, ageAttested }),
       });
-      if (res.ok) setRequestDone(true);
+      if (res.ok) {
+        setRequestDone(true);
+        // Count the request for ad testing (which ad, if any, brought the visit).
+        // The server's reply is the same whether or not a row was written, so a
+        // repeat request from one email is counted again here.
+        const ad = getAdAttribution();
+        trackEvent('generate_lead', {
+          method: 'invite_request',
+          utm_source: ad.utm_source,
+          utm_medium: ad.utm_medium,
+          utm_campaign: ad.utm_campaign,
+          utm_content: ad.utm_content,
+        });
+        trackMetaLead();
+      }
       else if (res.status === 429) setRequestError('Too many requests from your connection. Please try again later.');
       else setRequestError('Please enter a valid email address and confirm you are 18 or older.');
     } catch {

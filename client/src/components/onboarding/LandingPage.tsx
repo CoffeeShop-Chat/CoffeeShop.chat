@@ -15,6 +15,7 @@ import { PasswordResetModal } from '@/components/auth/PasswordResetModal';
 import type { PublicJoinPolicy } from '@shared/schema';
 import { fetchJoinPolicy, hasJoinPass, joinIntro, type JoinPass } from '@/lib/joinPolicy';
 import { JoinGate } from './JoinGate';
+import { initMetaPixelForAdVisit } from '@/lib/metaPixel';
 
 const INTERESTS = [
   { id: 'Technology', label: 'Technology', icon: Code },
@@ -77,6 +78,12 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
   // null = still loading. fetchJoinPolicy fails CLOSED (to "code") on any error.
   const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
   const [joinPass, setJoinPass] = useState<JoinPass | null>(initialJoinPass ?? null);
+
+  // Logged-out landing only: load the Meta Pixel if this visit came from a Meta ad
+  // (no-op otherwise, and when VITE_META_PIXEL_ID is unset). See lib/metaPixel.ts.
+  useEffect(() => {
+    initMetaPixelForAdVisit();
+  }, []);
 
   useEffect(() => {
     fetchJoinPolicy().then(setPolicy);

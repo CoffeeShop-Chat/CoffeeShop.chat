@@ -114,8 +114,9 @@ try {
 
   // Same idea for the sign-up rate limit: show the value in force, and say so
   // when SIGNUP_LIMIT_PER_HOUR was set to something unreadable and ignored.
-  const { signupLimitStartupLine } = await import("./security");
+  const { signupLimitStartupLine, inviteRequestLimitStartupLine } = await import("./security");
   log(signupLimitStartupLine());
+  log(inviteRequestLimitStartupLine());
   log(adminPanelStartupLine());
   const { resolveTwoStepKey, twoStepStartupLine } = await import("./adminTwoStepSecrets");
   log(twoStepStartupLine(resolveTwoStepKey(process.env).status));

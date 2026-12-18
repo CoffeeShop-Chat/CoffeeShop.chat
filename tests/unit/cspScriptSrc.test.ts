@@ -18,4 +18,9 @@ describe("CSP script-src (F-M07)", () => {
     expect(src).toContain("'unsafe-inline'");
     expect(src).not.toContain("'nonce-ABC123'");
   });
+
+  it("allows the Meta Pixel loader host in both modes", () => {
+    expect(buildScriptSrc("ABC123", true)).toContain("https://connect.facebook.net");
+    expect(buildScriptSrc("ABC123", false)).toContain("https://connect.facebook.net");
+  });
 });

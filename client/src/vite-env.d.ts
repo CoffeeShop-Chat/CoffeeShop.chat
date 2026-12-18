@@ -21,6 +21,7 @@ interface ImportMetaEnv {
   readonly VITE_GA4_MEASUREMENT_ID?: string;
   readonly VITE_API_URL?: string;
   readonly VITE_ENABLE_VOICE_NOTES?: string;
+  readonly VITE_META_PIXEL_ID?: string;
   // Add other environment variables here as needed
 }
 

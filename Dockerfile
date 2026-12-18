@@ -33,6 +33,8 @@ COPY . .
 # Empty is safe: analytics/web-push stay OFF when unset. (audit F-M08)
 ARG VITE_GA4_MEASUREMENT_ID=""
 ENV VITE_GA4_MEASUREMENT_ID=$VITE_GA4_MEASUREMENT_ID
+ARG VITE_META_PIXEL_ID=""
+ENV VITE_META_PIXEL_ID=$VITE_META_PIXEL_ID
 RUN npm run build
 
 ENV NODE_ENV=production

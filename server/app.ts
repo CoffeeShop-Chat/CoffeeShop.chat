@@ -65,6 +65,9 @@ export function buildScriptSrc(nonce: string, isProd: boolean): string[] {
     isProd ? `'nonce-${nonce}'` : "'unsafe-inline'",
     "https://www.googletagmanager.com",
     "https://www.google-analytics.com",
+    // Meta Pixel (client/src/lib/metaPixel.ts): loads only when VITE_META_PIXEL_ID
+    // is set and the visit came from a Meta ad.
+    "https://connect.facebook.net",
   ];
 }
 
@@ -191,7 +194,10 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
             "wss:",
             "ws:",
             "https://*.google-analytics.com",
-            "https://*.analytics.google.com"
+            "https://*.analytics.google.com",
+            // Meta Pixel event endpoint (see client/src/lib/metaPixel.ts)
+            "https://www.facebook.com",
+            "https://connect.facebook.net"
           ],
           fontSrc: [
             "'self'",

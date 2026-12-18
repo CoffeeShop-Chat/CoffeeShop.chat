@@ -4,7 +4,7 @@ import type { Express } from "express";
 import { createApp } from "../../server/app";
 import { resetDb, db } from "../helpers/testDb";
 import { inviteRequests, users, userCredentials } from "@shared/schema";
-import { inviteRequestLimiter } from "../../server/security";
+import { inviteRequestLimiter, inviteRequestLimitPerHour } from "../../server/security";
 
 let app: Express;
 beforeAll(async () => { ({ app } = await createApp()); });
@@ -92,10 +92,11 @@ describe("POST /api/invite/request", () => {
     expect(rows.length).toBe(1);
     expect(rows[0].email).toBe("unknown@example.com");
   });
-  it("4th request in the window -> 429", async () => {
-    for (let i = 1; i <= 3; i++) {
+  it("request past the hourly limit -> 429", async () => {
+    const limit = inviteRequestLimitPerHour();
+    for (let i = 1; i <= limit; i++) {
       expect((await submit({ email: `u${i}@b.co`, ageAttested: true })).status).toBe(200);
     }
-    expect((await submit({ email: "u4@b.co", ageAttested: true })).status).toBe(429);
+    expect((await submit({ email: `u${limit + 1}@b.co`, ageAttested: true })).status).toBe(429);
   });
 });

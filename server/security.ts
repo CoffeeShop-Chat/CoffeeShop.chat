@@ -19,19 +19,19 @@ export const DEFAULT_SIGNUP_LIMIT_PER_HOUR = 5;
  * so a typo can neither loosen the limit nor block every sign-up.
  */
 export function signupLimitPerHour(raw: string | undefined = process.env.SIGNUP_LIMIT_PER_HOUR): number {
-  return readSignupLimit(raw) ?? DEFAULT_SIGNUP_LIMIT_PER_HOUR;
+  return readPositiveWholeNumber(raw) ?? DEFAULT_SIGNUP_LIMIT_PER_HOUR;
 }
 
 /** One line for the startup log, so an operator can see the limit in force (and a value that was ignored). */
 export function signupLimitStartupLine(raw: string | undefined = process.env.SIGNUP_LIMIT_PER_HOUR): string {
   const line = `Sign-up limit: ${signupLimitPerHour(raw)} attempts per hour per address`;
   const set = (raw ?? '').trim() !== '';
-  return set && readSignupLimit(raw) === null
+  return set && readPositiveWholeNumber(raw) === null
     ? `${line} — SIGNUP_LIMIT_PER_HOUR is not a positive whole number and was IGNORED`
     : line;
 }
 
-function readSignupLimit(raw: string | undefined): number | null {
+function readPositiveWholeNumber(raw: string | undefined): number | null {
   const value = (raw ?? '').trim();
   if (!/^\d+$/.test(value)) {
     return null;
@@ -160,12 +160,37 @@ export const joinCheckLimiter = rateLimit({
   message: { message: "Too many attempts. Please slow down." },
 });
 
-// Rate limiter for public invite requests (unauthenticated, writes a row — keep tight).
+export const DEFAULT_INVITE_REQUEST_LIMIT_PER_HOUR = 20;
+
+/**
+ * Invite requests allowed per hour from one address (INVITE_REQUEST_LIMIT_PER_HOUR).
+ * Mobile networks put many people behind one address, so 3 an hour turned real
+ * visitors away once ads send traffic; 20 still keeps a single script from
+ * flooding the review queue. Same parsing rules as SIGNUP_LIMIT_PER_HOUR.
+ */
+export function inviteRequestLimitPerHour(
+  raw: string | undefined = process.env.INVITE_REQUEST_LIMIT_PER_HOUR,
+): number {
+  return readPositiveWholeNumber(raw) ?? DEFAULT_INVITE_REQUEST_LIMIT_PER_HOUR;
+}
+
+/** Startup log line for the invite-request limit, flagging a value that was ignored. */
+export function inviteRequestLimitStartupLine(
+  raw: string | undefined = process.env.INVITE_REQUEST_LIMIT_PER_HOUR,
+): string {
+  const line = `Invite-request limit: ${inviteRequestLimitPerHour(raw)} requests per hour per address`;
+  const set = (raw ?? '').trim() !== '';
+  return set && readPositiveWholeNumber(raw) === null
+    ? `${line} — INVITE_REQUEST_LIMIT_PER_HOUR is not a positive whole number and was IGNORED`
+    : line;
+}
+
+// Rate limiter for public invite requests (unauthenticated, writes a row).
 // skipFailedRequests: any failed response (4xx/5xx — no row written) doesn't consume
 // the budget; only a generic-200 submission counts, so retrying a typo isn't punished.
 export const inviteRequestLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  max: 3,
+  max: inviteRequestLimitPerHour(), // per IP; default 20, see INVITE_REQUEST_LIMIT_PER_HOUR
   standardHeaders: true,
   legacyHeaders: false,
   skipFailedRequests: true,

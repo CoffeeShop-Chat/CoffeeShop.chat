@@ -46,26 +46,25 @@ silently skips initialization and all `window.gtag` calls become no-ops via the
 ## Deferred / Lazy Loading
 
 To avoid blocking the initial page render, the `<script>` block in `client/index.html`
-waits for the browser `load` event before injecting the `gtag.js` script tag and
-configuring GA4:
+sets up the GA4 command queue straight away but waits for the browser `load` event before
+injecting the `gtag.js` script tag:
 
 ```html
 <!-- client/index.html -->
 <script>
-  window.addEventListener('load', function() {
-    window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
-    if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+  window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
+  if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function gtag(){ window.dataLayer.push(arguments); };
+    window.gtag('js', new Date());
+    window.gtag('config', window.GA4_MEASUREMENT_ID, { send_page_view: false });
+    window.addEventListener('load', function() {
       var script = document.createElement('script');
       script.async = true;
       script.src = 'https://www.googletagmanager.com/gtag/js?id=' + window.GA4_MEASUREMENT_ID;
       document.head.appendChild(script);
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      window.gtag = gtag;
-      gtag('js', new Date());
-      gtag('config', window.GA4_MEASUREMENT_ID, { send_page_view: false });
-    }
-  });
+    });
+  }
 </script>
 ```
 
@@ -73,6 +72,10 @@ Key points:
 
 - The `gtag/js` script is loaded **asynchronously** and only after `window.load`, so it
   does not compete with the React bundle or critical CSS.
+- The queue (`window.dataLayer` / `window.gtag`) exists from the start. Until 2026-12-18
+  it was created on `load` too, so the first `page_view` (sent by the router as soon as
+  React mounts, normally before `load`) was dropped — and with it the landing URL's
+  `utm_*` tags, which GA4 uses to credit a session to an ad.
 - `send_page_view: false` suppresses the automatic page view hit; page views are sent
   explicitly via `trackPageView()` so the app has full control over timing.
 - A DNS prefetch (`<link rel="dns-prefetch" href="https://www.googletagmanager.com" />`) and
@@ -121,6 +124,7 @@ A `user_id` field exists in the interface but is **not** passed to `window.gtag`
 | `trackOnboardingStep` | `onboarding_step` | `step`, `completed`, `interests_selected` |
 | `trackOnboardingCompleted` | `onboarding_complete` | — |
 | `trackEvent` | _(custom)_ | arbitrary `params` object |
+| `trackEvent('generate_lead', …)` (from `InviteCard`) | `generate_lead` | `method: 'invite_request'`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` of the ad that brought the visit (if any) |
 
 ### Utility Functions
 
@@ -128,6 +132,36 @@ A `user_id` field exists in the interface but is **not** passed to `window.gtag`
   browser console.
 - `getGA4MeasurementId() → string | undefined` — returns the active Measurement ID from
   `window.GA4_MEASUREMENT_ID`.
+
+---
+
+## Ad Measurement (Meta Pixel)
+
+Added 2026-12-18 to compare ad creatives by the invite requests they bring.
+
+- **Attribution capture** — `client/src/lib/adAttribution.ts#captureAdAttribution()` runs in
+  `client/src/main.tsx` before the first render and keeps the landing URL's `utm_source`,
+  `utm_medium`, `utm_campaign` and `utm_content` in `sessionStorage` (`csc_ad_attribution`),
+  plus whether the visit came from a Meta ad (`fbclid`, or `utm_source` of facebook / fb /
+  instagram / ig / meta). Values must be short tags (`[a-z0-9._-]{1,64}`, lowercased);
+  anything else is dropped. Nothing is sent to our server.
+- **Lead event** — on a successful `POST /api/invite/request`, `InviteCard` sends GA4
+  `generate_lead` with those tags, and a Meta `Lead`. The endpoint's reply is identical
+  whether or not a row was written (anti-enumeration), so a repeat request from one email
+  is counted again.
+- **Meta Pixel** — `client/src/lib/metaPixel.ts`, enabled by the build-time
+  `VITE_META_PIXEL_ID`. Loaded only from `LandingPage` (logged-out), and only when the visit
+  came from a Meta ad, so organic and signed-in visitors never load Meta's script. It sends
+  `PageView` and `Lead` only; no advanced matching (no email or phone), and
+  `autoConfig` is off so Meta does not collect clicks or page metadata on its own.
+  CSP allows `https://connect.facebook.net` (script, connect) and `https://www.facebook.com`
+  (connect) in `server/app.ts`.
+- **Privacy policy first.** `client/public/PRIVACY.md` says the service uses no cross-site
+  advertising trackers. The Meta Pixel is one, so that text must be changed before
+  `VITE_META_PIXEL_ID` is set in production. Without the Pixel, GA4's `generate_lead` by
+  `utm_content` is still enough to compare creatives.
+- Ad links should carry the tags, e.g.
+  `https://coffeeshop.chat/?utm_source=facebook&utm_medium=paid&utm_campaign=<name>&utm_content=<creative>`.
 
 ---
 

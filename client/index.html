@@ -49,25 +49,25 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     
-    <!-- Defer Google Analytics to after page load -->
+    <!-- Google Analytics: the command queue is set up at once, so events sent
+         before page load (the landing page_view, which carries the ad's utm_*
+         tags) are kept; only the gtag.js download waits for page load. -->
     <script>
-      window.addEventListener('load', function() {
-        window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
-        if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+      window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
+      if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function gtag(){ window.dataLayer.push(arguments); };
+        window.gtag('js', new Date());
+        window.gtag('config', window.GA4_MEASUREMENT_ID, {
+          send_page_view: false
+        });
+        window.addEventListener('load', function() {
           var script = document.createElement('script');
           script.async = true;
           script.src = 'https://www.googletagmanager.com/gtag/js?id=' + window.GA4_MEASUREMENT_ID;
           document.head.appendChild(script);
-
-          window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
-          window.gtag = gtag;
-          gtag('js', new Date());
-          gtag('config', window.GA4_MEASUREMENT_ID, {
-            send_page_view: false
-          });
-        }
-      });
+        });
+      }
     </script>
   </body>
 </html>
