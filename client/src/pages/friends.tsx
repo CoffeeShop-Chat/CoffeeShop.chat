@@ -99,11 +99,10 @@ export default function Friends() {
   const [tab, setTab] = useState<"friends" | "requests">("friends");
   const [showLinkEmailModal, setShowLinkEmailModal] = useState(false);
 
-  // Registered-only: skip the fetches for anonymous users (both endpoints 403)
-  // — the register gate below renders instead.
-  const registered = !!user?.isRegistered;
-  const friendsQuery = useQuery({ queryKey: ["friends"], queryFn: friendsApi.list, enabled: registered });
-  const requestsQuery = useQuery({ queryKey: ["friend-requests"], queryFn: friendsApi.requests, enabled: registered });
+  // Anonymous users may have friends too (up to 20; server: friendRoutes.ts
+  // ANON_FRIENDS_CAP). They see a note suggesting they register to keep them.
+  const friendsQuery = useQuery({ queryKey: ["friends"], queryFn: friendsApi.list, enabled: !!user });
+  const requestsQuery = useQuery({ queryKey: ["friend-requests"], queryFn: friendsApi.requests, enabled: !!user });
 
   const friends = friendsQuery.data?.friends ?? [];
   const requests = requestsQuery.data?.requests ?? [];
@@ -129,40 +128,6 @@ export default function Friends() {
 
   if (!user) return <div className="p-6 text-foreground">Please open the app to see your friends.</div>;
 
-  // Registered-only gate — friends are mutual-consent and require both sides
-  // to be registered (server: friendRoutes.ts "Register to add friends").
-  // Anonymous users get a register-to-continue prompt instead of the (always
-  // empty) friends UI.
-  if (!user.isRegistered) {
-    return (
-      <div className="min-h-screen bg-background">
-        <div className="max-w-md mx-auto px-6 py-6">
-          <div className="flex items-center justify-between mb-5">
-            <GhostButton aria-label="back" className="px-2.5 py-2" onClick={() => navigate("/#profile")}>
-              <ArrowLeft size={16} />
-            </GhostButton>
-          </div>
-
-          <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
-            <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-2xl border border-primary bg-primary/10 text-primary">
-              <Mail size={26} />
-            </div>
-            <Eyebrow>members only</Eyebrow>
-            <h1 className="font-display text-[28px] leading-none mt-2 mb-2 text-foreground">Friends need an account.</h1>
-            <p className="mx-auto mb-4 max-w-[300px] text-sm text-muted-foreground">
-              You're browsing anonymously. Register with an email — still anonymous to everyone else — to add friends
-              and see who's added you.
-            </p>
-            <PrimaryButton className="mx-auto" onClick={() => setShowLinkEmailModal(true)}>
-              Register
-            </PrimaryButton>
-          </div>
-        </div>
-        <LinkEmailModal open={showLinkEmailModal} onOpenChange={setShowLinkEmailModal} />
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-md mx-auto px-6 py-6">
@@ -184,6 +149,18 @@ export default function Friends() {
         <p className="font-mono text-[11px] tracking-[0.04em] text-muted-foreground mb-4">
           mutual · no location or presence shared
         </p>
+
+        {!user.isRegistered && (
+          <div className="mb-[18px] rounded-xl border border-dashed border-border px-4 py-3.5">
+            <p className="text-sm text-muted-foreground">
+              You're anonymous: you can have up to 20 friends, and they live in this sign-in only. Register with an
+              email (still anonymous to everyone else) to keep them and add more.
+            </p>
+            <PrimaryButton className="mt-3" onClick={() => setShowLinkEmailModal(true)}>
+              Register
+            </PrimaryButton>
+          </div>
+        )}
 
         {/* Friends | Requests segmented chips */}
         <div className="flex gap-2 mb-[18px]">
@@ -320,6 +297,7 @@ export default function Friends() {
             </>
           ))}
       </div>
+      <LinkEmailModal open={showLinkEmailModal} onOpenChange={setShowLinkEmailModal} />
     </div>
   );
 }

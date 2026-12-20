@@ -94,6 +94,25 @@ describe("reworded copies", () => {
     expect(index().findCopy({ interest: "Art", question: "Which Spanish artist painted 'Guernica'?", correctAnswer: "Joan Miró" })).toBeNull();
     expect(index().findCopy({ interest: "Politics", question: "Which Spanish artist painted 'Guernica'?", correctAnswer: "Pablo Picasso" })).toBeNull();
   });
+  it("matches answers worded differently: brackets, articles, a shorter form of the name", () => {
+    const idx = createSimilarityIndex([
+      ...pool,
+      ...filler,
+      { interest: "Fitness", question: "Which muscle group does a squat primarily target?", correctAnswer: "Legs (quadriceps and glutes)" },
+    ]);
+    expect(idx.findCopy({ interest: "Fitness", question: "What muscle group do squats primarily target?", correctAnswer: "Legs" })).not.toBeNull();
+    expect(idx.findCopy({ interest: "Art", question: "Which Spanish artist painted 'Guernica'?", correctAnswer: "Picasso" })).not.toBeNull();
+    expect(idx.findCopy({ interest: "Music", question: "Which band recorded the song 'Bohemian Rhapsody'?", correctAnswer: "The band Queen" })).not.toBeNull();
+    expect(idx.findCopy({ interest: "Gaming", question: "What is the name of the princess that Mario rescues?", correctAnswer: "Princess Peach" })).not.toBeNull();
+  });
+  it("still keeps apart near-identical questions whose answers differ", () => {
+    const idx = createSimilarityIndex([
+      ...filler,
+      { interest: "Science", question: "Which sense organ is used for seeing?", correctAnswer: "Eyes" },
+    ]);
+    expect(idx.findCopy({ interest: "Science", question: "Which sense organ is used for hearing?", correctAnswer: "Ears" })).toBeNull();
+    expect(idx.findCopy({ interest: "Art", question: "Which Spanish artist painted 'Guernica'?", correctAnswer: "Pablo Neruda" })).toBeNull();
+  });
   it("questions added to the index are caught too (copies inside one batch)", () => {
     const idx = index();
     const first = { interest: "Anime", question: "In 'Naruto', what is the name of the village where Naruto lives?", correctAnswer: "Konoha" };

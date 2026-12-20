@@ -42,7 +42,7 @@ The safest path is `ensure:trivia`, which checks before seeding and exits cleanl
 # Idempotent check-then-seed (preferred)
 npm run ensure:trivia
 
-# Force-seed the built-in 222-question dataset unconditionally
+# Force-seed the built-in 225-question dataset (15 per interest) unconditionally
 npm run seed:trivia
 
 # Import questions from external APIs (adds to existing questions)

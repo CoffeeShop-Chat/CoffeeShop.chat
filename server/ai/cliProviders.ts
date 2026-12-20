@@ -45,16 +45,31 @@ function spawnRunner(cmd: string, baseArgs: string[]): CliRunner {
 // "Output ONLY a JSON array: [..]" with an embedded literal array trip Claude
 // Code's prompt-injection defense (it refuses), so we describe the desired JSON
 // shape in prose and pin the exact field values instead of embedding an example.
+/**
+ * Who a question at each difficulty is for. Stated to both the author and the
+ * checker so they judge against the same player. Without it, "hard" drifted to
+ * specialist scholarship (the first Philosophy refill, 2026-12-11) and some
+ * medium questions read like exam papers; easy questions carried joke wrong
+ * answers (652 of 4,305 rewritten on 2026-12-16).
+ */
+export const DIFFICULTY_AUDIENCE: Record<string, string> = {
+  easy: "Easy means most casual players know the answer or can work it out: everyday, famous facts, not specialist knowledge.",
+  medium: "Medium means a regular trivia player who follows the topic has a fair chance: well-known works, people, ideas and events, not specialist or textbook detail.",
+  hard: "Hard means challenging for a well-read general trivia player, yet still about famous works, people, ideas and examples: not specialist scholarship, obscure minor figures or untranslated technical terms.",
+};
+const audience = (difficulty: string) => DIFFICULTY_AUDIENCE[difficulty] ?? "";
+
 function genPrompt(spec: GenSpec): string {
   return [
     `You are a trivia question author for a quiz game.`,
     `Write ${spec.count} multiple-choice trivia questions about ${spec.interest} at ${spec.difficulty} difficulty${spec.theme ? `, themed around ${spec.theme}` : ""}.`,
+    audience(spec.difficulty),
     `Respond with a JSON array of ${spec.count} objects. Each object must have exactly these fields:`,
     `"interest" set to the exact string "${spec.interest}";`,
     `"difficulty" set to the exact string "${spec.difficulty}";`,
     `"question" (the question text);`,
     `"correctAnswer" (the single, unambiguous correct answer);`,
-    `"wrongAnswers" (an array of exactly 3 plausible but clearly incorrect options, none equal to the correct answer);`,
+    `"wrongAnswers" (an array of exactly 3 plausible but clearly incorrect options, none equal to the correct answer: the same kind of thing as the correct answer, believable to someone guessing, never silly or joke options, and none that could be argued correct);`,
     `"explanation" (a brief note on why the correct answer is right).`,
     `Provide the JSON array as your answer.`,
   ].filter(Boolean).join(" ");
@@ -66,7 +81,8 @@ function verifyPrompt(c: RawCandidate): string {
     `Question: "${c.question}"`,
     `Proposed correct answer: "${c.correctAnswer}".`,
     `Other options offered: ${c.wrongAnswers.join(", ")}.`,
-    `Assess whether the proposed correct answer is factually correct and the only correct option, the other options are clearly incorrect, and the item fits the ${c.interest} category at ${c.difficulty} difficulty.`,
+    `Assess whether the proposed correct answer is factually correct and the only correct option, the other options are clearly incorrect and are not silly or joke options, and the item fits the ${c.interest} category at ${c.difficulty} difficulty.`,
+    audience(c.difficulty),
     `Respond with a JSON array containing one object with these fields: "approve" (boolean), "confidence" (a number from 0 to 1), and "issues" (an array of strings describing any problems you found).`,
   ].join(" ");
 }

@@ -4,7 +4,7 @@ import type { Express } from "express";
 import { eq } from "drizzle-orm";
 import { createApp } from "../../server/app";
 import { resetDb, db } from "../helpers/testDb";
-import { users, inviteRequests, posts, postLikes, postComments } from "@shared/schema";
+import { users, inviteRequests, posts, postLikes, postComments, userCredentials } from "@shared/schema";
 import { storage } from "../../server/storage";
 import { createInviteRequest } from "../../server/inviteRequests";
 
@@ -71,6 +71,20 @@ describe("GDPR account erasure (DELETE /api/users/me)", () => {
     // Simulate the account later linking that same address (mixed case, as a
     // human might type it) via registration/magic-link.
     await db.update(users).set({ email: "Person@Example.com" }).where(eq(users.id, u.id));
+
+    await storage.deleteUserCompletely(u.id);
+
+    const rows = await db.select().from(inviteRequests);
+    expect(rows.length).toBe(0);
+  });
+});
+
+describe("GDPR erasure — invite request matched through the credentials email", () => {
+  it("erases the invite request when the email lives only in user_credentials (how the app links it)", async () => {
+    const u = await newUser("erase_invite_cred");
+    await createInviteRequest("someone@example.com", "please");
+    // The app links an email by writing user_credentials, never users.email.
+    await db.insert(userCredentials).values({ userId: u.id, email: "Someone@Example.com" });
 
     await storage.deleteUserCompletely(u.id);
 

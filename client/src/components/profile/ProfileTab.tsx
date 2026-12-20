@@ -8,7 +8,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StampAvatar } from '@/components/ui/StampAvatar';
-import { MapPin, HelpCircle, FileText, LogOut, RefreshCw, Bell, Volume2, Mail, CheckCircle2, XCircle, Pencil, Check, Shield, ShieldAlert, Coins, Users } from 'lucide-react';
+import { MapPin, HelpCircle, FileText, LogOut, RefreshCw, Bell, Volume2, Mail, CheckCircle2, XCircle, Pencil, Check, Shield, ShieldAlert, Coins, Users, Download, Trash2 } from 'lucide-react';
+import { signOutRisk, notificationDescription, notificationsEnabledMessage, exportFileName } from '@/lib/accountCopy';
 import { useLocation } from 'wouter';
 import { beansFromCentibeans, fmt } from '@/lib/beansApi';
 import {
@@ -36,7 +37,7 @@ import {
   requestBrowserNotificationPermission,
   playNotificationSound
 } from '@/lib/notificationSound';
-import { enableWebPush, disableWebPush } from '@/lib/webPush';
+import { enableWebPush, disableWebPush, isWebPushConfigured } from '@/lib/webPush';
 import { LinkEmailModal } from './LinkEmailModal';
 import { BadgeProgress } from '@/components/badges/BadgeProgress';
 import { LocationSelectionModal } from '@/components/onboarding/LocationSelectionModal';
@@ -54,12 +55,6 @@ function SectionHead({ eyebrow, title, meta }: { eyebrow: string; title: string;
   );
 }
 
-// Stable 3-digit member serial derived from the user id (editorial "№037" stamp).
-function memberSerial(seed: string): string {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  return String((h % 900) + 100);
-}
 
 export function ProfileTab() {
   const { user, setUser, logout } = useUser();
@@ -69,6 +64,19 @@ export function ProfileTab() {
   const { theme, setTheme } = useTheme();
   const { requestLocation, hasLocation, latitude, longitude } = useGeolocation();
   
+  const privacyUrl = '/api/users/me/dm-privacy';
+  const privacyKey = [privacyUrl, user?.id];
+  const dmPrivacy = useQuery({
+    queryKey: privacyKey, enabled: !!user, staleTime: 0,
+    queryFn: async () => (await apiRequest('GET', privacyUrl)).json() as Promise<{ allowNewDms: boolean }>,
+  });
+  const savePrivacy = useMutation({
+    mutationFn: async (allowNewDms: boolean) =>
+      (await apiRequest('PUT', privacyUrl, { allowNewDms })).json(),
+    onSuccess: value => queryClient.setQueryData(privacyKey, value),
+    onError: () => toast({ title: 'Could not save message settings', variant: 'destructive' }),
+  });
+
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({
     username: user?.username || '',
@@ -108,6 +116,58 @@ export function ProfileTab() {
       return response.json();
     },
   });
+
+  // Sign out / export / delete (pre-launch walkthrough, 2026-12-16): an
+  // anonymous account is lost on sign-out, so warn first; and the Terms and
+  // Privacy Policy promise "Export my data" and "Delete my account" here.
+  const [signOutDialogOpen, setSignOutDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const signOutRiskLevel = signOutRisk(emailCredentialData);
+
+  const handleSignOutClick = () => {
+    if (signOutRiskLevel === 'none') {
+      logout();
+    } else {
+      setSignOutDialogOpen(true);
+    }
+  };
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      const response = await apiRequest('GET', '/api/users/me/export');
+      const blob = new Blob([JSON.stringify(await response.json(), null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = exportFileName(user?.username ?? 'account');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast({ title: 'Data exported', description: 'Your data was downloaded as a JSON file.' });
+    } catch {
+      toast({ title: "Couldn't export your data", description: 'Please try again.', variant: 'destructive' });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setIsDeleting(true);
+    try {
+      await apiRequest('DELETE', '/api/users/me');
+      setDeleteDialogOpen(false);
+      toast({ title: 'Account deleted', description: 'Your account and its data have been permanently deleted.' });
+      await logout();
+    } catch {
+      toast({ title: "Couldn't delete your account", description: 'Nothing was deleted. Please try again.', variant: 'destructive' });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   // Resend verification email mutation
   const resendVerificationMutation = useMutation({
@@ -258,8 +318,7 @@ export function ProfileTab() {
           })()}
         </h2>
         <p className="mt-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
-          Member №{memberSerial(user.id ?? user.username)} · est.{' '}
-          {new Date(user.createdAt!).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit' }).replace(/\//g, '·')}
+          Member since {new Date(user.createdAt!).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
         </p>
         <div className="mt-3.5 flex justify-center">
           <Button
@@ -455,9 +514,11 @@ export function ProfileTab() {
               </>
             ) : (
               <>
-                <div className="rounded-lg border border-primary bg-accent p-3">
-                  <p className="mb-2 text-sm text-accent-foreground">
-                    <span className="font-display text-[15px] text-foreground">Optional.</span> Link an email and you can sign in from another device — still anonymous to others.
+                {/* Neutral on purpose: in crema it read like an error (design option A, 2026-12-16). */}
+                <div className="rounded-lg border border-border bg-background p-3">
+                  <div className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-muted-foreground">Optional</div>
+                  <p className="mt-1.5 text-sm text-foreground">
+                    Link an email and you can sign in from another device — still anonymous to others.
                   </p>
                 </div>
                 <Button
@@ -477,7 +538,24 @@ export function ProfileTab() {
       {/* Location Settings */}
       <Card>
         <CardContent className="p-4 space-y-4">
-          <SectionHead eyebrow="03 · privacy" title="Location" />
+          <SectionHead eyebrow="03 · privacy" title="Direct messages" />
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <label className="font-medium" htmlFor="allow-new-dms">Allow new direct messages</label>
+              <p className="text-sm text-muted-foreground" id="dm-help">
+                Turn this off so only people you’ve messaged can reply. Support and game bots still work.
+              </p>
+            </div>
+            {dmPrivacy.isError ? (
+              <Button size="sm" variant="outline" onClick={() => dmPrivacy.refetch()}>Retry</Button>
+            ) : (
+              <Switch id="allow-new-dms" aria-describedby="dm-help"
+                checked={dmPrivacy.data?.allowNewDms ?? false}
+                disabled={!dmPrivacy.data || savePrivacy.isPending}
+                onCheckedChange={value => savePrivacy.mutate(value)} />
+            )}
+          </div>
+          <h3 className="font-semibold border-t pt-4">Location</h3>
           
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
@@ -546,6 +624,7 @@ export function ProfileTab() {
                 </div>
               </div>
               <Switch
+                aria-label="Message sound"
                 checked={notificationSettings.soundEnabled}
                 onCheckedChange={(checked) => {
                   setNotificationSettings(prev => ({ ...prev, soundEnabled: checked }));
@@ -563,18 +642,16 @@ export function ProfileTab() {
                 <div>
                   <p className="font-medium text-foreground">Browser Notifications</p>
                   <p className="text-sm text-muted-foreground">
-                    {!isBrowserNotificationSupported() 
-                      ? 'Not supported in your browser'
-                      : browserNotificationPermission === 'granted'
-                      ? 'Notify me of new messages, even when this tab is closed'
-                      : browserNotificationPermission === 'denied'
-                      ? 'Permission denied - enable in browser settings'
-                      : 'Request permission to show notifications'
-                    }
+                    {notificationDescription({
+                      supported: isBrowserNotificationSupported(),
+                      permission: browserNotificationPermission,
+                      pushConfigured: isWebPushConfigured(),
+                    })}
                   </p>
                 </div>
               </div>
               <Switch
+                aria-label="Browser notifications"
                 checked={notificationSettings.pushEnabled && browserNotificationPermission === 'granted'}
                 onCheckedChange={async (checked) => {
                   if (checked) {
@@ -589,7 +666,7 @@ export function ProfileTab() {
                       await enableWebPush(); // no-op unless web push is configured
                       toast({
                         title: "Notifications enabled",
-                        description: "You'll be notified of new messages, even when this tab is closed."
+                        description: notificationsEnabledMessage(isWebPushConfigured()),
                       });
                     } else {
                       toast({
@@ -614,6 +691,7 @@ export function ProfileTab() {
                 <p className="text-sm text-muted-foreground">Use dark theme</p>
               </div>
               <Switch
+                aria-label="Dark mode"
                 checked={theme === 'dark'}
                 onCheckedChange={(checked) => setTheme(checked ? 'dark' : 'light')}
                 data-testid="switch-dark-mode"
@@ -636,7 +714,7 @@ export function ProfileTab() {
               <span className="flex-1 text-left">
                 Beans
                 <span className="block text-xs font-normal text-muted-foreground">
-                  Earned by winning duels in the mobile app
+                  Earned in verified ranked mobile duels
                 </span>
               </span>
               <span className="font-mono text-sm text-muted-foreground">
@@ -682,15 +760,82 @@ export function ProfileTab() {
 
             <Button
               variant="ghost"
+              className="w-full justify-start p-3"
+              onClick={handleExport}
+              disabled={isExporting}
+            >
+              <Download className="w-4 h-4 mr-3" />
+              {isExporting ? 'Exporting…' : 'Export my data'}
+            </Button>
+
+            <Button
+              variant="ghost"
               className="w-full justify-start p-3 text-destructive hover:text-destructive hover:bg-destructive/10"
-              onClick={logout}
+              onClick={handleSignOutClick}
             >
               <LogOut className="w-4 h-4 mr-3" />
               Sign out
             </Button>
+
+            <Button
+              variant="ghost"
+              className="w-full justify-start p-3 text-destructive hover:text-destructive hover:bg-destructive/10"
+              onClick={() => setDeleteDialogOpen(true)}
+            >
+              <Trash2 className="w-4 h-4 mr-3" />
+              Delete my account
+            </Button>
           </div>
         </CardContent>
       </Card>
+
+      <AlertDialog open={signOutDialogOpen} onOpenChange={setSignOutDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {signOutRiskLevel === 'anonymous' ? "You can't sign back in to this account" : 'Verify your email first'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {signOutRiskLevel === 'anonymous'
+                ? `${user?.username ?? 'This account'} has no email linked, so it exists only in this browser. If you sign out, it — with your chats, friends and duels — is gone for good. Link an email first to keep it.`
+                : "Your email isn't verified yet, so you can't sign back in with it. Verify it from the link we emailed you before signing out, or you may lose this account."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Stay signed in</AlertDialogCancel>
+            {signOutRiskLevel === 'anonymous' && (
+              <Button variant="outline" onClick={() => { setSignOutDialogOpen(false); setShowLinkEmailModal(true); }}>
+                Link an email
+              </Button>
+            )}
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => logout()}
+            >
+              Sign out anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={deleteDialogOpen} onOpenChange={(open) => { if (!isDeleting) setDeleteDialogOpen(open); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete your account?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes {user?.username ?? 'your account'} — your profile, posts, comments, chats, friends,
+              duels and Beans. It can't be undone. Copies in our rotating backups are gone within 30 days.
+              Want a copy first? Use "Export my data".
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Keep my account</AlertDialogCancel>
+            <Button variant="destructive" onClick={handleDelete} disabled={isDeleting}>
+              {isDeleting ? 'Deleting…' : 'Delete forever'}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Editorial version footer (handoff copy.md) */}
       <p className="pt-1 pb-2 text-center font-mono text-[10px] uppercase tracking-cap text-muted-foreground">

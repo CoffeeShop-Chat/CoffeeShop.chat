@@ -1,3 +1,4 @@
+import BanAppealsQueue from "../components/admin/BanAppealsQueue";
 import { useState, useEffect } from 'react';
 import { useLocation } from 'wouter';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
@@ -5,6 +6,10 @@ import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail, DoorOpen, ShieldCheck } from 'lucide-react';
 import { apiRequest, setAdminCsrfTokenGetter, setAdminCsrfTokenRefresher } from '../lib/queryClient';
+import { DeadlineAlerts } from '../components/admin/ReviewDeadlines';
+import type { DeadlineFilter } from '@shared/moderation';
+import ModerationPanel from '../components/admin/ModerationPanel';
+import ModeratorAccountability from '../components/admin/ModeratorAccountability';
 import ReportQueue from '../components/admin/ReportQueue';
 import UserManagement from '../components/admin/UserManagement';
 import PostModeration from '../components/admin/PostModeration';
@@ -14,6 +19,7 @@ import SecurityDialog from '../components/admin/twoStep/SecurityDialog';
 import BugReportsQueue from '../components/admin/BugReportsQueue';
 import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
 import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
+import CityCapacitySettings from '../components/admin/CityCapacitySettings';
 import JoiningSettings from '../components/admin/JoiningSettings';
 import ServerIdentitySettings from '../components/admin/ServerIdentitySettings';
 import { adminPanelUrl } from '@/lib/adminPanelPath';
@@ -21,6 +27,7 @@ import { reloadIfUpdated } from '@/lib/appBuild';
 
 export default function AdminPanel() {
   const [location, setLocation] = useLocation();
+  const [view, setView] = useState<{tab:string; deadline:DeadlineFilter}>({tab:'moderation', deadline:'all'});
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminEmail, setAdminEmail] = useState<string>('');
   const [adminRole, setAdminRole] = useState<string>('');
@@ -203,18 +210,18 @@ export default function AdminPanel() {
       {/* Header */}
       <div className="border-b border-border bg-card">
         <div className="container mx-auto px-4 py-5">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
               <span className="grid h-11 w-11 flex-none place-items-center rounded-xl bg-secondary font-display text-xl text-secondary-foreground">c</span>
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-eyebrow text-crema-text">—— staff entrance ——</div>
                 <h1 className="font-display text-3xl leading-none">Mind the room.</h1>
-                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
                   {adminEmail} · {adminRole === 'super_admin' ? 'super admin' : 'moderator'}
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               <Button
                 variant="outline"
                 size="sm"
@@ -252,8 +259,11 @@ export default function AdminPanel() {
 
       {/* Main Content */}
       <div className="container mx-auto px-4 py-8">
-        <Tabs defaultValue="reports" className="w-full">
-          <TabsList className="grid w-full grid-cols-8 mb-8">
+        <Tabs value={view.tab} onValueChange={tab => setView({tab, deadline:'all'})} className="w-full">
+          <TabsList className="mb-6 flex h-auto w-full flex-wrap justify-start gap-1">
+            <TabsTrigger value="moderation">Moderation</TabsTrigger>
+            <TabsTrigger value="appeals">Ban appeals</TabsTrigger>
+            {adminRole === 'super_admin' && <TabsTrigger value="accountability">Moderator accountability</TabsTrigger>}
             <TabsTrigger value="reports" className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4" />
               User Reports
@@ -288,6 +298,14 @@ export default function AdminPanel() {
             </TabsTrigger>
           </TabsList>
 
+          {view.tab !== 'moderation' && (
+            <DeadlineAlerts onOpen={deadline => setView({tab:'moderation', deadline})} />
+          )}
+          <TabsContent value="moderation">
+            <ModerationPanel openAppeals={()=>setView({tab:"appeals",deadline:"all"})} initialDeadline={view.deadline} canPause={adminRole === 'super_admin'} />
+          </TabsContent>
+          <TabsContent value="appeals"><BanAppealsQueue /></TabsContent>
+          {adminRole === 'super_admin' && <TabsContent value="accountability"><ModeratorAccountability /></TabsContent>}
           <TabsContent value="reports">
             <Card className="p-6">
               <ReportQueue />
@@ -335,6 +353,7 @@ export default function AdminPanel() {
               <div className="flex flex-col gap-6">
                 <ServerIdentitySettings />
                 <JoiningSettings />
+                <CityCapacitySettings />
               </div>
             </Card>
           </TabsContent>

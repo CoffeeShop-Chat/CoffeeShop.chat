@@ -67,13 +67,15 @@ See: [Moderation Workflow](../07_business_process/01_moderation_workflow.md)
 
 ## Reports and Ignore
 
-Any user may report another user or a post at any time:
+Direct messages are open by default. Turn off **Allow new direct messages** in the web profile or mobile privacy settings to accept replies only from people you have messaged. Deleting the conversation removes this permission when it removes the message history. A private check-in on directed language offers a personal block, a seven-day prompt mute or a report. Neither party can impose an account ban.
+
+Any user may report another user or a post at any time.
 
 - **User reports** — stored in `userReports` with an array of structured reasons and optional free-text. The `UserReportDialog` component (`client/src/components/user-report-dialog.tsx`) handles submission.
 - **Post reports** — stored in `postReports` via `PostReportDialog` (`client/src/components/feed/PostReportDialog.tsx`).
 - **Ignore** — adds a row to `ignoredUsers`; ignored users are filtered out of feeds and the active-user list server-side.
 
-All reports land in the admin moderation queue with status `pending`. Rate limiting (`reportLimiter` in `server/security.ts`) prevents report-flooding: 10 reports per IP per hour.
+All reports land in the admin moderation queue with status `pending`. Rate limiting (`reportLimiter` in `server/security.ts`) prevents report-flooding: 10 reports per account per hour. Reporters can explicitly choose to block the user as well. Pending repeat reports can add evidence to the existing case.
 
 See: [Moderation Workflow](../07_business_process/01_moderation_workflow.md)
 
@@ -108,6 +110,10 @@ See: [Backend](../01_development/03_backend.md)
 ---
 
 ## Admin Moderation
+
+[Optional AI observation](../06_analytics/03_moderation_observation.md) compares local model predictions with staff assessments on closed cases. Super admins can review aggregate disagreements by category and language. Model predictions never change account access.
+
+Urgent cases include suspected underage access. Clear age disclosures and certain exploitation or grooming signals can pause account access and withhold a submission before publication. Only a moderator can confirm a permanent ban. [Moderation readiness](../08_security/06_moderation_readiness.md) covers examples and limitations.
 
 A separate admin interface (React pages under `client/src/pages/admin.tsx`, `adminLogin.tsx`, etc.) gives designated moderators and super admins control over the platform:
 

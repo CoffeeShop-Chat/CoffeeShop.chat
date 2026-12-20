@@ -281,3 +281,34 @@ ORDER BY failed_login_attempts DESC;
 
 - Report review actions and ban management: `./01_moderation_workflow.md`
 - Authentication security details (CSRF, cookie flags, rate limiting): `../08_security/03_authentication_and_authorization.md`
+
+---
+
+## 13. Spam Waves: Same Network, Bulk Ban, Network Bans
+
+Added 2026-12-16 for open sign-up (`server/adminRoutes.ts`; all `requireAdmin` + `apiLimiter`, writes also `csrfProtection`), with screens in the admin panel (design approved 2026-12-16 from `docs/design/2026-12-16-admin-abuse-tools-design-prompt.md`).
+
+**Using it in the admin panel (Users tab):**
+
+1. **Find a wave.** On any row press **Same network** (also offered on the reported user in **User Reports**). A side panel lists the other accounts that signed up from the same network — created / last active, already-banned ones stamped. Switch on **"Also show accounts created within an hour"** for a second, dashed list from *any* network: a weaker signal, look before ticking. An account created before 16 December 2026 has no network on record; the panel says so and blocking is unavailable.
+2. **Ban the accounts.** Tick them in the panel (or press **Select** on the Users list for a checkbox column, select-all-on-page and a bottom bar) and press **Ban selected…**. The confirm dialog lists the first five names, needs a reason, and bans permanently; the toast reports "Banned X · skipped Y" (skipped = already banned, gone, or an admin). At most 200 per ban — the selection stops there.
+3. **Stop new sign-ups from that network.** In the panel press **Block this network for new sign-ups…**: a reason, a length (1 day, 3 days, 1 week, 30 days, or 1–365 custom) and the end date. Existing accounts are not touched. The panel defaults to one day and requires acknowledging the impact on unrelated subscribers. Prefer account-level action when a carrier or venue shares one address.
+4. **Review and lift.** **Users › Blocked networks** lists active blocks by reason, end date ("in 6 days" plus the exact time), how many accounts came from that network, and when it was made; **Lift…** ends a block at once.
+
+The screens never show an IP address or a hash. The shared-network caution is shown wherever a ban or block starts. Code: `client/src/components/admin/SameNetworkPanel.tsx`, `BulkBanDialog.tsx`, `BlockNetworkDialog.tsx`, `BlockedNetworks.tsx`, `SharedNetworkCaution.tsx`; requests in `client/src/lib/abuseToolsApi.ts`; pure helpers (durations, the five-name preview, the 200 cap, relative times) in `client/src/lib/abuseTools.ts`, pinned by `tests/unit/abuseTools.test.ts`.
+
+The endpoints, for scripting:
+
+Each account records the **hashed** IP it signed up from (`users.signup_ip_hash`; no raw IP is stored). Admins never see or handle that hash: every tool takes a **user** and works on that user's network server-side.
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/api/admin/users/:id/same-network` | Other accounts that signed up from the same network as this user → `{ networkKnown, users: [{ id, username, createdAt, lastActive, isBanned }] }`. Add `?window=1h` to also get `createdNearby`: accounts created within one hour either side of this one, from any network. `networkKnown: false` for accounts created before 2026-12-16. |
+| `POST` | `/api/admin/users/bulk-ban` | `{ userIds: uuid[] (1–200), reason }` → `{ banned, skipped }`. Each ban is permanent and goes through the same path as a single ban (`banUserWithHistory`, live socket closed, a `ban_user` audit row with `details.bulk = true`). Missing accounts, accounts already banned, and admin accounts are skipped. |
+| `POST` | `/api/admin/ip-bans` | `{ userId, reason, days (1–365) }` → refuses **new sign-ups** from that user's sign-up network until it expires. Existing accounts on that network are not touched — ban them with bulk ban. `409` if the account's network is not known. Audit row `create_ip_ban`. |
+| `GET` | `/api/admin/ip-bans` | Unexpired network bans, newest first: `{ id, reason, createdBy, expiresAt, createdAt, accountCount }` (accounts that signed up from that network). |
+| `DELETE` | `/api/admin/ip-bans/:id` | Lift a network ban. Audit row `delete_ip_ban`. |
+
+A refused sign-up gets the generic "We can't create an account right now" (`403`), so the visitor cannot tell their network is banned.
+
+**Caveats.** A network is a shared thing: a café's Wi-Fi, a campus, a mobile carrier's shared address (CGNAT) can put many real people behind one IP. Prefer short bans (a day or two) and check `accountCount` and the same-network list before banning. Hashes only match while `IP_HASH_SECRET` is unchanged; rotating it makes every stored hash and ban useless.

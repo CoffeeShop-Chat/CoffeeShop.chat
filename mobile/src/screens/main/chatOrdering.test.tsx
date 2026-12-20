@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
-import {PaperProvider} from 'react-native-paper';
+import {Button, PaperProvider} from 'react-native-paper';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
 import {ChatScreen} from './ChatScreen';
@@ -13,6 +13,7 @@ import {ChatScreen} from './ChatScreen';
 // (stable) and echo the user's own message optimistically, reconciling the temp
 // row with the server copy so the two never coexist.
 
+let mockChatName = 'TriviaBot';
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockDelete = jest.fn();
@@ -32,7 +33,7 @@ jest.mock('@contexts/UserContext', () => ({
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
-  useRoute: () => ({params: {userId: 'bot-1', username: 'TriviaBot'}}),
+  useRoute: () => ({params: {userId: 'bot-1', username: mockChatName}}),
 }));
 
 // The WebSocket context, faked so a test can push a "newMessage" frame on cue
@@ -189,6 +190,7 @@ const bubbles = (tree: renderer.ReactTestRenderer): Bubble[] =>
     });
 
 beforeEach(() => {
+  mockChatName = 'TriviaBot';
   mockGet.mockReset();
   mockPost.mockReset();
   mockDelete.mockReset();
@@ -340,4 +342,45 @@ describe('ChatScreen message ordering', () => {
 
     expect(bubbles(tree).map(b => b.id)).toEqual(['C', 'A', 'B']);
   });
+});
+
+describe('private check-ins', () => {
+  it.each(['No', 'Yes, block'])('keeps the message visible and handles %s separately from a report', async choice => {
+    mockChatName = 'Sam';
+    const message = {
+      id: 'check-in', senderId: 'bot-1', receiverId: 'user-1',
+      content: 'fuck you', messageType: 'text', safetyPrompt: 'language',
+      createdAt: new Date().toISOString(),
+    };
+    mockGet.mockResolvedValue([message]);
+    const tree = await renderScreen();
+    const buttons = () => tree.root.findAllByType(Button).filter(b => b.props.children === choice);
+    await flushUntil(() => buttons().length > 0);
+    expect(bubbles(tree)[0].content).toBe('fuck you');
+    await act(async () => buttons()[0].props.onPress());
+    if (choice === 'No') {
+      expect(mockPost).toHaveBeenCalledWith('/api/messages/check-in/dismiss-prompt');
+      expect(buttons()).toHaveLength(0);
+      expect(bubbles(tree)).toHaveLength(1);
+      await emitWs({...message, id: 'after-stop', safetyPrompt: 'boundary',
+        createdAt: new Date(Date.now() + 1000).toISOString()});
+      await flushUntil(() => buttons().length > 0);
+      expect(buttons()).toHaveLength(1);
+    } else {
+      expect(mockPost).toHaveBeenCalledWith('/api/users/ignore', {userId: 'bot-1'});
+    }
+    expect(mockPost.mock.calls.some(call => call[0] === '/api/users/report')).toBe(false);
+  });
+});
+
+it('keeps reporting available and suppresses outgoing messages during a safety pause', async () => {
+  mockChatName = 'Sam';
+  mockGet.mockImplementation(async (url:string) => url.endsWith('/contact') ? {paused:true} : []);
+  const tree = await renderScreen();
+  const report = () => tree.root.findAllByType(Button).find(b => b.props.children === 'Report concern');
+  await flushUntil(() => !!report());
+  expect(report()).toBeDefined();
+  await act(async () => mockInput.onSend('unsent'));
+  expect(mockPost.mock.calls.some(call => call[0] === '/api/messages')).toBe(false);
+  expect(bubbles(tree)).toHaveLength(0);
 });

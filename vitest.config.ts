@@ -10,6 +10,8 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
   plugins: [tsconfigPaths()],
+  // Same JSX runtime as the Vite app build, so tests can render client components.
+  esbuild: { jsx: "automatic" },
   // tsconfig scopes its `paths` to client/server/shared and excludes *.test.ts,
   // so vite-tsconfig-paths won't resolve aliases inside test files. Declare them
   // here so tests can import `@shared/*` / `@/*` directly.

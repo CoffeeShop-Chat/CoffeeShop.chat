@@ -2,10 +2,19 @@ import { describe, it, expect } from "vitest";
 import { sanitizeText } from "../../server/security";
 
 describe("sanitizeText", () => {
-  it("strips angle brackets", () => {
-    const out = sanitizeText("<script>hi</script>");
-    expect(out).not.toContain("<");
-    expect(out).not.toContain(">");
+  it("breaks anything that looks like an HTML tag", () => {
+    for (const evil of ["<script>hi</script>", "<img src=x onerror=alert(1)>", "<!-- x -->", "<?xml?>", "< script>", "<\nscript>", "<<script>alert(1)<</script>", "< <b>x", "<<<<img src=x>"]) {
+      expect(sanitizeText(evil), evil).not.toMatch(/<\s*[a-zA-Z/!?]/);
+    }
+  });
+
+  // Every < and > used to be deleted, so "DM U1->U2" arrived as "DM U1-U2"
+  // (5-user test, 2026-12-16). Lone brackets are ordinary text.
+  it("keeps angle brackets that are not part of a tag", () => {
+    expect(sanitizeText("love you <3")).toBe("love you <3");
+    expect(sanitizeText("x > 5 and y < 2")).toBe("x > 5 and y < 2");
+    expect(sanitizeText("DM U1->U2 <-- this")).toBe("DM U1->U2 <-- this");
+    expect(sanitizeText(">> quoted")).toBe(">> quoted");
   });
 
   it("truncates to maxLength and trims", () => {

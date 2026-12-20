@@ -1,3 +1,4 @@
+import { safeDbError } from "./logger";
 import {
   users,
   beanTransactions,
@@ -8,6 +9,8 @@ import {
   anonymousSessions,
   userInterests,
   ignoredUsers,
+  closedInboxes,
+  chatDismissals,
   userFavorites,
   userRatings,
   userReports,
@@ -16,6 +19,7 @@ import {
   rateLimits,
   admins,
   bannedUsers,
+  ipBans,
   adminActionLogs,
   adminSessions,
   adminPasswordResetTokens,
@@ -80,6 +84,7 @@ import {
   type InsertAdmin,
   type BannedUser,
   type InsertBannedUser,
+  type IpBan,
   type AdminActionLog,
   type InsertAdminActionLog,
   type AdminSession,
@@ -119,12 +124,21 @@ import {
   INTERESTS
 } from "@shared/schema";
 import { db } from './db';
-import { isUniqueViolation } from "./pgErrors";
-import { eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt, isNull, isNotNull, ilike, count } from 'drizzle-orm';
+import { bothContactCasesOpen } from "./contactReviewQueries";
+import { contactLimitReason, evasionReason } from "@shared/moderation";
+import { activeEvasionRestriction } from "./banEvasion";
+import { alias } from "drizzle-orm/pg-core";
+import { sessionCache } from './sessionCache';
+
+/** A single conversation returns at most this many of its latest messages. */
+export const CONVERSATION_HISTORY_LIMIT = 500;
+import { type SQL, eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt, gte, isNull, isNotNull, ilike, count, getTableColumns } from 'drizzle-orm';
 import { randomUUID, randomBytes, timingSafeEqual } from "crypto";
 import { hashQuestion } from './triviaDeduplication';
 import { hasProAccess } from './entitlements';
-import { snapCoord } from './locationPrivacy';
+import { snapCoord, discoveryBoundingBox, DISCOVERY_CANDIDATE_CAP } from './locationPrivacy';
+import { RecentDiscovery, windowCandidates, WINDOW_SIZE, type CandidateRow, type RecentRow } from "./recentDiscovery";
+import { shouldRefreshLastActive } from './lastActive';
 import { applyBeanDelta, PRO_PLAN_COST_CB, PRO_PLAN_DAYS } from "./beanLedger";
 import type { CategoryStatDelta } from "./badges";
 
@@ -135,6 +149,36 @@ function roundCoordinate(coord: number | null | undefined): number | null {
   return Math.round(coord * 100) / 100;
 }
 
+/** What the admin same-network view shows about an account — never the hash itself. */
+export interface SameNetworkUser {
+  id: string;
+  username: string;
+  createdAt: Date | null;
+  lastActive: Date | null;
+  isBanned: boolean;
+}
+
+// Only the fields used by sanitizeUserData. Billing fields are used to
+// compute the public badge and are never sent to another account.
+const profileColumns = {
+  id: users.id, username: users.username, avatarUrl: users.avatarUrl,
+  ageRange: users.ageRange, gender: users.gender, bio: users.bio,
+  city: users.city, country: users.country, lastActive: users.lastActive,
+  createdAt: users.createdAt, averageRating: users.averageRating,
+  ratingCount: users.ratingCount, tier: users.tier, proExpiresAt: users.proExpiresAt,
+};
+export type ProfileSummary = Pick<User, keyof typeof profileColumns>;
+type FeedPost = Pick<Post, 'id' | 'content' | 'userId' | 'createdAt' | 'commentCount' | 'likeCount'> & {
+  author: ProfileSummary;
+};
+
+export interface DiscoveryCandidate {
+  id: string;
+  isRegistered: boolean;
+  interests: string[];
+  distance: number;
+}
+
 export interface IStorage {
   // User methods
   getUser(id: string): Promise<User | undefined>;
@@ -143,17 +187,19 @@ export interface IStorage {
   createUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<InsertUser>): Promise<User | undefined>;
   getAllUsersWithoutAvatars(): Promise<User[]>;
-  getUsersWithinRadius(lat: number, lng: number, radiusKm: number): Promise<UserWithInterests[]>;
+  getDiscoveryCandidates(viewer: User, radiusKm: number): Promise<DiscoveryCandidate[]>;
+  getDiscoveryBots(): Promise<{ type: string; bot: User; interests: string[] }[]>;
+  getHiddenUserIds(userId: string): Promise<Set<string>>;
+  getDiscoveryProfiles(ids: string[]): Promise<ProfileSummary[]>;
   getMatchCandidates(userId: string, lat: number, lng: number, radiusKm: number): Promise<UserWithInterests[]>;
-  getUsersByDistrict(district: string): Promise<UserWithInterests[]>; // Deprecated
-  getUsersByCity(country: string, city: string): Promise<UserWithInterests[]>;
-  updateUserLastActive(id: string): Promise<void>;
+  updateUserLastActive(id: string, knownLastActive?: Date | string | null): Promise<void>;
   
   // Interest methods
   getUserInterests(userId: string): Promise<string[]>;
   setUserInterests(userId: string, interests: string[]): Promise<void>;
   
   // Anonymous session methods
+  finishAnonymousSignup(userId: string, avatarUrl: string, interests: string[], token: string, expiresAt: Date): Promise<void>;
   createAnonymousSession(session: InsertAnonymousSession): Promise<AnonymousSession>;
   getAnonymousSession(token: string): Promise<AnonymousSession | undefined>;
   deleteAnonymousSession(token: string): Promise<void>;
@@ -162,8 +208,8 @@ export interface IStorage {
   
   // Post methods
   createPost(post: InsertPost): Promise<Post>;
-  getLocalPosts(lat?: number, lng?: number, radiusKm?: number, limit?: number, country?: string, city?: string): Promise<PostWithAuthor[]>;
-  getGlobalPosts(limit?: number, onlyPostsWithoutLocation?: boolean): Promise<PostWithAuthor[]>;
+  getLocalPosts(lat?: number, lng?: number, radiusKm?: number, limit?: number, country?: string, city?: string): Promise<FeedPost[]>;
+  getGlobalPosts(limit?: number, onlyPostsWithoutLocation?: boolean): Promise<FeedPost[]>;
   deletePost(postId: string, userId: string): Promise<boolean>;
 
   // Post like methods
@@ -180,6 +226,7 @@ export interface IStorage {
   createMessage(message: InsertMessage): Promise<Message>;
   getConversation(userId1: string, userId2: string): Promise<Message[]>;
   getConversations(userId: string): Promise<Conversation[]>;
+  hasConversation(userId1: string, userId2: string): Promise<boolean>;
   markMessagesAsRead(senderId: string, receiverId: string): Promise<void>;
   getUnreadMessageCount(userId: string): Promise<number>;
   
@@ -203,7 +250,7 @@ export interface IStorage {
   
   // Report methods
   reportUser(reporterId: string, reportedUserId: string): Promise<UserReport>;
-  reportUserDetailed(reporterId: string, reportedUserId: string, reasons: string[], customReason?: string | null, timestamp?: string, contextType?: string): Promise<UserReport>;
+  reportUserDetailed(reporterId: string, reportedUserId: string, reasons: string[], customReason?: string | null, timestamp?: string, contextType?: string, blockUser?: boolean): Promise<UserReport>;
   getReportedUsers(reporterId: string): Promise<string[]>;
 
   // Moderation: evidence capture + enforcement ladder
@@ -213,6 +260,14 @@ export interface IStorage {
   getActiveRestriction(userId: string): Promise<ModerationAction | undefined>;
   getModerationHistory(userId: string): Promise<ModerationAction[]>;
   hasEverMessaged(senderId: string, receiverId: string): Promise<boolean>;
+  countNewContactsSince(userId: string, since: Date): Promise<number>;
+  getActiveIpBan(ipHash: string): Promise<IpBan | undefined>;
+  createIpBan(ban: { ipHash: string; reason: string; createdBy: string | null; expiresAt: Date }): Promise<IpBan>;
+  deleteIpBan(id: string): Promise<boolean>;
+  listIpBans(): Promise<Array<Omit<IpBan, "ipHash"> & { accountCount: number }>>;
+  getSignupIpHash(userId: string): Promise<string | null>;
+  getUsersBySignupIpHash(ipHash: string, excludeUserId: string, limit?: number): Promise<SameNetworkUser[]>;
+  getUsersCreatedBetween(from: Date, to: Date, excludeUserId: string, limit?: number): Promise<SameNetworkUser[]>;
   purgeExpiredReportEvidence(olderThanDays?: number): Promise<number>;
 
   // CSRF token methods (replaces in-memory storage)
@@ -290,7 +345,7 @@ export interface IStorage {
   // Admin-specific query methods
   getAllUsers(limit?: number, offset?: number, searchQuery?: string): Promise<User[]>;
   getAllPosts(limit?: number, offset?: number): Promise<PostWithAuthor[]>;
-  getAllReports(status?: string, limit?: number, offset?: number): Promise<UserReportWithUsers[]>;
+  getAllReports(status?: string, limit?: number, offset?: number, id?: string): Promise<UserReportWithUsers[]>;
   getReportById(id: string): Promise<UserReportWithUsers | undefined>;
   updateReportStatus(reportId: string, status: string, reviewedBy: string, adminNotes?: string): Promise<void>;
   deletePost(postId: string, userId?: string): Promise<boolean>;
@@ -327,11 +382,11 @@ export interface IStorage {
   getDuelParticipants(duelId: string): Promise<DuelParticipant[]>;
   markParticipantAttested(duelId: string, userId: string): Promise<void>;
   updateDuelParticipant(duelId: string, userId: string, patch: Partial<DuelParticipant>): Promise<DuelParticipant>;
-  recordDuelAnswer(answer: { duelId: string; userId: string; questionId: string; selectedAnswer: string; isCorrect: boolean; serverRevealedAt: Date; answeredAt: Date | null; pointsAwarded: number; }): Promise<DuelAnswer | null>;
-  finalizeDuelAnswer(duelId: string, userId: string, questionId: string, patch: { selectedAnswer: string; isCorrect: boolean; answeredAt: Date; pointsAwarded: number }): Promise<DuelAnswer | undefined>;
+  recordDuelAnswer(answer: { duelId: string; userId: string; questionId: string; selectedAnswer: string; isCorrect: boolean; serverRevealedAt: Date; answeredAt: Date | null; pointsAwarded: number; }, proof?: { first: boolean; verified: boolean }): Promise<DuelAnswer | null>;
+  finalizeDuelAnswer(duelId: string, userId: string, questionId: string, patch: { selectedAnswer: string; isCorrect: boolean; answeredAt: Date; pointsAwarded: number }, verified: boolean): Promise<DuelAnswer | undefined>;
   getDuelAnswers(duelId: string, userId: string): Promise<DuelAnswer[]>;
   getExpiredActiveDuels(now: Date): Promise<Duel[]>;
-  pickDuelQuestionIds(categories: string[], count: number, excludeForUserId?: string, opts?: { strictCategory?: boolean }): Promise<string[]>;
+  pickDuelQuestionIds(categories: string[], count: number, excludeForUserId?: string, opts?: { strictCategory?: boolean; opponentId?: string | null }): Promise<string[]>;
   findDuelOpponentCandidates(excludeUserId: string, minRating: number, maxRating: number, limit: number): Promise<{ userId: string; lastActive: Date | null }[]>;
 
   // App Attest (iOS) methods
@@ -354,7 +409,63 @@ export interface IStorage {
   countFriends(userId: string): Promise<number>;
 }
 
+// Every users column except the hashed sign-up IP, for queries that hand whole
+// user rows to a client (admin report and post lists, comment authors). The
+// hash is used server-side only and must never leave in a payload.
+const userColumnsWithoutNetwork = (() => {
+  const columns: Partial<ReturnType<typeof getTableColumns<typeof users>>> = { ...getTableColumns(users) };
+  delete columns.signupIpHash;
+  return columns as Omit<ReturnType<typeof getTableColumns<typeof users>>, "signupIpHash">;
+})();
+
+export class PostUnavailableError extends Error {}
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function applyIgnore(tx: Transaction, userId: string, targetId: string) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(84721, hashtext(${userId + ":" + targetId}))`);
+  const [existing] = await tx.select({ id: ignoredUsers.id }).from(ignoredUsers)
+    .where(and(eq(ignoredUsers.userId, userId), eq(ignoredUsers.ignoredUserId, targetId))).limit(1);
+  if (!existing) await tx.insert(ignoredUsers).values({ userId, ignoredUserId: targetId });
+  await tx.delete(friendships).where(or(
+    and(eq(friendships.requesterId, userId), eq(friendships.addresseeId, targetId)),
+    and(eq(friendships.requesterId, targetId), eq(friendships.addresseeId, userId)),
+  ));
+}
+
+// Preserve the initial description and recent updates, bounding free-form input.
+// Identical retries cannot multiply the same note or reason.
+function mergeReportDetails(open: UserReport | PostReport, reasons: string[], note?: string | null) {
+  const combined = [...new Set([...open.reasons, ...reasons])];
+  const notes = open.customReason?.split("\n\n") ?? [];
+  if (note && !notes.includes(note)) notes.push(note);
+  return {
+    reasons: combined.length > 40 ? [...combined.slice(0, 10), ...combined.slice(-30)] : combined,
+    customReason: (notes.length > 8 ? [notes[0], ...notes.slice(-7)] : notes).join("\n\n") || null,
+  };
+}
+
 export class DatabaseStorage implements IStorage {
+  constructor(private readonly recent = process.env.NODE_ENV === "production" &&
+    process.env.DISCOVERY_WINDOW_ENABLED !== "false" ? new RecentDiscovery() : undefined) {}
+
+  private async loadRecent(): Promise<RecentRow[]> {
+    const cutoff = new Date(Date.now() - 3600000).toISOString();
+    const result = await db.execute<RecentRow>(sql`
+      SELECT u.*, ARRAY_TO_JSON(ARRAY(
+        SELECT i.interest FROM ${userInterests} i WHERE i.user_id = u.id
+      )) AS interests
+      FROM (
+        SELECT id, latitude, longitude, country, city, is_registered, last_active,
+               EXTRACT(EPOCH FROM last_active)::float8 * 1000 AS active_ms
+        FROM ${users}
+        WHERE ghost_mode = false AND last_active > ${cutoff}::timestamp
+        ORDER BY last_active DESC, id LIMIT ${WINDOW_SIZE}
+      ) u ORDER BY u.last_active DESC, u.id
+    `);
+    return result.rows;
+  }
+
   // User methods
   async getUser(id: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.id, id));
@@ -366,20 +477,32 @@ export class DatabaseStorage implements IStorage {
     return user || undefined;
   }
 
+  // Prepare the query shape once. Each execution still checks both the
+  // supplied token and the current expiry whenever the session cache misses.
+  private readonly sessionLookup = db
+    .select({ user: users, expiresAt: anonymousSessions.expiresAt })
+    .from(anonymousSessions)
+    .innerJoin(users, eq(anonymousSessions.userId, users.id))
+    .where(and(
+      eq(anonymousSessions.sessionToken, sql.placeholder('token')),
+      gt(anonymousSessions.expiresAt, sql.placeholder('now'))
+    )).prepare('session_lookup');
+
   // Loads the session's user AND normalizes it: a lapsed Pro is reset to free on
   // load (a deliberate write in this read-path; the auth middleware already writes
   // lastActive every request, so this is consistent and only fires on expiry).
   async getUserBySessionToken(token: string): Promise<User | undefined> {
-    const [session] = await db
-      .select({ user: users })
-      .from(anonymousSessions)
-      .innerJoin(users, eq(anonymousSessions.userId, users.id))
-      .where(and(
-        eq(anonymousSessions.sessionToken, token),
-        gt(anonymousSessions.expiresAt, new Date())
-      ));
+    // A few seconds of cache (server/sessionCache.ts). A cached Pro/ghost row
+    // that has since lapsed is not served: it goes through the reset below.
+    const cached = sessionCache.get(token);
+    if (cached && !(!hasProAccess(cached) && (cached.tier === "pro" || cached.ghostMode))) {
+      return cached;
+    }
+    const loadStartedAt = sessionCache.beginLoad();
+    const [session] = await this.sessionLookup.execute({ token, now: new Date().toISOString() });
     const user = session?.user;
     if (!user) return undefined;
+    const sessionExpiresAt = session.expiresAt ? session.expiresAt.getTime() : 0;
     // Lazy reset on session load: once a user has no Pro access (real Pro lapsed
     // AND the free-Pro window is closed), drop any Pro tier and any leftover ghost
     // (a free user may have enabled ghost during the free-Pro window).
@@ -388,8 +511,11 @@ export class DatabaseStorage implements IStorage {
         .set({ tier: "free", proExpiresAt: null, ghostMode: false })
         .where(eq(users.id, user.id))
         .returning();
+      this.recent?.invalidate();
+      if (reset) sessionCache.set(token, reset, sessionExpiresAt, loadStartedAt);
       return reset ?? user;
     }
+    sessionCache.set(token, user, sessionExpiresAt, loadStartedAt);
     return user;
   }
 
@@ -421,6 +547,10 @@ export class DatabaseStorage implements IStorage {
       .set(roundedUpdates)
       .where(eq(users.id, id))
       .returning();
+    if (['city', 'country', 'district', 'latitude', 'longitude', 'ghostMode', 'isRegistered'].some(key => key in updates)) {
+      this.recent?.invalidate();
+    }
+    sessionCache.invalidateUser(id);
     return user || undefined;
   }
 
@@ -432,6 +562,7 @@ export class DatabaseStorage implements IStorage {
       .set({ tier: "pro", proExpiresAt })
       .where(eq(users.id, userId))
       .returning();
+    sessionCache.invalidateUser(userId);
     return user || undefined;
   }
 
@@ -440,13 +571,15 @@ export class DatabaseStorage implements IStorage {
       .set({ tier: "free", proExpiresAt: null, ghostMode: false })
       .where(eq(users.id, userId))
       .returning();
+    this.recent?.invalidate();
+    sessionCache.invalidateUser(userId);
     return user || undefined;
   }
 
   async redeemPro(userId: string, plan: 'day'|'month'|'year', idempotencyKey: string): Promise<User | undefined> {
     const cost = PRO_PLAN_COST_CB[plan];
     const days = PRO_PLAN_DAYS[plan];
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       // Idempotency check BEFORE balance validation: if the spend row already exists,
       // return the current user state without re-charging (applyBeanDelta checks balance
       // before duplicate detection, so a replay on a zero balance would throw).
@@ -473,6 +606,8 @@ export class DatabaseStorage implements IStorage {
       const [updated] = await tx.update(users).set({ tier: "pro", proExpiresAt }).where(eq(users.id, userId)).returning();
       return updated || undefined;
     });
+    sessionCache.invalidateUser(userId); // after commit
+    return result;
   }
 
   async setGhostMode(userId: string, enabled: boolean): Promise<User | undefined> {
@@ -480,6 +615,8 @@ export class DatabaseStorage implements IStorage {
       .set({ ghostMode: enabled })
       .where(eq(users.id, userId))
       .returning();
+    this.recent?.invalidate();
+    sessionCache.invalidateUser(userId);
     return user || undefined;
   }
 
@@ -490,79 +627,97 @@ export class DatabaseStorage implements IStorage {
       .where(isNull(users.avatarUrl));
   }
 
-  async getUsersWithinRadius(lat: number | null, lng: number | null, radiusKm: number): Promise<UserWithInterests[]> {
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-
-    // Check if this is a global request (no location provided)
-    // Use explicit null/undefined checks to handle valid 0,0 coordinates at equator/prime meridian
-    const isGlobalRequest = (lat === null || lat === undefined) && (lng === null || lng === undefined);
-
-    // OPTIMIZED: Fetch users and their interests in a single query with LEFT JOIN
-    // This eliminates the N+1 query problem (1 + N queries → 1 query)
-    const activeUsersWithInterests = await db
-      .select({
-        user: users,
-        interest: userInterests.interest
-      })
-      .from(users)
-      .leftJoin(userInterests, eq(users.id, userInterests.userId))
-      .where(
-        and(
-          eq(users.ghostMode, false),
-          gt(users.lastActive, oneHourAgo),
-          // For global requests, only show users WITHOUT any location (no GPS AND no city/country)
-          // For local requests, only show users WITH location
-          isGlobalRequest
-            ? and(
-                isNull(users.latitude),
-                isNull(users.longitude),
-                isNull(users.city),
-                isNull(users.country)
-              )
-            : and(sql`${users.latitude} IS NOT NULL`, sql`${users.longitude} IS NOT NULL`)
-        )
-      );
-
-    // Group results by user ID and aggregate interests
-    const userMap = new Map<string, UserWithInterests>();
-
-    for (const row of activeUsersWithInterests) {
-      const user = row.user;
-      const interest = row.interest;
-
-      // Use explicit null/undefined checks to handle valid 0,0 coordinates
-      const userHasCoords = (user.latitude !== null && user.latitude !== undefined &&
-                             user.longitude !== null && user.longitude !== undefined);
-      const requestHasCoords = (lat !== null && lat !== undefined &&
-                                lng !== null && lng !== undefined);
-
-      if (isGlobalRequest || userHasCoords) {
-        // Calculate distance
-        const distance = (!isGlobalRequest && userHasCoords && requestHasCoords)
-          ? this.calculateDistance(snapCoord(lat!), snapCoord(lng!), snapCoord(user.latitude!), snapCoord(user.longitude!))
-          : 0;
-
-        // Only include users within radius
-        if (isGlobalRequest || distance <= radiusKm) {
-          if (!userMap.has(user.id)) {
-            // First time seeing this user - create entry
-            userMap.set(user.id, {
-              ...user,
-              interests: interest ? [interest] : [],
-              distance: distance,
-              matchPercentage: Math.floor(Math.random() * 50) + 50 // Mock match percentage
-            });
-          } else {
-            // User already exists - add interest to their list
-            if (interest) {
-              userMap.get(user.id)!.interests.push(interest);
-            }
-          }
-        }
+  // Rank compact rows, then fetch profiles only for the requested page. A full
+  // user x interests join used to decode thousands of repeated timestamp/PII
+  // fields per request, twice for viewers with both a city and a GPS fix.
+  async getDiscoveryCandidates(viewer: User, radiusKm: number): Promise<DiscoveryCandidate[]> {
+    const { latitude: lat, longitude: lng } = viewer;
+    const recent = this.recent && !(viewer.district && !(viewer.country && viewer.city))
+      ? windowCandidates(await this.recent.get(() => this.loadRecent()), viewer, radiusKm)
+      : null;
+    const rows = recent ?? await this.queryCandidates(viewer, radiusKm);
+    const candidates: DiscoveryCandidate[] = [];
+    for (const row of rows) {
+      let distance = 0;
+      if (row.gps && lat != null && lng != null && row.latitude != null && row.longitude != null) {
+        const km = this.calculateDistance(snapCoord(lat), snapCoord(lng),
+          snapCoord(row.latitude), snapCoord(row.longitude));
+        if (km <= radiusKm) distance = km;
+        else if (!row.local) continue;
       }
+      candidates.push({ id: row.id, isRegistered: !!row.is_registered, interests: row.interests, distance });
+    }
+    return candidates;
+  }
+
+  private async queryCandidates(viewer: User, radiusKm: number) {
+    const { latitude: lat, longitude: lng, country, city, district } = viewer;
+    const cutoff = new Date(Date.now() - 3600000).toISOString();
+    const sources: SQL[] = [];
+    const add = (condition: SQL, gps: boolean, capped = true) => {
+      sources.push(sql`(
+        SELECT id, latitude, longitude, is_registered, ${gps}::boolean AS gps
+        FROM ${users}
+        WHERE ghost_mode = false AND last_active > ${cutoff}::timestamp AND (${condition})
+        ORDER BY last_active DESC, id
+        ${capped ? sql`LIMIT ${DISCOVERY_CANDIDATE_CAP}` : sql``}
+      )`);
+    };
+    if (country && city) {
+      add(sql`country = ${country} AND city = ${city}`, false);
+    } else if (district) {
+      // Legacy district discovery was never capped.
+      add(sql`district = ${district}`, false, false);
+    }
+    if (lat != null && lng != null) {
+      const box = discoveryBoundingBox(lat, lng, radiusKm);
+      add(sql`latitude IS NOT NULL AND longitude IS NOT NULL
+        ${box ? sql`AND latitude BETWEEN ${box.minLat} AND ${box.maxLat}` : sql``}
+        ${box && box.minLng !== null ? sql`AND longitude BETWEEN ${box.minLng} AND ${box.maxLng}` : sql``}`, true);
+    } else if (!sources.length) {
+      add(sql`latitude IS NULL AND longitude IS NULL AND city IS NULL AND country IS NULL`, false);
     }
 
-    return Array.from(userMap.values());
+    // Preserve independent city/GPS caps. One indexed interest lookup per
+    // unique candidate; JSON avoids the driver's text-array parser.
+    const result = await db.execute<CandidateRow & { gps: boolean; local: boolean }>(sql`
+      WITH candidates AS (${sql.join(sources, sql` UNION ALL `)}),
+      unique_users AS (
+        SELECT id, latitude, longitude, is_registered,
+               bool_or(gps) AS gps, bool_or(NOT gps) AS local
+        FROM candidates GROUP BY id, latitude, longitude, is_registered
+      )
+      SELECT c.*, ARRAY_TO_JSON(ARRAY(
+        SELECT i.interest FROM ${userInterests} i WHERE i.user_id = c.id
+      )) AS interests
+      FROM unique_users c
+    `);
+    return result.rows;
+  }
+
+  // Only return live profiles. Changes to ghost mode and deletion must
+  // take effect even for a request ranking an earlier set of candidates.
+  private readonly discoveryProfiles = db.select(profileColumns).from(users)
+    .where(and(eq(users.ghostMode, false), sql`${users.id} = ANY(${sql.placeholder('ids')}::uuid[])`))
+    .prepare('discovery_profiles');
+
+  async getDiscoveryProfiles(ids: string[]): Promise<ProfileSummary[]> {
+    if (!ids.length) return [];
+    return this.discoveryProfiles.execute({ ids });
+  }
+
+  private readonly discoveryBots = db.select({
+    type: botUsers.botType,
+    bot: users,
+    interests: sql<string[]>`ARRAY_TO_JSON(ARRAY(
+      SELECT DISTINCT i.interest FROM ${userInterests} i WHERE i.user_id = ${users.id}
+    ))`,
+  }).from(botUsers).innerJoin(users, eq(users.id, botUsers.userId))
+    .where(and(eq(botUsers.isActive, true), inArray(botUsers.botType, ['triviabot', 'supportbot'])))
+    .prepare('discovery_bots');
+
+  async getDiscoveryBots() {
+    return this.discoveryBots.execute();
   }
 
   async getMatchCandidates(userId: string, lat: number, lng: number, radiusKm: number): Promise<UserWithInterests[]> {
@@ -628,112 +783,30 @@ export class DatabaseStorage implements IStorage {
     return Array.from(userMap.values());
   }
 
-  async getUsersByDistrict(district: string): Promise<UserWithInterests[]> {
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    
-    // Get all active users from the specified district (regardless of GPS status)
-    const districtUsers = await db
-      .select({
-        user: users,
-        interest: userInterests.interest
-      })
-      .from(users)
-      .leftJoin(userInterests, eq(users.id, userInterests.userId))
-      .where(
-        and(
-          eq(users.ghostMode, false),
-          eq(users.district, district),
-          gt(users.lastActive, oneHourAgo)
-        )
-      );
-
-    // Group results by user
-    const userMap = new Map<string, UserWithInterests>();
-    
-    for (const row of districtUsers) {
-      const user = row.user;
-      const interest = row.interest;
-      
-      if (!userMap.has(user.id)) {
-        userMap.set(user.id, {
-          ...user,
-          interests: [],
-          distance: 0, // District-based matching doesn't use distance
-          matchPercentage: 0 // Will be calculated later
-        });
-      }
-      
-      // Add interest if it exists
-      if (interest) {
-        userMap.get(user.id)!.interests!.push(interest);
-      }
-    }
-    
-    return Array.from(userMap.values());
-  }
-
-  async getUsersByCity(country: string, city: string): Promise<UserWithInterests[]> {
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    
-    // Get all active users from the specified city (regardless of GPS status)
-    const cityUsers = await db
-      .select({
-        user: users,
-        interest: userInterests.interest
-      })
-      .from(users)
-      .leftJoin(userInterests, eq(users.id, userInterests.userId))
-      .where(
-        and(
-          eq(users.ghostMode, false),
-          eq(users.country, country),
-          eq(users.city, city),
-          gt(users.lastActive, oneHourAgo)
-        )
-      );
-
-    // Group results by user
-    const userMap = new Map<string, UserWithInterests>();
-    
-    for (const row of cityUsers) {
-      const user = row.user;
-      const interest = row.interest;
-      
-      if (!userMap.has(user.id)) {
-        userMap.set(user.id, {
-          ...user,
-          interests: [],
-          distance: 0, // City-based matching doesn't use distance
-          matchPercentage: 0 // Will be calculated later
-        });
-      }
-      
-      // Add interest if it exists
-      if (interest) {
-        userMap.get(user.id)!.interests!.push(interest);
-      }
-    }
-    
-    return Array.from(userMap.values());
-  }
-
-  async updateUserLastActive(id: string): Promise<void> {
+  // `knownLastActive` is the value the caller already holds (req.user from the
+  // session lookup). When it is under a minute old the write is skipped
+  // entirely; otherwise the UPDATE itself also skips a row refreshed in the
+  // last minute, so concurrent requests do not all rewrite it. See lastActive.ts.
+  async updateUserLastActive(id: string, knownLastActive?: Date | string | null): Promise<void> {
+    if (knownLastActive !== undefined && !shouldRefreshLastActive(knownLastActive)) return;
     await db
       .update(users)
       .set({ lastActive: new Date() })
-      .where(eq(users.id, id));
+      .where(and(
+        eq(users.id, id),
+        sql`(${users.lastActive} IS NULL OR ${users.lastActive} < now() - interval '60 seconds' OR ${users.lastActive} > now())`,
+      ));
+    sessionCache.invalidateUser(id);
   }
 
   // Interest methods
+  private readonly interestsLookup = db.select({ interest: userInterests.interest })
+    .from(userInterests).where(eq(userInterests.userId, sql.placeholder('userId')))
+    .prepare('user_interests');
+
   async getUserInterests(userId: string): Promise<string[]> {
-    const interests = await db
-      .select()
-      .from(userInterests)
-      .where(eq(userInterests.userId, userId));
-    
-    // Return unique interests only to prevent duplicates
-    const uniqueInterests = Array.from(new Set(interests.map(i => i.interest)));
-    return uniqueInterests;
+    const interests = await this.interestsLookup.execute({ userId });
+    return Array.from(new Set(interests.map(i => i.interest)));
   }
 
   async setUserInterests(userId: string, interests: string[]): Promise<void> {
@@ -754,24 +827,10 @@ export class DatabaseStorage implements IStorage {
       console.log('[STORAGE] setUserInterests - After deduplication:', uniqueInterests);
     }
 
-    // Security: Handle race condition by inserting one at a time and catching duplicates
-    for (const interest of uniqueInterests) {
-      try {
-        await db.insert(userInterests).values({
-          id: randomUUID(),
-          userId,
-          interest
-        });
-      } catch (error: any) {
-        // Ignore duplicate key errors (race condition), re-throw others
-        if (!isUniqueViolation(error)) {
-          throw error;
-        }
-        if (process.env.NODE_ENV === 'development') {
-          console.log(`[STORAGE] Skipped duplicate interest: ${interest} for user ${userId}`);
-        }
-      }
-    }
+    // One round trip per signup, still ignoring duplicate inserts.
+    await db.insert(userInterests).values(uniqueInterests.map(interest => ({
+      id: randomUUID(), userId, interest,
+    }))).onConflictDoNothing();
 
     if (process.env.NODE_ENV === 'development') {
       console.log('[STORAGE] setUserInterests - Successfully processed', uniqueInterests.length, 'interests');
@@ -782,6 +841,7 @@ export class DatabaseStorage implements IStorage {
     if (interests.length === 0) {
       // Only delete if there are existing interests to delete
       await db.delete(userInterests).where(eq(userInterests.userId, userId));
+      this.recent?.invalidate();
       return;
     }
     
@@ -802,9 +862,31 @@ export class DatabaseStorage implements IStorage {
         }))
       );
     });
+    this.recent?.invalidate();
   }
 
   // Anonymous session methods
+  // The account and its signup safety checks already exist. Complete the
+  // profile and issue credentials in a single commit, using one pool slot.
+  async finishAnonymousSignup(userId: string, avatarUrl: string, interests: string[], token: string, expiresAt: Date) {
+    const result = await db.execute(sql`
+      WITH profile AS (
+        UPDATE users SET avatar_url = ${avatarUrl} WHERE id = ${userId}
+        RETURNING id
+      ), saved_interests AS (
+        INSERT INTO user_interests (id, user_id, interest)
+        SELECT gen_random_uuid(), profile.id, item
+        FROM profile CROSS JOIN jsonb_array_elements_text(${JSON.stringify([...new Set(interests)])}::jsonb) AS items(item)
+        ON CONFLICT DO NOTHING
+      )
+      INSERT INTO anonymous_sessions (id, user_id, session_token, expires_at, created_at)
+      SELECT gen_random_uuid(), profile.id, ${token}, ${expiresAt.toISOString()}::timestamp, now() AT TIME ZONE 'UTC'
+      FROM profile RETURNING id
+    `);
+    if (!result.rows.length) throw new Error('Signup account no longer exists');
+    sessionCache.invalidateUser(userId);
+  }
+
   async createAnonymousSession(sessionData: InsertAnonymousSession): Promise<AnonymousSession> {
     const [session] = await db
       .insert(anonymousSessions)
@@ -830,6 +912,7 @@ export class DatabaseStorage implements IStorage {
 
   async deleteAnonymousSession(token: string): Promise<void> {
     await db.delete(anonymousSessions).where(eq(anonymousSessions.sessionToken, token));
+    sessionCache.invalidateToken(token);
   }
 
   async deleteExpiredAnonymousSessions(): Promise<void> {
@@ -838,6 +921,7 @@ export class DatabaseStorage implements IStorage {
 
   async deleteUserSessions(userId: string): Promise<void> {
     await db.delete(anonymousSessions).where(eq(anonymousSessions.userId, userId));
+    sessionCache.invalidateUser(userId);
   }
 
   // Post methods
@@ -862,349 +946,74 @@ export class DatabaseStorage implements IStorage {
     return post || null;
   }
 
-  async getLocalPosts(lat?: number, lng?: number, radiusKm: number = 50, limit = 100, country?: string, city?: string): Promise<PostWithAuthor[]> {
-    // Priority: city > GPS > global
-    // If user has city: show BOTH GPS posts within radius AND posts from same city
-    if (country && city) {
-      // Get posts from users in the same city (regardless of GPS status)
-      try {
-        const cityPosts = await db
-          .select({
-            id: posts.id,
-            content: posts.content,
-            userId: posts.userId,
-            latitude: posts.latitude,
-            longitude: posts.longitude,
-            city: posts.city,
-            country: posts.country,
-            createdAt: posts.createdAt,
-            commentCount: posts.commentCount,
-            likeCount: posts.likeCount,
-            author: {
-              id: users.id,
-              username: users.username,
-              email: users.email,
-              firstName: users.firstName,
-              lastName: users.lastName,
-              profileImageUrl: users.profileImageUrl,
-              avatarUrl: users.avatarUrl,
-              replitAuthId: users.replitAuthId,
-              ageRange: users.ageRange,
-              gender: users.gender,
-              bio: users.bio,
-              latitude: users.latitude,
-              longitude: users.longitude,
-              district: users.district,
-              country: users.country,
-              city: users.city,
-              isRegistered: users.isRegistered,
-              lastActive: users.lastActive,
-              createdAt: users.createdAt,
-              updatedAt: users.updatedAt,
-              averageRating: users.averageRating,
-              ratingCount: users.ratingCount,
-              tier: users.tier,
-              proExpiresAt: users.proExpiresAt,
-              ghostMode: users.ghostMode,
-              beanBalance: users.beanBalance
-            }
-          })
-          .from(posts)
-          .innerJoin(users, eq(posts.userId, users.id))
-          .where(
-            and(
-              eq(posts.country, country),
-              eq(posts.city, city)
-            )
-          )
-          .orderBy(desc(posts.createdAt))
-          .limit(limit);
+  // Keep the four location shapes distinct so a city-only feed still
+  // works without PostGIS. Build the projection once per shape instead of
+  // rebuilding its large set of author fields on every poll.
+  private readonly cityFilter = and(eq(posts.country, sql.placeholder("country")), eq(posts.city, sql.placeholder("city")));
+  private readonly gpsFilter = sql`${posts.latitude} IS NOT NULL AND ${posts.longitude} IS NOT NULL AND
+    ST_DWithin(ST_Point(${posts.longitude}, ${posts.latitude})::geography,
+               ST_Point(${sql.placeholder("lng")}, ${sql.placeholder("lat")})::geography,
+               ${sql.placeholder("meters")})`;
+  private readonly feeds = {
+    all: this.feedPage().prepare("feed_all"),
+    city: this.feedPage(this.cityFilter).prepare("feed_city"),
+    recentGps: this.feedPage(this.gpsFilter, true).prepare("feed_recent_gps"),
+    recentLocal: this.feedPage(or(this.cityFilter, this.gpsFilter), true).prepare("feed_recent_local"),
+    gps: this.feedPage(this.gpsFilter).prepare("feed_gps"),
+    local: this.feedPage(or(this.cityFilter, this.gpsFilter)).prepare("feed_local"),
+    global: this.feedPage(and(isNull(posts.latitude), isNull(posts.longitude),
+      isNull(posts.city), isNull(posts.country))).prepare("feed_global"),
+  };
 
-        if (process.env.NODE_ENV === 'development') {
-          console.log(`[Storage] City-based query: Found ${cityPosts.length} posts`);
-        }
-
-        // If user also has GPS location, get GPS posts within radius
-        if (lat !== undefined && lng !== undefined) {
-          try {
-            const gpsPosts = await db
-              .select({
-                id: posts.id,
-                content: posts.content,
-                userId: posts.userId,
-                latitude: posts.latitude,
-                longitude: posts.longitude,
-                city: posts.city,
-                country: posts.country,
-                createdAt: posts.createdAt,
-                commentCount: posts.commentCount,
-                likeCount: posts.likeCount,
-                author: {
-                  id: users.id,
-                  username: users.username,
-                  email: users.email,
-                  firstName: users.firstName,
-                  lastName: users.lastName,
-                  profileImageUrl: users.profileImageUrl,
-                  avatarUrl: users.avatarUrl,
-                  replitAuthId: users.replitAuthId,
-                  ageRange: users.ageRange,
-                  gender: users.gender,
-                  bio: users.bio,
-                  latitude: users.latitude,
-                  longitude: users.longitude,
-                  district: users.district,
-                  country: users.country,
-                  city: users.city,
-                  isRegistered: users.isRegistered,
-                  lastActive: users.lastActive,
-                  createdAt: users.createdAt,
-                  updatedAt: users.updatedAt,
-                  averageRating: users.averageRating,
-                  ratingCount: users.ratingCount,
-                  tier: users.tier,
-                  proExpiresAt: users.proExpiresAt,
-                  ghostMode: users.ghostMode,
-                  beanBalance: users.beanBalance
-                }
-              })
-              .from(posts)
-              .innerJoin(users, eq(posts.userId, users.id))
-              .where(
-                and(
-                  sql`${posts.latitude} IS NOT NULL AND ${posts.longitude} IS NOT NULL`,
-                  sql`ST_DWithin(
-                    ST_Point(${posts.longitude}, ${posts.latitude})::geography,
-                    ST_Point(${lng}, ${lat})::geography,
-                    ${radiusKm * 1000}
-                  )`
-                )
-              )
-              .orderBy(desc(posts.createdAt))
-              .limit(limit);
-
-            if (process.env.NODE_ENV === 'development') {
-              console.log(`[Storage] GPS-based query: Found ${gpsPosts.length} posts within ${radiusKm}km`);
-            }
-
-            // Combine both groups, removing duplicates by post ID
-            const postMap = new Map<string, PostWithAuthor>();
-            [...cityPosts, ...gpsPosts].forEach(post => postMap.set(post.id, post));
-            const combinedPosts = Array.from(postMap.values());
-
-            // Sort by creation date (newest first) and limit
-            combinedPosts.sort((a, b) => {
-              const aTime = a.createdAt?.getTime() ?? 0;
-              const bTime = b.createdAt?.getTime() ?? 0;
-              return bTime - aTime;
-            });
-            const result = combinedPosts.slice(0, limit);
-
-            if (process.env.NODE_ENV === 'development') {
-              console.log(`[Storage] Combined: ${result.length} total posts (${cityPosts.length} city + ${gpsPosts.length} GPS)`);
-            }
-
-            return result;
-          } catch (gpsError: any) {
-            // PostGIS error - fall back to city-only posts
-            if (process.env.NODE_ENV === 'production') {
-              console.error('PostGIS GPS query failed - falling back to city-only posts');
-            } else {
-              console.error('═══════════════════════════════════════════════════════');
-              console.error('🚨 POSTGIS ERROR - GPS QUERY FAILED');
-              console.error('═══════════════════════════════════════════════════════');
-              console.error('Error:', gpsError.message);
-              console.error('Code:', gpsError.code);
-              console.error('Query type: GPS-based location query (coordinates available)');
-              console.error('');
-              console.error('⚠️  PostGIS extension may not be enabled in production database!');
-              console.error('');
-              console.error('To fix this, run the following SQL on your production database:');
-              console.error('  CREATE EXTENSION IF NOT EXISTS postgis;');
-              console.error('');
-              console.error('Or use the migration file: db/migrations/enable_postgis.sql');
-              console.error('═══════════════════════════════════════════════════════');
-              console.error('Falling back to city-only posts...');
-            }
-
-            // Return city posts only as fallback
-            return cityPosts;
-          }
-        } else {
-          // User only has city, no GPS
-          if (process.env.NODE_ENV === 'development') {
-            console.log(`[Storage] City-only user: Returning ${cityPosts.length} posts`);
-          }
-          return cityPosts;
-        }
-      } catch (cityError: any) {
-        // City query failed
-        if (process.env.NODE_ENV === 'development') {
-          console.error('[Storage ERROR] City-based query failed:', {
-            error: cityError.message,
-            code: cityError.code,
-            hasCity: !!(city && country)
-          });
-        }
-        throw cityError;
-      }
-    }
-
-    // If no city but has GPS, use GPS-based filtering
+  async getLocalPosts(lat?: number, lng?: number, radiusKm: number = 50, limit = 100, country?: string, city?: string): Promise<FeedPost[]> {
+    const byCity = country && city;
+    const params = { limit, city, country, lat, lng, meters: radiusKm * 1000 };
     if (lat !== undefined && lng !== undefined) {
       try {
-        const gpsPosts = await db
-          .select({
-            id: posts.id,
-            content: posts.content,
-            userId: posts.userId,
-            latitude: posts.latitude,
-            longitude: posts.longitude,
-            city: posts.city,
-            country: posts.country,
-            createdAt: posts.createdAt,
-            commentCount: posts.commentCount,
-            likeCount: posts.likeCount,
-            author: {
-              id: users.id,
-              username: users.username,
-              email: users.email,
-              firstName: users.firstName,
-              lastName: users.lastName,
-              profileImageUrl: users.profileImageUrl,
-              avatarUrl: users.avatarUrl,
-              replitAuthId: users.replitAuthId,
-              ageRange: users.ageRange,
-              gender: users.gender,
-              bio: users.bio,
-              latitude: users.latitude,
-              longitude: users.longitude,
-              district: users.district,
-              country: users.country,
-              city: users.city,
-              isRegistered: users.isRegistered,
-              lastActive: users.lastActive,
-              createdAt: users.createdAt,
-              updatedAt: users.updatedAt,
-              averageRating: users.averageRating,
-              ratingCount: users.ratingCount,
-              tier: users.tier,
-              proExpiresAt: users.proExpiresAt,
-              ghostMode: users.ghostMode,
-              beanBalance: users.beanBalance
-            }
-          })
-          .from(posts)
-          .innerJoin(users, eq(posts.userId, users.id))
-          .where(
-            and(
-              sql`${posts.latitude} IS NOT NULL AND ${posts.longitude} IS NOT NULL`,
-              sql`ST_DWithin(
-                ST_Point(${posts.longitude}, ${posts.latitude})::geography,
-                ST_Point(${lng}, ${lat})::geography,
-                ${radiusKm * 1000}
-              )`
-            )
-          )
-          .orderBy(desc(posts.createdAt))
-          .limit(limit);
-
-        if (process.env.NODE_ENV === 'development') {
-          console.log(`[Storage] GPS-only query: Found ${gpsPosts.length} posts within ${radiusKm}km`);
-        }
-        return gpsPosts;
-      } catch (gpsError: any) {
-        // PostGIS error - log and fall back to global posts
-        if (process.env.NODE_ENV === 'production') {
-          console.error('PostGIS GPS-only query failed - falling back to global posts');
-        } else {
-          console.error('═══════════════════════════════════════════════════════');
-          console.error('🚨 POSTGIS ERROR - GPS-ONLY QUERY FAILED');
-          console.error('═══════════════════════════════════════════════════════');
-          console.error('Error:', gpsError.message);
-          console.error('Code:', gpsError.code);
-          console.error('Query type: GPS-only query with coordinates');
-          console.error('');
-          console.error('⚠️  PostGIS extension may not be enabled in production database!');
-          console.error('');
-          console.error('To fix this, run the following SQL on your production database:');
-          console.error('  CREATE EXTENSION IF NOT EXISTS postgis;');
-          console.error('');
-          console.error('Or use the migration file: db/migrations/enable_postgis.sql');
-          console.error('═══════════════════════════════════════════════════════');
-          console.error('Falling back to global posts...');
-        }
-
-        // Fall back to global posts instead of failing completely
-        return this.getGlobalPosts(limit, false);
+        // In dense cities a spatial index can return thousands of hits to sort.
+        // Try the newest posts in feed order first. A full page is exact because
+        // every post outside this window sorts after it. A short page proves
+        // nothing about older matches, so repeat the original unrestricted query.
+        const recent = await (byCity ? this.feeds.recentLocal : this.feeds.recentGps)
+          .execute({ ...params, windowSize: Math.min(800, limit * 8) });
+        if (recent.length === limit) return recent;
+        return await (byCity ? this.feeds.local : this.feeds.gps).execute(params);
+      } catch (error) {
+        // Do not retry pool or statement timeouts with a fallback query.
+        const cause = (error as { cause?: { code?: string } }).cause ?? error;
+        if (!['42883', '42704'].includes((cause as { code?: string }).code ?? '')) throw error;
+        console.error('PostGIS unavailable, falling back to the non-GPS feed');
       }
     }
-
-    // If no location at all, fall back to global posts
-    if (process.env.NODE_ENV === 'development') {
-      console.log(`[Storage] No location data: Falling back to global posts`);
-    }
-    return this.getGlobalPosts(limit, false);
+    return (byCity ? this.feeds.city : this.feeds.all).execute(params);
   }
 
-  async getGlobalPosts(limit = 100, onlyPostsWithoutLocation = false): Promise<PostWithAuthor[]> {
-    return await db
+  async getGlobalPosts(limit = 100, onlyPostsWithoutLocation = false): Promise<FeedPost[]> {
+    return (onlyPostsWithoutLocation ? this.feeds.global : this.feeds.all).execute({ limit });
+  }
+
+  private feedPage(condition?: SQL, newestFirst = false) {
+    // Keep the same alias for both sources so they share the exact city and
+    // PostGIS predicates, including the original radius and null handling.
+    const source = newestFirst
+      ? db.select().from(posts).orderBy(desc(posts.createdAt), desc(posts.id))
+          .limit(sql.placeholder("windowSize")).as("posts")
+      : posts;
+    const page = db.select().from(source).where(condition)
+      .orderBy(desc(posts.createdAt), desc(posts.id)).limit(sql.placeholder("limit")).as("page");
+    return db
       .select({
-        id: posts.id,
-        content: posts.content,
-        userId: posts.userId,
-        latitude: posts.latitude,
-        longitude: posts.longitude,
-        city: posts.city,
-        country: posts.country,
-        createdAt: posts.createdAt,
-        commentCount: posts.commentCount,
-        likeCount: posts.likeCount,
-        author: {
-          id: users.id,
-          username: users.username,
-          email: users.email,
-          firstName: users.firstName,
-          lastName: users.lastName,
-          profileImageUrl: users.profileImageUrl,
-          avatarUrl: users.avatarUrl,
-          replitAuthId: users.replitAuthId,
-          ageRange: users.ageRange,
-          gender: users.gender,
-          bio: users.bio,
-          latitude: users.latitude,
-          longitude: users.longitude,
-          district: users.district,
-          country: users.country,
-          city: users.city,
-          isRegistered: users.isRegistered,
-          lastActive: users.lastActive,
-          createdAt: users.createdAt,
-          updatedAt: users.updatedAt,
-          averageRating: users.averageRating,
-          ratingCount: users.ratingCount,
-          tier: users.tier,
-          proExpiresAt: users.proExpiresAt,
-          ghostMode: users.ghostMode,
-          beanBalance: users.beanBalance
-        }
+        id: page.id,
+        content: page.content,
+        userId: page.userId,
+        createdAt: page.createdAt,
+        commentCount: page.commentCount,
+        likeCount: page.likeCount,
+        author: profileColumns,
       })
-      .from(posts)
-      .innerJoin(users, eq(posts.userId, users.id))
-      .where(
-        // Only posts created while the author had no location at all (the
-        // snapshot, not the author's live account — snapshot model).
-        onlyPostsWithoutLocation
-          ? and(
-              isNull(posts.latitude),
-              isNull(posts.longitude),
-              isNull(posts.city),
-              isNull(posts.country)
-            )
-          : sql`1=1`
-      )
-      .orderBy(desc(posts.createdAt))
-      .limit(limit);
+      .from(page)
+      .innerJoin(users, eq(page.userId, users.id))
+      .orderBy(desc(page.createdAt), desc(page.id));
   }
 
   // Message methods
@@ -1222,77 +1031,77 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getConversation(userId1: string, userId2: string): Promise<Message[]> {
-    return await db
+    // The latest CONVERSATION_HISTORY_LIMIT messages, returned oldest first.
+    // Both clients load a conversation in one request (no paging), so a cap
+    // keeps a very long chat from turning every open into a huge read.
+    const latest = await db
       .select()
       .from(messages)
       .where(
         sql`(${messages.senderId} = ${userId1} AND ${messages.receiverId} = ${userId2}) OR 
             (${messages.senderId} = ${userId2} AND ${messages.receiverId} = ${userId1})`
       )
-      .orderBy(messages.createdAt);
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(CONVERSATION_HISTORY_LIMIT);
+    return latest.reverse();
   }
 
-  async getConversations(userId: string): Promise<Conversation[]> {
-    // Get users who have ignored me (not users I have ignored)
-    const usersIgnoringMe = await this.getUsersIgnoringMe(userId);
-
-    // Get favorite user IDs
-    const favoriteUserIds = await this.getFavoriteUsers(userId);
-
-    // Get all messages involving this user
-    const userMessages = await db
-      .select({
-        message: messages,
-        otherUser: users
-      })
+  async hasConversation(userId1: string, userId2: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: messages.id })
       .from(messages)
-      .innerJoin(
-        users,
-        sql`${users.id} = CASE 
-          WHEN ${messages.senderId} = ${userId} THEN ${messages.receiverId}
-          ELSE ${messages.senderId}
-        END`
-      )
       .where(
-        sql`${messages.senderId} = ${userId} OR ${messages.receiverId} = ${userId}`
+        sql`(${messages.senderId} = ${userId1} AND ${messages.receiverId} = ${userId2}) OR 
+            (${messages.senderId} = ${userId2} AND ${messages.receiverId} = ${userId1})`
       )
-      .orderBy(desc(messages.createdAt));
+      .limit(1);
+    return !!row;
+  }
 
-    // Group by other user ID and get latest message
-    const conversationMap = new Map<string, Conversation>();
-    
-    for (const row of userMessages) {
-      const otherUserId = row.message.senderId === userId ? row.message.receiverId : row.message.senderId;
-      
-      // Skip conversations with users who have ignored me
-      if (usersIgnoringMe.includes(otherUserId)) {
-        continue;
-      }
-      
-      if (!conversationMap.has(otherUserId)) {
-        const unreadCount = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.senderId, otherUserId),
-              eq(messages.receiverId, userId),
-              eq(messages.isRead, false)
-            )
-          );
+  // A new account often has a welcome message before its first poll.
+  // Read the inbox in one snapshot and one pool checkout. Rank only message
+  // keys, then fetch content for the latest rows without loading voice data.
+  private readonly inboxViewer = sql.placeholder('viewer');
+  // Preserve the existing UTC epoch rounding for database-generated
+  // timestamps with microseconds, including the ordering of ties.
+  private readonly inboxTime = sql<Date | null>`(EXTRACT(EPOCH FROM ${messages.createdAt}) * 1000)::bigint`
+    .mapWith(ms => new Date(Number(ms)));
+  private readonly inbox = db.select({
+    otherUser: users,
+    lastMessage: {
+      id: messages.id, senderId: messages.senderId, receiverId: messages.receiverId,
+      content: messages.content, messageType: messages.messageType,
+      audioData: sql<null>`NULL`, audioDuration: messages.audioDuration,
+      isRead: messages.isRead, createdAt: this.inboxTime,
+    },
+    unreadCount: sql<number>`latest.unread_count`,
+    isFavorite: sql<boolean>`EXISTS (
+      SELECT 1 FROM ${userFavorites} f
+      WHERE f.user_id = ${this.inboxViewer} AND f.favorite_user_id = latest.partner
+    )`,
+  }).from(sql`(
+    SELECT DISTINCT ON (partner) partner, id,
+           (count(*) FILTER (WHERE unread) OVER (PARTITION BY partner))::int AS unread_count
+    FROM (
+      SELECT receiver_id AS partner, id, created_at, false AS unread
+      FROM ${messages} WHERE sender_id = ${this.inboxViewer}
+      UNION ALL
+      SELECT sender_id AS partner, id, created_at, is_read = false AS unread
+      FROM ${messages} WHERE receiver_id = ${this.inboxViewer}
+    ) history
+    ORDER BY partner, created_at DESC, id DESC
+  ) latest`)
+    .innerJoin(messages, sql`${messages.id} = latest.id`)
+    .innerJoin(users, sql`${users.id} = latest.partner`)
+    .where(sql`NOT EXISTS (
+      SELECT 1 FROM ${ignoredUsers} i
+      WHERE i.user_id = latest.partner AND i.ignored_user_id = ${this.inboxViewer}
+    )`)
+    .orderBy(desc(this.inboxTime), users.id)
+    .prepare('conversation_inbox');
 
-        conversationMap.set(otherUserId, {
-          otherUser: row.otherUser,
-          lastMessage: row.message,
-          unreadCount: unreadCount[0]?.count || 0,
-          distance: undefined,
-          isFavorite: favoriteUserIds.includes(otherUserId)
-        });
-      }
-    }
-
-    return Array.from(conversationMap.values())
-      .sort((a, b) => b.lastMessage.createdAt!.getTime() - a.lastMessage.createdAt!.getTime());
+  async getConversations(userId: string): Promise<Conversation[]> {
+    return this.inbox.execute({ viewer: userId });
   }
 
   async markMessagesAsRead(senderId: string, receiverId: string): Promise<void> {
@@ -1302,7 +1111,10 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(messages.senderId, senderId),
-          eq(messages.receiverId, receiverId)
+          eq(messages.receiverId, receiverId),
+          // Only unread rows: without this every open of a conversation
+          // rewrote every message in it. (`is_read` is nullable.)
+          sql`${messages.isRead} IS NOT TRUE`
         )
       );
   }
@@ -1320,27 +1132,19 @@ export class DatabaseStorage implements IStorage {
       );
   }
 
+  // Match the previous one-way exclusion: omit senders who ignored
+  // the recipient. Check it in the same statement as the count.
+  private readonly unreadCount = db.select({ count: sql<number>`count(*)`.mapWith(Number) })
+    .from(messages).where(and(
+      eq(messages.receiverId, sql.placeholder('userId')),
+      eq(messages.isRead, false),
+      sql`NOT EXISTS (SELECT 1 FROM ${ignoredUsers} i
+          WHERE i.ignored_user_id = ${messages.receiverId} AND i.user_id = ${messages.senderId})`
+    )).prepare('unread_count');
+
   async getUnreadMessageCount(userId: string): Promise<number> {
-    // Get users who have ignored me (not users I have ignored)
-    const usersIgnoringMe = await this.getUsersIgnoringMe(userId);
-    
-    // Build where conditions
-    const conditions = [
-      eq(messages.receiverId, userId),
-      eq(messages.isRead, false)
-    ];
-    
-    // Exclude messages from users who have ignored me
-    if (usersIgnoringMe.length > 0) {
-      conditions.push(notInArray(messages.senderId, usersIgnoringMe));
-    }
-    
-    const result = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(messages)
-      .where(and(...conditions));
-    
-    return result[0]?.count || 0;
+    const [row] = await this.unreadCount.execute({ userId });
+    return row.count;
   }
 
   // Helper function to calculate distance between two points
@@ -1362,12 +1166,7 @@ export class DatabaseStorage implements IStorage {
 
   // Ignore methods
   async ignoreUser(userId: string, ignoredUserId: string): Promise<void> {
-    await db.insert(ignoredUsers).values({
-      userId,
-      ignoredUserId
-    });
-    // Invariant 1: an ignore breaks any existing friendship in either direction.
-    await this.deleteFriendship(userId, ignoredUserId);
+    await db.transaction(tx => applyIgnore(tx, userId, ignoredUserId));
   }
 
   async unignoreUser(userId: string, ignoredUserId: string): Promise<void> {
@@ -1377,6 +1176,19 @@ export class DatabaseStorage implements IStorage {
         eq(ignoredUsers.ignoredUserId, ignoredUserId)
       )
     );
+  }
+
+  private readonly mutualIgnores = db.select({
+    userId: ignoredUsers.userId,
+    ignoredUserId: ignoredUsers.ignoredUserId,
+  }).from(ignoredUsers).where(or(
+    eq(ignoredUsers.userId, sql.placeholder('userId')),
+    eq(ignoredUsers.ignoredUserId, sql.placeholder('userId'))
+  )).prepare('mutual_ignores');
+
+  async getHiddenUserIds(userId: string) {
+    const rows = await this.mutualIgnores.execute({ userId });
+    return new Set(rows.map(row => row.userId === userId ? row.ignoredUserId : row.userId));
   }
 
   async getIgnoredUsers(userId: string): Promise<string[]> {
@@ -1566,6 +1378,7 @@ export class DatabaseStorage implements IStorage {
         .update(users)
         .set({ averageRating: 0, ratingCount: 0 })
         .where(eq(users.id, userId));
+      sessionCache.invalidateUser(userId);
       return;
     }
 
@@ -1593,6 +1406,7 @@ export class DatabaseStorage implements IStorage {
         ratingCount: processedRatings.length 
       })
       .where(eq(users.id, userId));
+    sessionCache.invalidateUser(userId);
   }
 
   async getUserRating(userId: string): Promise<{ rating: number; count: number }> {
@@ -1632,59 +1446,64 @@ export class DatabaseStorage implements IStorage {
     reportedUserId: string,
     reasons: string[],
     customReason?: string | null,
-    timestamp?: string,
-    contextType: string = 'profile'
+    _timestamp?: string,
+    contextType: string = 'profile',
+    blockUser = false,
   ): Promise<UserReport> {
-    const [report] = await db
-      .insert(userReports)
-      .values({
-        id: randomUUID(),
-        reporterId,
-        reportedUserId,
-        reasons,
-        customReason,
-        reportTimestamp: timestamp ? new Date(timestamp) : new Date(),
-        contextType,
-      })
-      .returning();
-    return report;
+    return db.transaction(async tx => {
+      // Serialize even the first submission, before there is a row to lock.
+      const key = [reporterId, reportedUserId, contextType].join(":");
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(84722, hashtext(${key}))`);
+      const [open] = await tx.select().from(userReports).where(and(
+        eq(userReports.reporterId, reporterId), eq(userReports.reportedUserId, reportedUserId),
+        eq(userReports.contextType, contextType), eq(userReports.status, 'pending'),
+      )).limit(1).for("update");
+      if (blockUser) await applyIgnore(tx, reporterId, reportedUserId);
+      const [report] = open
+        ? await tx.update(userReports).set(mergeReportDetails(open, reasons, customReason))
+          .where(eq(userReports.id, open.id)).returning()
+        : await tx.insert(userReports).values({
+          reporterId, reportedUserId, reasons, customReason, contextType,
+        }).returning();
+      return report;
+    });
   }
 
   async captureReportEvidence(reportId: string, reporterId: string, reportedUserId: string, maxMessages: number = 20): Promise<number> {
-    // Bounded query: count + a single ASC-ordered, offset-paginated SELECT — same
-    // ordering as the prior full-fetch-then-slice approach (so tie-breaking among
-    // messages sharing a millisecond createdAt stays consistent), just without
-    // pulling the entire conversation into memory first.
-    const pairFilter = or(
-      and(eq(messages.senderId, reporterId), eq(messages.receiverId, reportedUserId)),
-      and(eq(messages.senderId, reportedUserId), eq(messages.receiverId, reporterId)),
-    );
-    const [{ value: total }] = await db.select({ value: count() }).from(messages).where(pairFilter);
-    const skip = Math.max(0, total - maxMessages);
-    const recent = await db.select().from(messages)
-      .where(pairFilter)
-      .orderBy(messages.createdAt)
-      .offset(skip)
-      .limit(maxMessages);
-    if (recent.length === 0) return 0;
-    await db.insert(reportEvidence).values(
-      recent.map((m) => ({
-        id: randomUUID(),
-        reportId,
-        messageId: m.id,
-        senderId: m.senderId,
-        content: m.content, // audio messages store '[Voice Message]' here; audioData is never copied
-        messageType: m.messageType,
-        messageCreatedAt: m.createdAt ?? new Date(),
-      })),
-    );
-    return recent.length;
+    return db.transaction(async tx => {
+      // Concurrent retries must see the previous capture before checking IDs.
+      const [report] = await tx.select({ id: userReports.id }).from(userReports).where(and(
+        eq(userReports.id, reportId), eq(userReports.reporterId, reporterId),
+        eq(userReports.reportedUserId, reportedUserId),
+      )).for("update");
+      if (!report) return 0;
+      // Limit BEFORE deduplication. A retry must never walk backwards into
+      // older private history. Only copy the text or voice placeholder.
+      const rows = await tx.execute(sql`
+        WITH recent AS (
+          SELECT id, sender_id, content, message_type, created_at
+          FROM messages
+          WHERE (sender_id = ${reporterId} AND receiver_id = ${reportedUserId})
+             OR (sender_id = ${reportedUserId} AND receiver_id = ${reporterId})
+          ORDER BY created_at DESC, id DESC LIMIT ${maxMessages}
+        )
+        INSERT INTO report_evidence
+          (report_id, message_id, sender_id, content, message_type, message_created_at)
+        SELECT ${reportId}, id, sender_id, content, message_type, COALESCE(created_at, now())
+          FROM recent m
+          WHERE NOT EXISTS (SELECT 1 FROM report_evidence e
+            WHERE e.report_id = ${reportId} AND e.message_id = m.id)
+          ORDER BY created_at, id
+        RETURNING id
+      `);
+      return rows.rows.length;
+    });
   }
 
   async getReportEvidence(reportId: string): Promise<ReportEvidence[]> {
     return await db.select().from(reportEvidence)
       .where(eq(reportEvidence.reportId, reportId))
-      .orderBy(reportEvidence.messageCreatedAt);
+      .orderBy(reportEvidence.messageCreatedAt, reportEvidence.messageId);
   }
 
   async purgeExpiredReportEvidence(olderThanDays: number = 90): Promise<number> {
@@ -1696,8 +1515,14 @@ export class DatabaseStorage implements IStorage {
         WHERE status IN ('dismissed', 'reviewed')
           AND reviewed_at IS NOT NULL AND reviewed_at < ${cutoff}
       )
+      OR report_id IN (
+        SELECT id FROM post_reports
+        WHERE status IN ('dismissed', 'reviewed')
+          AND reviewed_at IS NOT NULL AND reviewed_at < ${cutoff}
+      )
       OR (
-        NOT EXISTS (SELECT 1 FROM user_reports WHERE user_reports.id = report_evidence.report_id)
+        NOT EXISTS (SELECT 1 FROM post_reports WHERE post_reports.id = report_evidence.report_id)
+        AND NOT EXISTS (SELECT 1 FROM user_reports WHERE user_reports.id = report_evidence.report_id)
         AND captured_at < ${cutoff}
       )
     `) as unknown as { rowCount: number | null };
@@ -1719,19 +1544,33 @@ export class DatabaseStorage implements IStorage {
     reasons: string[],
     customReason?: string | null
   ): Promise<PostReport> {
-    const [report] = await db
-      .insert(postReports)
-      .values({
-        id: randomUUID(),
-        reporterId,
-        postId,
-        reasons,
-        customReason,
-        reportTimestamp: new Date(),
-        status: 'pending'
-      })
-      .returning();
-    return report;
+    return db.transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(84723, hashtext(${reporterId + ":" + postId}))`);
+      const [open] = await tx.select().from(postReports).where(and(
+        eq(postReports.reporterId, reporterId), eq(postReports.postId, postId),
+        eq(postReports.status, 'pending'),
+      )).limit(1).for("update");
+      if (open) {
+        const [updated] = await tx.update(postReports).set(mergeReportDetails(open, reasons, customReason))
+          .where(eq(postReports.id, open.id)).returning();
+        return updated;
+      }
+
+      // Read the original on the server. The post and its snapshot cannot
+      // disappear between this read and committing the report.
+      const [post] = await tx.select({
+        userId: posts.userId, content: posts.content, createdAt: posts.createdAt,
+      }).from(posts).where(eq(posts.id, postId)).for("share");
+      if (!post) throw new PostUnavailableError();
+      const [report] = await tx.insert(postReports).values({
+        reporterId, postId, reasons, customReason,
+      }).returning();
+      await tx.insert(reportEvidence).values({
+        reportId: report.id, messageId: postId, senderId: post.userId,
+        content: post.content, messageType: "post", messageCreatedAt: post.createdAt ?? new Date(),
+      });
+      return report;
+    });
   }
 
   async getReportedPosts(reporterId: string): Promise<string[]> {
@@ -1808,6 +1647,14 @@ export class DatabaseStorage implements IStorage {
     const now = new Date();
     const resetAt = new Date(now.getTime() + windowMs);
     
+    // Drizzle writes a timestamp column as its UTC wall time, but a raw Date in
+    // an sql`` template goes over as local time with an offset, which Postgres
+    // drops for a `timestamp` column. On a non-UTC machine that made the second
+    // call see the window as expired and start again at 1 (one extra allowed).
+    // Compare against the same UTC wall time Drizzle stores.
+    const nowUtc = sql`${now.toISOString().replace('Z', '')}::timestamp`;
+    const resetAtUtc = sql`${resetAt.toISOString().replace('Z', '')}::timestamp`;
+
     // Atomic upsert: Increment count or reset if expired, all in one query
     // This prevents race conditions where concurrent requests could bypass the limit
     const [result] = await db
@@ -1824,12 +1671,12 @@ export class DatabaseStorage implements IStorage {
         set: {
           // If window expired, reset to 1; otherwise increment
           count: sql`CASE 
-            WHEN ${rateLimits.resetAt} < ${now} THEN 1
+            WHEN ${rateLimits.resetAt} < ${nowUtc} THEN 1
             ELSE ${rateLimits.count} + 1
           END`,
           // If window expired, set new resetAt; otherwise keep existing
           resetAt: sql`CASE 
-            WHEN ${rateLimits.resetAt} < ${now} THEN ${resetAt}
+            WHEN ${rateLimits.resetAt} < ${nowUtc} THEN ${resetAtUtc}
             ELSE ${rateLimits.resetAt}
           END`,
           updatedAt: now
@@ -2030,11 +1877,18 @@ export class DatabaseStorage implements IStorage {
     return await db.transaction(async (tx) => {
       const [ban] = await tx.insert(bannedUsers)
         .values({ ...insertBan, id: randomUUID(), bannedAt: new Date(), isActive: true })
+        .onConflictDoUpdate({
+          target:bannedUsers.userId,
+          set:{...insertBan,appealPolicy:insertBan.appealPolicy ?? "legacy",expiresAt:insertBan.expiresAt ?? null,
+            bannedAt:sql`clock_timestamp() AT TIME ZONE 'UTC'`,isActive:true},
+          setWhere:sql`NOT banned_users.is_active OR banned_users.expires_at <= now() AT TIME ZONE 'UTC'`,
+        })
         .returning();
+      if(!ban) throw new Error("Account already banned");
       await tx.insert(moderationActions).values({
         id: randomUUID(), userId: insertBan.userId, action: "ban",
         reason: historyMeta.reason, source: "admin", reportId: historyMeta.reportId ?? null,
-        expiresAt: null, createdBy: historyMeta.createdBy, createdAt: new Date(),
+        expiresAt: insertBan.expiresAt ?? null, createdBy: historyMeta.createdBy, createdAt: new Date(),
       });
       return ban;
     });
@@ -2047,21 +1901,15 @@ export class DatabaseStorage implements IStorage {
       .where(eq(bannedUsers.userId, userId));
   }
 
+  private readonly activeBan = db.select().from(bannedUsers).where(and(
+    eq(bannedUsers.userId, sql.placeholder('userId')),
+    eq(bannedUsers.isActive, true),
+    or(isNull(bannedUsers.expiresAt), gt(bannedUsers.expiresAt, sql.placeholder('now')))
+  )).prepare('active_ban');
+
   async getActiveBan(userId: string): Promise<BannedUser | undefined> {
-    const [ban] = await db
-      .select()
-      .from(bannedUsers)
-      .where(
-        and(
-          eq(bannedUsers.userId, userId),
-          eq(bannedUsers.isActive, true),
-          or(
-            isNull(bannedUsers.expiresAt),
-            gt(bannedUsers.expiresAt, new Date())
-          )
-        )
-      );
-    return ban || undefined;
+    const [ban] = await this.activeBan.execute({ userId, now: new Date().toISOString() });
+    return ban;
   }
 
   async getAllBannedUsers(): Promise<BannedUser[]> {
@@ -2085,6 +1933,10 @@ export class DatabaseStorage implements IStorage {
         eq(moderationActions.userId, userId),
         eq(moderationActions.action, "restrict"),
         gt(moderationActions.expiresAt, new Date()),
+        sql`(${moderationActions.reason} <> ${contactLimitReason} OR ${bothContactCasesOpen})`,
+        // A reversal, expiry or deletion of the source ban immediately lifts this limit.
+        sql`(${moderationActions.source} <> 'auto' OR ${moderationActions.reason} <> ${evasionReason}
+          OR ${activeEvasionRestriction})`,
       ))
       .orderBy(desc(moderationActions.expiresAt))
       .limit(1);
@@ -2104,6 +1956,97 @@ export class DatabaseStorage implements IStorage {
     return !!row;
   }
 
+  /**
+   * How many conversations `userId` started with someone new since `since`: a
+   * conversation whose first message (either direction) was sent by userId at
+   * or after `since`. Conversations with bots don't count.
+   */
+  async countNewContactsSince(userId: string, since: Date): Promise<number> {
+    const sinceUtc = since.toISOString().replace("Z", "");
+    const result = await db.execute(sql`
+      SELECT count(*)::int AS n FROM (
+        SELECT
+          CASE WHEN m.sender_id = ${userId} THEN m.receiver_id ELSE m.sender_id END AS partner,
+          min(m.created_at) AS first_at,
+          (array_agg(m.sender_id ORDER BY m.created_at, m.id))[1] AS first_sender
+        FROM messages m
+        WHERE m.sender_id = ${userId} OR m.receiver_id = ${userId}
+        GROUP BY 1
+      ) c
+      WHERE c.first_sender = ${userId}
+        AND c.first_at >= ${sinceUtc}::timestamp
+        AND NOT EXISTS (SELECT 1 FROM ${botUsers} b WHERE b.user_id = c.partner)
+    `);
+    const rows = (result as any).rows ?? result;
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async getActiveIpBan(ipHash: string): Promise<IpBan | undefined> {
+    const [ban] = await db.select().from(ipBans)
+      .where(and(eq(ipBans.ipHash, ipHash), gt(ipBans.expiresAt, new Date())))
+      .limit(1);
+    return ban;
+  }
+
+  async createIpBan(ban: { ipHash: string; reason: string; createdBy: string | null; expiresAt: Date }): Promise<IpBan> {
+    const [row] = await db.insert(ipBans).values(ban).returning();
+    return row;
+  }
+
+  async deleteIpBan(id: string): Promise<boolean> {
+    const rows = await db.delete(ipBans).where(eq(ipBans.id, id)).returning({ id: ipBans.id });
+    return rows.length > 0;
+  }
+
+  /** Active network bans for the admin list, newest first, without the hash. */
+  async listIpBans(): Promise<Array<Omit<IpBan, "ipHash"> & { accountCount: number }>> {
+    return await db
+      .select({
+        id: ipBans.id,
+        reason: ipBans.reason,
+        createdBy: ipBans.createdBy,
+        expiresAt: ipBans.expiresAt,
+        createdAt: ipBans.createdAt,
+        accountCount: sql<number>`(SELECT count(*)::int FROM ${users} u WHERE u.signup_ip_hash = ${ipBans.ipHash})`,
+      })
+      .from(ipBans)
+      .where(gt(ipBans.expiresAt, new Date()))
+      .orderBy(desc(ipBans.createdAt))
+      .limit(500);
+  }
+
+  async getSignupIpHash(userId: string): Promise<string | null> {
+    const [row] = await db.select({ h: users.signupIpHash }).from(users).where(eq(users.id, userId));
+    return row?.h ?? null;
+  }
+
+  private sameNetworkSelect() {
+    return db
+      .select({
+        id: users.id,
+        username: users.username,
+        createdAt: users.createdAt,
+        lastActive: users.lastActive,
+        isBanned: sql<boolean>`EXISTS (SELECT 1 FROM ${bannedUsers} b WHERE b.user_id = ${users.id}
+          AND b.is_active = true AND (b.expires_at IS NULL OR b.expires_at > now()))`,
+      })
+      .from(users);
+  }
+
+  async getUsersBySignupIpHash(ipHash: string, excludeUserId: string, limit = 200): Promise<SameNetworkUser[]> {
+    return await this.sameNetworkSelect()
+      .where(and(eq(users.signupIpHash, ipHash), ne(users.id, excludeUserId)))
+      .orderBy(desc(users.createdAt))
+      .limit(limit);
+  }
+
+  async getUsersCreatedBetween(from: Date, to: Date, excludeUserId: string, limit = 200): Promise<SameNetworkUser[]> {
+    return await this.sameNetworkSelect()
+      .where(and(gte(users.createdAt, from), lte(users.createdAt, to), ne(users.id, excludeUserId)))
+      .orderBy(desc(users.createdAt))
+      .limit(limit);
+  }
+
   // Admin action log methods
   // Fail-soft: audit rows are written AFTER the audited action commits, so a
   // failed audit write must not turn an already-successful admin action into a
@@ -2120,7 +2063,7 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return action;
     } catch (error) {
-      console.error(`Admin audit write failed (action=${insertAction.action}, target=${insertAction.targetId}):`, error);
+      console.error("Admin audit write failed", safeDbError(error));
       return null;
     }
   }
@@ -2239,7 +2182,7 @@ export class DatabaseStorage implements IStorage {
     const results = await db
       .select({
         post: posts,
-        author: users,
+        author: userColumnsWithoutNetwork,
       })
       .from(posts)
       .innerJoin(users, eq(posts.userId, users.id))
@@ -2256,11 +2199,11 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getAllReports(status?: string, limit: number = 100, offset: number = 0): Promise<UserReportWithUsers[]> {
+  async getAllReports(status?: string, limit: number = 100, offset: number = 0, id?: string): Promise<UserReportWithUsers[]> {
     const query = db
       .select({
         report: userReports,
-        reporter: users,
+        reporter: userColumnsWithoutNetwork,
         reportedUser: {
           id: sql`reported_user.id`,
           username: sql`reported_user.username`,
@@ -2277,19 +2220,10 @@ export class DatabaseStorage implements IStorage {
         sql`${userReports.reportedUserId} = reported_user.id`
       );
 
-    let results;
-    if (status) {
-      results = await query
-        .where(eq(userReports.status, status))
-        .orderBy(desc(userReports.reportTimestamp))
-        .limit(limit)
-        .offset(offset);
-    } else {
-      results = await query
-        .orderBy(desc(userReports.reportTimestamp))
-        .limit(limit)
-        .offset(offset);
-    }
+    const results = await query.where(and(
+      status ? eq(userReports.status, status) : undefined,
+      id ? eq(userReports.id, id) : undefined,
+    )).orderBy(desc(userReports.reportTimestamp)).limit(limit).offset(offset);
 
     return results.map((row: any) => ({
       ...row.report,
@@ -2302,7 +2236,7 @@ export class DatabaseStorage implements IStorage {
     const results = await db
       .select({
         report: userReports,
-        reporter: users,
+        reporter: userColumnsWithoutNetwork,
         reportedUser: {
           id: sql`reported_user.id`,
           username: sql`reported_user.username`,
@@ -2344,49 +2278,35 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Post report admin methods
-  async getAllPostReports(status?: string, limit: number = 100, offset: number = 0): Promise<PostReportWithDetails[]> {
-    const query = db
-      .select({
-        report: postReports,
-        reporter: users,
-        post: posts,
-        postAuthor: {
-          id: sql`post_author.id`,
-          username: sql`post_author.username`,
-          avatarUrl: sql`post_author.avatar_url`,
-          averageRating: sql`post_author.average_rating`,
-          ratingCount: sql`post_author.rating_count`,
-          createdAt: sql`post_author.created_at`,
-        },
-      })
-      .from(postReports)
+  async getAllPostReports(status?: string, limit: number = 100, offset: number = 0, id?: string): Promise<PostReportWithDetails[]> {
+    const author = alias(users, "post_author");
+    const results = await db.select({
+      report: postReports,
+      reporter: { id: users.id, username: users.username },
+      liveId: posts.id, liveContent: posts.content, liveCreatedAt: posts.createdAt,
+      snapshot: reportEvidence.content, capturedDate: reportEvidence.messageCreatedAt,
+      authorId: author.id, username: author.username, averageRating: author.averageRating,
+    }).from(postReports)
       .innerJoin(users, eq(postReports.reporterId, users.id))
-      .innerJoin(posts, eq(postReports.postId, posts.id))
-      .innerJoin(
-        sql`users AS post_author`,
-        sql`${posts.userId} = post_author.id`
-      );
-
-    let results;
-    if (status) {
-      results = await query
-        .where(eq(postReports.status, status))
-        .orderBy(desc(postReports.reportTimestamp))
-        .limit(limit)
-        .offset(offset);
-    } else {
-      results = await query
-        .orderBy(desc(postReports.reportTimestamp))
-        .limit(limit)
-        .offset(offset);
-    }
-
-    return results.map((row: any) => ({
+      .leftJoin(posts, eq(postReports.postId, posts.id))
+      .leftJoin(reportEvidence, and(eq(reportEvidence.reportId, postReports.id),
+        eq(reportEvidence.messageId, postReports.postId), eq(reportEvidence.messageType, "post")))
+      .leftJoin(author, sql`${author.id} = COALESCE(${reportEvidence.senderId}, ${posts.userId})`)
+      .where(and(
+        status ? eq(postReports.status, status) : undefined,
+        id ? eq(postReports.id, id) : undefined,
+      ))
+      .orderBy(desc(postReports.reportTimestamp))
+      .limit(limit).offset(offset);
+    return results.map(row => ({
       ...row.report,
       reporter: row.reporter,
       post: {
-        ...row.post,
-        author: row.postAuthor,
+        id: row.report.postId,
+        deleted: !row.liveId,
+        content: row.snapshot ?? row.liveContent,
+        createdAt: row.capturedDate ?? row.liveCreatedAt,
+        author: { id: row.authorId, username: row.username ?? "Deleted account", averageRating: row.averageRating },
       },
     }));
   }
@@ -2408,91 +2328,9 @@ export class DatabaseStorage implements IStorage {
       .where(eq(postReports.id, reportId));
   }
 
-  async getPostReportById(reportId: string): Promise<PostReportWithDetails | null> {
-    const results = await db
-      .select({
-        report: postReports,
-        reporter: users,
-        post: posts,
-        postAuthor: {
-          id: sql`post_author.id`,
-          username: sql`post_author.username`,
-          email: sql`post_author.email`,
-          firstName: sql`post_author.first_name`,
-          lastName: sql`post_author.last_name`,
-          profileImageUrl: sql`post_author.profile_image_url`,
-          avatarUrl: sql`post_author.avatar_url`,
-          replitAuthId: sql`post_author.replit_auth_id`,
-          ageRange: sql`post_author.age_range`,
-          gender: sql`post_author.gender`,
-          bio: sql`post_author.bio`,
-          latitude: sql`post_author.latitude`,
-          longitude: sql`post_author.longitude`,
-          district: sql`post_author.district`,
-          country: sql`post_author.country`,
-          city: sql`post_author.city`,
-          isRegistered: sql`post_author.is_registered`,
-          lastActive: sql`post_author.last_active`,
-          createdAt: sql`post_author.created_at`,
-          updatedAt: sql`post_author.updated_at`,
-          averageRating: sql`post_author.average_rating`,
-          ratingCount: sql`post_author.rating_count`,
-          tier: sql`post_author.tier`,
-          proExpiresAt: sql`post_author.pro_expires_at`,
-          ghostMode: sql`post_author.ghost_mode`,
-          beanBalance: sql`post_author.bean_balance`,
-        },
-      })
-      .from(postReports)
-      .innerJoin(users, eq(postReports.reporterId, users.id))
-      .innerJoin(posts, eq(postReports.postId, posts.id))
-      .innerJoin(
-        sql`users AS post_author`,
-        sql`${posts.userId} = post_author.id`
-      )
-      .where(eq(postReports.id, reportId))
-      .limit(1);
-
-    if (results.length === 0) {
-      return null;
-    }
-
-    const result = results[0];
-    return {
-      ...result.report,
-      reporter: result.reporter,
-      post: {
-        ...result.post,
-        author: {
-          id: result.postAuthor.id as string,
-          username: result.postAuthor.username as string,
-          email: result.postAuthor.email as string | null,
-          firstName: result.postAuthor.firstName as string | null,
-          lastName: result.postAuthor.lastName as string | null,
-          profileImageUrl: result.postAuthor.profileImageUrl as string | null,
-          avatarUrl: result.postAuthor.avatarUrl as string | null,
-          replitAuthId: result.postAuthor.replitAuthId as string | null,
-          ageRange: result.postAuthor.ageRange as string | null,
-          gender: result.postAuthor.gender as string | null,
-          bio: result.postAuthor.bio as string | null,
-          latitude: result.postAuthor.latitude as number | null,
-          longitude: result.postAuthor.longitude as number | null,
-          district: result.postAuthor.district as string | null,
-          country: result.postAuthor.country as string | null,
-          city: result.postAuthor.city as string | null,
-          isRegistered: result.postAuthor.isRegistered as boolean | null,
-          lastActive: result.postAuthor.lastActive as Date | null,
-          createdAt: result.postAuthor.createdAt as Date,
-          updatedAt: result.postAuthor.updatedAt as Date | null,
-          averageRating: result.postAuthor.averageRating as number | null,
-          ratingCount: result.postAuthor.ratingCount as number | null,
-          tier: result.postAuthor.tier as string,
-          proExpiresAt: result.postAuthor.proExpiresAt as Date | null,
-          ghostMode: result.postAuthor.ghostMode as boolean,
-          beanBalance: result.postAuthor.beanBalance as number,
-        },
-      },
-    };
+  async getPostReportById(reportId: string): Promise<PostReport | null> {
+    const [report] = await db.select().from(postReports).where(eq(postReports.id, reportId)).limit(1);
+    return report ?? null;
   }
 
   async deletePost(postId: string, userId?: string): Promise<boolean> {
@@ -2579,15 +2417,14 @@ export class DatabaseStorage implements IStorage {
   }
 
   /** Which of `postIds` this user has liked — one query per feed page, not per post. */
+  private readonly likedPosts = db.select({ postId: postLikes.postId }).from(postLikes)
+    .where(and(eq(postLikes.userId, sql.placeholder('userId')),
+      sql`${postLikes.postId} = ANY(${sql.placeholder('postIds')}::uuid[])`))
+    .prepare('liked_posts');
+
   async getLikedPostIds(userId: string, postIds: string[]): Promise<Set<string>> {
-    // `inArray(col, [])` renders invalid SQL — an empty feed page short-circuits.
-    if (postIds.length === 0) return new Set<string>();
-
-    const rows = await db
-      .select({ postId: postLikes.postId })
-      .from(postLikes)
-      .where(and(eq(postLikes.userId, userId), inArray(postLikes.postId, postIds)));
-
+    if (!postIds.length) return new Set<string>();
+    const rows = await this.likedPosts.execute({ userId, postIds });
     return new Set(rows.map((r) => r.postId));
   }
 
@@ -2611,7 +2448,7 @@ export class DatabaseStorage implements IStorage {
     const comments = await db
       .select({
         comment: postComments,
-        author: users,
+        author: userColumnsWithoutNetwork,
       })
       .from(postComments)
       .innerJoin(users, eq(postComments.userId, users.id))
@@ -2688,16 +2525,22 @@ export class DatabaseStorage implements IStorage {
       // solely on ON DELETE CASCADE — a prod DB predating a migration can be
       // missing an FK, which would silently orphan this PII on erasure (GDPR
       // Art. 17). Belt-and-suspenders; each is user-scoped and idempotent. (audit B5)
-      await tx.delete(userCredentials).where(eq(userCredentials.userId, userId)); // email + passwordHash
-      await tx.delete(magicLinkTokens).where(eq(magicLinkTokens.userId, userId));
-
       // GDPR: also erase any invite_requests row tied to this account's linked
       // email, so a requester who later registered and deleted their account
-      // doesn't leave their email behind in the invite queue forever.
+      // doesn't leave their email behind in the invite queue forever. The app
+      // links an email in user_credentials (users.email is normally empty), so
+      // read it there — before that row is deleted below — as the export does.
       const [userRow] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
-      if (userRow?.email) {
-        await tx.delete(inviteRequests).where(eq(inviteRequests.email, userRow.email.toLowerCase()));
+      const [credRow] = await tx.select({ email: userCredentials.email }).from(userCredentials).where(eq(userCredentials.userId, userId));
+      const linkedEmails = Array.from(new Set(
+        [userRow?.email, credRow?.email].filter((e): e is string => !!e).map(e => e.toLowerCase()),
+      ));
+      if (linkedEmails.length > 0) {
+        await tx.delete(inviteRequests).where(inArray(inviteRequests.email, linkedEmails));
       }
+
+      await tx.delete(userCredentials).where(eq(userCredentials.userId, userId)); // email + passwordHash
+      await tx.delete(magicLinkTokens).where(eq(magicLinkTokens.userId, userId));
       await tx.delete(deviceTokens).where(eq(deviceTokens.userId, userId));
       await tx.delete(appAttestKeys).where(eq(appAttestKeys.userId, userId));
 
@@ -2743,6 +2586,8 @@ export class DatabaseStorage implements IStorage {
 
       await tx.delete(users).where(eq(users.id, userId));
     });
+    this.recent?.invalidate();
+    sessionCache.invalidateUser(userId); // after commit
   }
 
   async exportUserData(userId: string): Promise<Record<string, unknown>> {
@@ -2753,6 +2598,9 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(messages)
       .where(or(eq(messages.senderId, userId), eq(messages.receiverId, userId)));
+    const [closed] = await db.select().from(closedInboxes).where(eq(closedInboxes.userId, userId));
+    const myDismissals = await db.select({ senderId: chatDismissals.senderId, dismissedAt: chatDismissals.dismissedAt })
+      .from(chatDismissals).where(eq(chatDismissals.recipientId, userId));
     const ratingsGiven = await db.select().from(userRatings).where(eq(userRatings.raterId, userId));
     const userComments = await db.select().from(postComments).where(eq(postComments.userId, userId));
     // Article 15: which posts this person liked, and when, is their personal data
@@ -2802,6 +2650,8 @@ export class DatabaseStorage implements IStorage {
             country: user.country,
             city: user.city,
             joinedVia: user.joinedVia,
+            // Personal data held about the person (GDPR Art. 15); the only payload it appears in.
+            signupIpHash: user.signupIpHash,
             isRegistered: user.isRegistered,
             lastActive: user.lastActive,
             createdAt: user.createdAt,
@@ -2816,6 +2666,7 @@ export class DatabaseStorage implements IStorage {
       comments: userComments,
       likesGiven,
       messages: userMessages,
+      dmPrivacy: { allowNewDms: !closed, dismissals: myDismissals },
       ratingsGiven,
       inviteRequest: inviteRequest ?? null,
     };
@@ -2887,6 +2738,8 @@ export class DatabaseStorage implements IStorage {
       .where(eq(userCredentials.userId, userId))
       .returning();
     await db.update(users).set({ isRegistered: true, updatedAt: new Date() }).where(eq(users.id, userId));
+    this.recent?.invalidate();
+    sessionCache.invalidateUser(userId);
     return result.length > 0;
   }
 
@@ -2979,18 +2832,31 @@ export class DatabaseStorage implements IStorage {
     return botUser;
   }
 
-  async getBotUser(botType: string): Promise<User | undefined> {
-    const [botUserRecord] = await db
-      .select()
-      .from(botUsers)
-      .innerJoin(users, eq(botUsers.userId, users.id))
-      .where(and(
-        eq(botUsers.botType, botType),
-        eq(botUsers.isActive, true)
-      ))
-      .limit(1);
+  private readonly botLookup = db.select({ user: users }).from(botUsers)
+    .innerJoin(users, eq(botUsers.userId, users.id))
+    .where(and(eq(botUsers.botType, sql.placeholder('botType')), eq(botUsers.isActive, true)))
+    .limit(1).prepare('active_bot_user');
 
-    return botUserRecord?.users;
+  // Keep both welcome checks in the bot lookup. The eligibility check
+  // runs on every signup or sign-in and never fetches an old message body.
+  private readonly welcomeBot = db.select({ user: users }).from(botUsers)
+    .innerJoin(users, eq(botUsers.userId, users.id))
+    .where(and(eq(botUsers.botType, 'triviabot'), eq(botUsers.isActive, true),
+      sql`NOT EXISTS (SELECT FROM ${triviaGameSessions} g
+        WHERE g.user_id = ${sql.placeholder('recipient')} AND g.status = 'active')`,
+      sql`NOT EXISTS (SELECT FROM ${messages} m
+        WHERE m.sender_id = ${botUsers.userId} AND m.receiver_id = ${sql.placeholder('recipient')}
+          AND m.created_at > (now() AT TIME ZONE 'UTC') - interval '24 hours')`
+    )).limit(1).prepare('welcome_bot');
+
+  async getWelcomeBot(recipient: string): Promise<User | undefined> {
+    const [record] = await this.welcomeBot.execute({ recipient });
+    return record?.user;
+  }
+
+  async getBotUser(botType: string): Promise<User | undefined> {
+    const [record] = await this.botLookup.execute({ botType });
+    return record?.user;
   }
 
   async isBotUser(userId: string): Promise<boolean> {
@@ -3013,11 +2879,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   // SupportBot FAQ methods
+  // Admin and seed code need disabled entries too. User-facing category
+  // and search methods must continue filtering by isActive.
   async getAllFaqEntries(): Promise<SupportFaqEntry[]> {
     return await db
       .select()
       .from(supportFaqEntries)
-      .where(eq(supportFaqEntries.isActive, true))
       .orderBy(supportFaqEntries.category, supportFaqEntries.question);
   }
 
@@ -3033,7 +2900,18 @@ export class DatabaseStorage implements IStorage {
   }
 
   async searchFaqs(query: string): Promise<SupportFaqEntry[]> {
-    const searchTerm = query.toLowerCase().trim();
+    // Match whole words. A one-letter word like "I" used to score
+    // every keyword containing that letter, even in unrelated answers.
+    const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const stopWords = new Set(['a', 'an', 'can', 'do', 'how', 'i', 'is', 'my', 'the', 'to']);
+    const terms = new Set(words(query).filter(word => !stopWords.has(word)));
+    if (!terms.size) return [];
+    const matches = (text: string) => {
+      const tokens = new Set(words(text));
+      let count = 0;
+      for (const term of terms) if (tokens.has(term)) count++;
+      return count;
+    };
 
     // Get all active FAQs
     const allFaqs = await db
@@ -3044,35 +2922,8 @@ export class DatabaseStorage implements IStorage {
     // Score and filter FAQs based on keyword matches
     const scoredFaqs = allFaqs
       .map(faq => {
-        let score = 0;
-        const queryWords = searchTerm.split(/\s+/);
-
-        // Check if any keyword matches query words
-        for (const keyword of faq.keywords) {
-          const keywordLower = keyword.toLowerCase();
-          for (const word of queryWords) {
-            if (keywordLower.includes(word) || word.includes(keywordLower)) {
-              score += 10;
-            }
-          }
-        }
-
-        // Check question text
-        const questionLower = faq.question.toLowerCase();
-        for (const word of queryWords) {
-          if (questionLower.includes(word)) {
-            score += 5;
-          }
-        }
-
-        // Check answer text (lower weight)
-        const answerLower = faq.answer.toLowerCase();
-        for (const word of queryWords) {
-          if (answerLower.includes(word)) {
-            score += 2;
-          }
-        }
-
+        const score = 10 * matches(faq.keywords.join(' ')) +
+          5 * matches(faq.question) + 2 * matches(faq.answer);
         return { ...faq, score };
       })
       .filter(faq => faq.score > 0)
@@ -3760,23 +3611,32 @@ export class DatabaseStorage implements IStorage {
 
   // Upsert-on-conflict: returns null if the (duel,user,question) row already exists.
   // This + the unique constraint enforce one-shot answering at the DB level.
-  async recordDuelAnswer(a: { duelId: string; userId: string; questionId: string; selectedAnswer: string; isCorrect: boolean; serverRevealedAt: Date; answeredAt: Date | null; pointsAwarded: number; }): Promise<DuelAnswer | null> {
-    const [row] = await db.insert(duelAnswers)
-      .values(a as any)
-      .onConflictDoNothing({ target: [duelAnswers.duelId, duelAnswers.userId, duelAnswers.questionId] })
-      .returning();
-    return row || null;
+  async recordDuelAnswer(a: { duelId: string; userId: string; questionId: string; selectedAnswer: string; isCorrect: boolean; serverRevealedAt: Date; answeredAt: Date | null; pointsAwarded: number; }, proof?: { first: boolean; verified: boolean }): Promise<DuelAnswer | null> {
+    return db.transaction(async tx => {
+      const [row] = await tx.insert(duelAnswers).values(a)
+        .onConflictDoNothing({ target: [duelAnswers.duelId, duelAnswers.userId, duelAnswers.questionId] })
+        .returning();
+      // Only the first successful reveal may opt a run into ranked play.
+      if (proof && (!proof.verified || (row && proof.first))) {
+        await tx.update(duelParticipants).set({ earnAttested: proof.verified })
+          .where(and(eq(duelParticipants.duelId, a.duelId), eq(duelParticipants.userId, a.userId),
+            isNull(duelParticipants.finishedAt)));
+      }
+      return row ?? null;
+    });
   }
 
-  async finalizeDuelAnswer(duelId: string, userId: string, questionId: string, patch: { selectedAnswer: string; isCorrect: boolean; answeredAt: Date; pointsAwarded: number }): Promise<DuelAnswer | undefined> {
-    const [row] = await db.update(duelAnswers).set(patch)
-      .where(and(
-        eq(duelAnswers.duelId, duelId),
-        eq(duelAnswers.userId, userId),
-        eq(duelAnswers.questionId, questionId),
-        isNull(duelAnswers.answeredAt),
-      )).returning();
-    return row || undefined;
+  async finalizeDuelAnswer(duelId: string, userId: string, questionId: string, patch: { selectedAnswer: string; isCorrect: boolean; answeredAt: Date; pointsAwarded: number }, verified: boolean): Promise<DuelAnswer | undefined> {
+    return db.transaction(async tx => {
+      const [row] = await tx.update(duelAnswers).set(patch)
+        .where(and(eq(duelAnswers.duelId, duelId), eq(duelAnswers.userId, userId),
+          eq(duelAnswers.questionId, questionId), isNull(duelAnswers.answeredAt))).returning();
+      if (row && !verified) {
+        await tx.update(duelParticipants).set({ earnAttested: false })
+          .where(and(eq(duelParticipants.duelId, duelId), eq(duelParticipants.userId, userId)));
+      }
+      return row;
+    });
   }
 
   async getDuelAnswers(duelId: string, userId: string): Promise<DuelAnswer[]> {
@@ -3789,7 +3649,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(inArray(duels.status, ['pending', 'active', 'awaiting_opponent']), lt(duels.expiresAt, now)));
   }
 
-  async pickDuelQuestionIds(categories: string[], count: number, excludeForUserId?: string, opts?: { strictCategory?: boolean }): Promise<string[]> {
+  async pickDuelQuestionIds(categories: string[], count: number, excludeForUserId?: string, opts?: { strictCategory?: boolean; opponentId?: string | null }): Promise<string[]> {
     const cats = categories.length > 0 ? categories : undefined;
     const servable = and(eq(triviaQuestions.isActive, true), eq(triviaQuestions.status, 'published'));
     const where = cats ? and(servable, inArray(triviaQuestions.interest, cats)) : servable;
@@ -3800,10 +3660,11 @@ export class DatabaseStorage implements IStorage {
         .from(triviaQuestions)
         .leftJoin(userQuestionHistory, and(
           eq(userQuestionHistory.questionId, triviaQuestions.id),
-          eq(userQuestionHistory.userId, excludeForUserId),
+          inArray(userQuestionHistory.userId, opts?.opponentId ? [excludeForUserId, opts.opponentId] : [excludeForUserId]),
         ))
         .where(where)
-        .orderBy(sql`${userQuestionHistory.lastSeenAt} ASC NULLS FIRST`, sql`random()`)
+        .groupBy(triviaQuestions.id)
+        .orderBy(sql`max(${userQuestionHistory.lastSeenAt}) ASC NULLS FIRST`, sql`random()`)
         .limit(count);
     } else {
       rows = await db.select({ id: triviaQuestions.id }).from(triviaQuestions)
@@ -3841,6 +3702,10 @@ export class DatabaseStorage implements IStorage {
         ne(users.id, excludeUserId),
         isNull(botUsers.userId),
         gt(users.lastActive, since),
+        // Never pair two people when either has blocked the other.
+        sql`NOT EXISTS (SELECT 1 FROM ${ignoredUsers} iu WHERE
+              (iu.user_id = ${excludeUserId} AND iu.ignored_user_id = ${users.id})
+           OR (iu.user_id = ${users.id} AND iu.ignored_user_id = ${excludeUserId}))`,
         // band on coalesced rating (default 1500 when no stats row yet)
         sql`COALESCE(${userGameStats.glickoRating}, 1500) > ${minRating}`,
         sql`COALESCE(${userGameStats.glickoRating}, 1500) < ${maxRating}`,
@@ -3850,13 +3715,20 @@ export class DatabaseStorage implements IStorage {
     return rows;
   }
 
+  /**
+   * A question was put in front of a player (TriviaBot round or duel). Updates
+   * the player's history and the question's own `last_served_at`, which tells
+   * the operator which questions are in use and which are never reached.
+   */
   async recordQuestionSeen(userId: string, questionId: string): Promise<void> {
+    const now = new Date();
     await db.insert(userQuestionHistory)
-      .values({ userId, questionId, timesSeen: 1, lastSeenAt: new Date() })
+      .values({ userId, questionId, timesSeen: 1, lastSeenAt: now })
       .onConflictDoUpdate({
         target: [userQuestionHistory.userId, userQuestionHistory.questionId],
-        set: { timesSeen: sql`${userQuestionHistory.timesSeen} + 1`, lastSeenAt: new Date() },
+        set: { timesSeen: sql`${userQuestionHistory.timesSeen} + 1`, lastSeenAt: now },
       });
+    await db.update(triviaQuestions).set({ lastServedAt: now }).where(eq(triviaQuestions.id, questionId));
   }
 
   async getSeenQuestionIds(userId: string): Promise<string[]> {

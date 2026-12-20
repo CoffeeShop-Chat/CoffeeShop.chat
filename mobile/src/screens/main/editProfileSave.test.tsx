@@ -48,10 +48,7 @@ type Tree = renderer.ReactTestRenderer;
 
 async function renderScreen(): Promise<{tree: Tree; queryClient: QueryClient}> {
   const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {retry: false, gcTime: 0},
-      mutations: {retry: false, gcTime: 0},
-    },
+    defaultOptions: {queries: {retry: false, gcTime: Infinity}, mutations: {retry: false, gcTime: Infinity}},
   });
   let tree!: Tree;
   await act(async () => {

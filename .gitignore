@@ -39,3 +39,11 @@ data/trivia-questions-export.json
 
 # Private legal / audit working papers
 docs/10_governance/legal-review-package_*.md
+
+# Private reviewer packets, drafts and exported judgments
+.moderation-review/
+geowhisper-review-*.json
+geowhisper-bd-*.json
+GeoWhisper-BD-*.zip
+8vr3w68c7x-v2.zip
+23dp3t88vk-v1.zip

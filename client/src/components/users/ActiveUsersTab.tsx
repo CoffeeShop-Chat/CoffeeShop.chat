@@ -9,16 +9,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Users as UsersIcon, MoreHorizontal, MessageCircle, Swords } from 'lucide-react';
+import { Users as UsersIcon, MoreHorizontal, MessageCircle, Swords, Flag } from 'lucide-react';
 import { apiRequest, queryClient } from '@/lib/queryClient';
 import { duelApi } from '@/lib/duelApi';
 import { useUser } from '@/contexts/UserContext';
-import { formatAgeRange, formatGender } from '@/lib/userUtils';
+import { discoveryMeta } from '@/lib/userUtils';
+import { UserReportDialog } from '@/components/user-report-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { useStartChat } from '@/hooks/useStartChat';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
 import { UserActionDialog } from '@/components/ui/user-action-dialog';
-import { isBot } from '@/lib/botUtils';
+import { isBot, peopleCount } from '@/lib/botUtils';
 import { botAvatar } from '@/lib/avatar';
 import { AddFriend } from '@/components/friends/AddFriend';
 import { BadgeChip } from '@/components/badges/BadgeChip';
@@ -50,6 +51,8 @@ function ActiveUserCard({
   const userIsBot = isBot(activeUser.username);
   const distanceLabel = userIsBot ? null : formatDistance(activeUser.distance);
   const startChat = useStartChat();
+  const meta = discoveryMeta(activeUser);
+  const [reportOpen, setReportOpen] = useState(false);
 
   return (
     <div className="flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-card">
@@ -81,12 +84,14 @@ function ActiveUserCard({
             )}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <ClickableStarRating
-              userId={activeUser.id}
-              currentUserId={currentUserId}
-              showCount={false}
-              size="sm"
-            />
+            {!userIsBot && (
+              <ClickableStarRating
+                userId={activeUser.id}
+                currentUserId={currentUserId}
+                showCount={false}
+                size="sm"
+              />
+            )}
             {!userIsBot && activeUser.interests && activeUser.interests.length > 0 && (
               <>
                 <span className="text-muted-foreground/60">·</span>
@@ -98,9 +103,9 @@ function ActiveUserCard({
               </>
             )}
           </div>
-          {!userIsBot && (
+          {!userIsBot && meta && (
             <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-              {formatAgeRange(activeUser.ageRange)} · {formatGender(activeUser.gender)} · {activeUser.matchPercentage}% match
+              {meta}
             </div>
           )}
         </div>
@@ -119,6 +124,8 @@ function ActiveUserCard({
         <MessageCircle className="h-3 w-3" />
         {startChat.isPending ? 'opening…' : 'say hi'}
       </Button>
+      {/* Every item is for people; the bots get no menu (it opened empty, 2026-12-17). */}
+      {!userIsBot && (
       <DropdownMenu>
         <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
           <Button
@@ -160,17 +167,43 @@ function ActiveUserCard({
               {isChallenging ? 'Starting duel…' : 'Challenge to duel'}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleIgnore();
-            }}
-            data-testid={isIgnored ? `unignore-${activeUser.id}` : `ignore-${activeUser.id}`}
-          >
-            {isIgnored ? 'Unignore' : 'Ignore'}
-          </DropdownMenuItem>
+          {/* Report and Ignore are for people, not the built-in bots. */}
+          {!userIsBot && (
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.stopPropagation();
+                setReportOpen(true);
+              }}
+              data-testid={`report-${activeUser.id}`}
+            >
+              <Flag className="mr-2 h-4 w-4" />
+              Report
+            </DropdownMenuItem>
+          )}
+          {!userIsBot && (
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleIgnore();
+              }}
+              data-testid={isIgnored ? `unignore-${activeUser.id}` : `ignore-${activeUser.id}`}
+            >
+              {isIgnored ? 'Unignore' : 'Ignore'}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
+      {!userIsBot && (
+        <UserReportDialog
+          isOpen={reportOpen}
+          onClose={() => setReportOpen(false)}
+          reportedUserId={activeUser.id}
+          reportedUserName={activeUser.username}
+          reporterUserId={currentUserId}
+          context="profile"
+        />
+      )}
     </div>
   );
 }
@@ -207,7 +240,7 @@ export function ActiveUsersTab() {
     }
   };
 
-  const { data: activeUsers = [], isLoading } = useQuery({
+  const { data: activeUsers = [], isLoading, error: discoveryError } = useQuery({
     queryKey: ['/api/users/active', selectedInterestFilter],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -218,7 +251,7 @@ export function ActiveUsersTab() {
       return data.users;
     },
     enabled: authReady && !!user,
-    refetchInterval: 30000, // Refresh every 30 seconds
+    refetchInterval: 60000, // Every 60 s (was 30 s; load test 2026-12-16: discovery is the heaviest poll)
   });
 
   const { data: ignoredData } = useQuery({
@@ -298,7 +331,7 @@ export function ActiveUsersTab() {
             <h2 className="mt-1 font-display text-3xl leading-none">Sitting nearby</h2>
           </div>
           <span className="font-mono text-[11px] text-muted-foreground">
-            {activeUsers.length} {activeUsers.length === 1 ? 'person' : 'people'}
+            {peopleCount(activeUsers)} {peopleCount(activeUsers) === 1 ? 'person' : 'people'}
           </span>
         </div>
         <p className="mt-2.5 font-mono text-[11px] tracking-[0.08em] text-muted-foreground">
@@ -307,7 +340,9 @@ export function ActiveUsersTab() {
       </div>
 
       {/* Users List */}
-      {isLoading ? (
+      {discoveryError ? (
+        <p role="status" className="rounded-xl border p-4 text-sm">{discoveryError.message}</p>
+      ) : isLoading ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           {[...Array(5)].map((_, i) => (
             <div key={i} className="flex items-center gap-3 px-3.5 py-3.5">

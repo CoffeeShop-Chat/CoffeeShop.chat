@@ -154,7 +154,7 @@ export function ChatTab() {
       return response.json() as Promise<Conversation[]>;
     },
     enabled: authReady && !!user,
-    refetchInterval: 60000, // Fallback refresh every 60 seconds (WebSocket handles real-time updates)
+    refetchInterval: 90000, // Fallback only, every 90 s: MainApp invalidates this on every WebSocket message
   });
 
   const formatTimeAgo = (date: Date) => {

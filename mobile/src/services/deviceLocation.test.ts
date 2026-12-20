@@ -170,3 +170,10 @@ describe('getDevicePosition — Android', () => {
     await expect(getDevicePosition()).rejects.toMatchObject({problem: 'unavailable'});
   });
 });
+
+it('never supplies a system-marked simulated reading to the venue check', async () => {
+  permissions().request.mockResolvedValue('granted');
+  geo().getCurrentPosition.mockImplementation((ok: Function) =>
+    ok({mocked: true, coords: {latitude: 1, longitude: 2}}));
+  await expect(getDevicePosition()).rejects.toMatchObject({problem: 'simulated'});
+});

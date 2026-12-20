@@ -26,8 +26,8 @@ import { useWebSocket } from '@/contexts/WebSocketContext';
 import { botAvatar } from '@/lib/avatar';
 import { UserReportDialog } from '@/components/user-report-dialog';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
-import { trackChatSessionStart, trackChatMessage } from '@/lib/analytics';
 import { isBot } from '@/lib/botUtils';
+import { chatSendRoute } from '@/lib/chatSendRoute';
 import { TriviaTicket, parseTriviaQuestion } from '@/components/chat/TriviaTicket';
 import { AddFriend } from '@/components/friends/AddFriend';
 import { BadgeChip } from '@/components/badges/BadgeChip';
@@ -35,7 +35,9 @@ import { VoiceNoteMarker } from '@/components/chat/voiceNote/VoiceNoteMarker';
 import { VoiceNoteComposerButton } from '@/components/chat/voiceNote/VoiceNoteComposerButton';
 import { isVoiceNotesEnabled } from '@/lib/voiceNote/voiceFeature';
 import { VOICE_NOTE_MESSAGE_TYPE } from '@shared/voiceNote';
-import type { Message, User, UserWithInterests } from '@shared/schema';
+import type { Message as StoredMessage, User, UserWithInterests } from '@shared/schema';
+
+type Message = StoredMessage & { safetyPrompt?: 'language' | 'threat' | 'boundary' };
 
 interface ChatWindowProps {
   userId: string;
@@ -71,7 +73,10 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [showIgnoreAlert, setShowIgnoreAlert] = useState(false);
   const [showReportDialog, setShowReportDialog] = useState(false);
   const { user, authReady } = useUser();
-  const { sendMessage, onMessage, onMessageSent, isConnected, connectionStatus } = useWebSocket();
+  const [notice, setNotice] = useState('');
+  const [quietAfter, setQuietAfter] = useState(0);
+  const [acting, setActing] = useState(false);
+  const { sendMessage, onMessage, onMessageSent, onSignal, isConnected, connectionStatus } = useWebSocket();
   const queryClient = useQueryClient();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -83,6 +88,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
       return response.json() as Promise<Message[]>;
     },
     enabled: authReady && !!user && !!userId,
+    // While the socket is down, replies can't arrive live: check every 10 s.
+    refetchInterval: isConnected ? false : 10_000,
   });
 
   // Get other user info from the server directly
@@ -95,6 +102,14 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     enabled: authReady && !!user && !!userId,
     staleTime: 60000, // Cache for 1 minute
   });
+  const sendRoute = chatSendRoute({ isConnected, isBotChat: isBot(otherUser?.username) });
+  const contact = useQuery({
+    queryKey: ['/api/messages', userId, 'contact', user?.id],
+    queryFn: async () => (await apiRequest('GET', `/api/messages/${userId}/contact`, undefined)).json() as Promise<{paused: boolean}>,
+    enabled: authReady && !!user && !!userId && !isBot(otherUser?.username),
+    refetchInterval: 30_000,
+  });
+  const canSend = !contact.data?.paused && sendRoute !== 'blocked';
 
   // Get other user's interests
   const { data: otherUserInterests = [], refetch: refetchInterests } = useQuery({
@@ -112,14 +127,14 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     if (userId && authReady && user) {
       refetchUser();
       refetchInterests();
-      // Track chat session start
-      trackChatSessionStart();
     }
   }, [userId, authReady, user, refetchUser, refetchInterests]);
 
   // Combine conversation messages with new messages
+  // A message can be in both lists (sent this session, then reloaded): show it once.
   const messages = useMemo(() => {
-    return [...conversationMessages, ...newMessages];
+    const loaded = new Set(conversationMessages.map(m => m.id));
+    return [...conversationMessages, ...newMessages.filter(m => !loaded.has(m.id))];
   }, [conversationMessages, newMessages]);
 
   // Store userId and user.id in refs to avoid effect dependencies
@@ -131,12 +146,18 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     currentUserIdRef.current = user?.id;
   }, [userId, user?.id]);
 
+  useEffect(() => onSignal(event => {
+    if (event.type !== 'error' || event.receiverId !== userId || !event.clientId) return;
+    setNewMessages(prev => prev.filter(m => m.id !== event.clientId));
+    void contact.refetch();
+    setNotice(event.message);
+  }), [onSignal, userId]);
+
   // Set up WebSocket message handler
   useEffect(() => {
     if (!onMessage || !user) return;
     
     const cleanup = onMessage((newMessage) => {
-      console.log('Received WebSocket message:', newMessage);
       // Use refs to avoid closure issues
       const currentUserId = userIdRef.current;
       const currentCurrentUserId = currentUserIdRef.current;
@@ -148,22 +169,13 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
         (newMessage.senderId === currentUserId && newMessage.receiverId === currentCurrentUserId) ||
         (newMessage.senderId === currentCurrentUserId && newMessage.receiverId === currentUserId);
       
-      console.log('Is current conversation:', isCurrentConversation, {
-        messageSenderId: newMessage.senderId,
-        messageReceiverId: newMessage.receiverId,
-        currentUserId,
-        currentCurrentUserId
-      });
-        
       if (isCurrentConversation) {
         // Always add new messages - duplicates will be handled by React keys
         setNewMessages(prev => {
           // Check if message already exists in current newMessages
           const exists = prev.some(msg => msg.id === newMessage.id);
           if (exists) return prev;
-          const updated = [...prev, newMessage];
-          console.log('Updated new messages:', updated);
-          return updated;
+          return [...prev, newMessage];
         });
         
         // Mark incoming messages as read and invalidate queries
@@ -194,7 +206,6 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     if (!onMessageSent || !user) return;
     
     const cleanup = onMessageSent((sentMessage) => {
-      console.log('Message sent confirmation:', sentMessage);
       // Replace optimistic message with real message
       setNewMessages(prev => {
         return prev.map(msg => {
@@ -224,6 +235,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   // Reset new messages when switching conversations and reload messages
   useEffect(() => {
     setNewMessages([]);
+    setNotice("");
+    setQuietAfter(0);
     // Refetch messages when switching conversations
     queryClient.invalidateQueries({ queryKey: ['/api/messages', userId] });
   }, [userId, queryClient]);
@@ -236,7 +249,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   // Core send: optimistic add + WebSocket send. Shared by the composer and the
   // TriviaBot ticket (tapping an answer key sends its number as a message).
   const sendContent = (content: string) => {
-    if (!content || !isConnected) return;
+    if (!content || !canSend) return;
+    setNotice('');
     const tempId = `temp-${Date.now()}`;
 
     const optimisticMessage: Message & { sender?: User } = {
@@ -254,17 +268,27 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
     setNewMessages(prev => [...prev, optimisticMessage]);
 
-    trackChatMessage({
-      message_length: content.length,
-      has_location: !!(user?.latitude || user?.city),
-    });
-
-    sendMessage(userId, content);
+    if (sendRoute === 'socket') {
+      sendMessage(userId, content, tempId);
+      return;
+    }
+    // Socket down, chat with a person: send through the API instead.
+    apiRequest('POST', '/api/messages', { receiverId: userId, content })
+      .then(res => res.json() as Promise<Message>)
+      .then(saved => {
+        setNewMessages(prev => prev.map(m => (m.id === tempId ? { ...saved, sender: user! } : m)));
+        queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      })
+      .catch(error => {
+        setNotice(error.message.replace(/^\d+: /, ''));
+        setNewMessages(prev => prev.filter(m => m.id !== tempId));
+        setMessageInput(prev => prev || content);
+      });
   };
 
   const handleSendMessage = () => {
     const content = messageInput.trim();
-    if (!content || !isConnected) return;
+    if (!content || !canSend) return;
     setMessageInput('');
     sendContent(content);
   };
@@ -318,12 +342,17 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
   const handleIgnoreUser = async () => {
     try {
+      setActing(true);
       await apiRequest('POST', `/api/users/ignore`, { userId });
+      queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/friends'] });
       queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
       setShowIgnoreAlert(false);
       onBack();
-    } catch (error) {
-      console.error('Failed to ignore user:', error);
+    } catch {
+      setNotice("Could not block this user. Please try again.");
+    } finally {
+      setActing(false);
     }
   };
 
@@ -337,6 +366,27 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   };
 
   const otherIsBot = isBot(otherUser?.username);
+  const cues = messages.filter(m => {
+    if (m.senderId !== userId || m.receiverId !== user?.id || !m.safetyPrompt) return false;
+    if (!quietAfter) return true;
+    // New cues are server-authorized. Keep stale language prompts hidden
+    // without suppressing future cues in a chat left open for a week.
+    const elapsed = new Date(m.createdAt!).getTime() - quietAfter;
+    return m.safetyPrompt === 'language' ? elapsed >= 7 * 86_400_000 : elapsed > 0;
+  }).reverse();
+  const prompt = cues.find(m => m.safetyPrompt === 'threat') ?? cues[0];
+  const dismiss = async () => {
+    setActing(true);
+    try {
+      await apiRequest('POST', `/api/messages/${prompt.id}/dismiss-prompt`);
+      if (userIdRef.current === userId) setQuietAfter(new Date(prompt.createdAt!).getTime());
+      queryClient.invalidateQueries({ queryKey: ['/api/messages', userId] });
+    } catch {
+      setNotice("Could not save your choice. Please try again.");
+    } finally {
+      setActing(false);
+    }
+  };
   const otherBot = otherUser ? botAvatar(otherUser.username) : null;
 
   // Shared interests between the current user and the other user (for the new-chat opener hint).
@@ -379,7 +429,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
                 />
               )}
             </div>
-            {!otherIsBot && (
+            {!contact.data?.paused && !otherIsBot && (
               <div className="mt-1.5">
                 <AddFriend userId={userId} size="sm" />
               </div>
@@ -394,16 +444,18 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
                 </div>
               )}
 
-              {/* Rating */}
-              <div className="flex items-center">
-                <ClickableStarRating
-                  userId={otherUser.id}
-                  conversationPartnerId={otherUser.id}
-                  currentUserId={user.id}
-                  showCount={true}
-                  size="sm"
-                />
-              </div>
+              {/* Rating - Hidden for bots (nobody rates a bot) */}
+              {!otherIsBot && (
+                <div className="flex items-center">
+                  <ClickableStarRating
+                    userId={otherUser.id}
+                    conversationPartnerId={otherUser.id}
+                    currentUserId={user.id}
+                    showCount={true}
+                    size="sm"
+                  />
+                </div>
+              )}
 
               {/* Looking for line - Hidden for bots */}
               {!isBot(otherUser.username) && otherUser.bio && (
@@ -470,14 +522,19 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
               <Star className="w-4 h-4 mr-2" />
               Add to favorites
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setShowReportDialog(true)} data-testid="menuitem-report-user">
-              <Flag className="w-4 h-4 mr-2" />
-              Report User
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setShowIgnoreAlert(true)}>
-              <UserX className="w-4 h-4 mr-2" />
-              Ignore
-            </DropdownMenuItem>
+            {/* Report and Ignore make no sense for the built-in bots. */}
+            {!otherIsBot && (
+              <DropdownMenuItem onClick={() => setShowReportDialog(true)} data-testid="menuitem-report-user">
+                <Flag className="w-4 h-4 mr-2" />
+                Report User
+              </DropdownMenuItem>
+            )}
+            {!otherIsBot && (
+              <DropdownMenuItem onClick={() => setShowIgnoreAlert(true)}>
+                <UserX className="w-4 h-4 mr-2" />
+                Ignore
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => setShowDeleteAlert(true)}>
               <Trash2 className="w-4 h-4 mr-2" />
               Delete
@@ -578,11 +635,35 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
         <div ref={messagesEndRef} />
       </div>
 
+      {contact.data?.paused && (
+        <div role="status" className="border-t p-4 text-sm">
+          <p className="font-semibold">Conversation paused</p>
+          <p>Please don’t contact this person elsewhere. If you suspect they’re under 18, report the account.</p>
+          <Button variant="outline" size="sm" onClick={() => setShowReportDialog(true)}>Report concern</Button>
+          <Button variant="ghost" size="sm" onClick={onBack}>Close chat</Button>
+        </div>
+      )}
+      {!contact.data?.paused && notice && <p role="alert" className="px-4 py-2 text-sm text-destructive">{notice}</p>}
+      {!contact.data?.paused && !otherIsBot && prompt && (
+        <div role="status" className="px-4 py-3 border-t bg-muted/40 text-sm">
+          <p className="font-medium">Do you want to block {otherUser?.username}?</p>
+          <p className="text-muted-foreground break-words">
+            “{prompt.content.slice(0, 90)}{prompt.content.length > 90 ? '…' : ''}”
+          </p>
+          <p className="text-xs mt-1">Blocking removes any friendship. “No” quiets prompts here for 7 days, except for threats or insults after you ask them to stop.</p>
+          <div className="flex flex-wrap gap-2 mt-2">
+            <Button size="sm" disabled={acting} onClick={handleIgnoreUser}>Yes, block</Button>
+            <Button size="sm" variant="outline" disabled={acting} onClick={dismiss}>No</Button>
+            <Button size="sm" variant="ghost" disabled={acting} onClick={() => setShowReportDialog(true)}>Report</Button>
+          </div>
+        </div>
+      )}
       {/* Message Input */}
       <div className="border-t border-border bg-background p-4">
         <div className="flex items-center gap-2">
           <div className="flex-1">
             <Input
+              disabled={!!contact.data?.paused}
               value={messageInput}
               onChange={(e) => setMessageInput(e.target.value)}
               onKeyPress={handleKeyPress}
@@ -592,11 +673,11 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           </div>
           <Button
             onClick={handleSendMessage}
-            disabled={!messageInput.trim() || !isConnected}
+            disabled={!messageInput.trim() || !canSend}
             size="icon"
             className="flex-none rounded-full bg-primary text-primary-foreground hover:bg-crema-deep"
             title={
-              !isConnected
+              contact.data?.paused ? 'Conversation paused' : !canSend
                 ? connectionStatus === 'reconnecting'
                   ? 'Reconnecting to chat server...'
                   : connectionStatus === 'failed'
@@ -609,7 +690,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           >
             <Send className="w-4 h-4" />
           </Button>
-          {!otherIsBot && isVoiceNotesEnabled() && <VoiceNoteComposerButton toUserId={otherUser.id} />}
+          {!contact.data?.paused && !otherIsBot && isVoiceNotesEnabled() && <VoiceNoteComposerButton toUserId={otherUser.id} />}
         </div>
         <p className="mt-2 text-center font-mono text-[10px] tracking-[0.08em] text-muted-foreground">
           be kind, this is anonymous
@@ -666,6 +747,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           reportedUserId={otherUser.id}
           reportedUserName={otherUser.username}
           reporterUserId={user.id}
+          key={otherUser.id}
+          onBlocked={onBack}
           context="conversation"
         />
       )}

@@ -1,4 +1,6 @@
 import React from 'react';
+import {Button,TextInput} from 'react-native';
+import {notifySafetyReview,notifyAccountBan} from '@services/safetyReview';
 import renderer, {act} from 'react-test-renderer';
 
 const mockGetItem = jest.fn();
@@ -6,6 +8,7 @@ const mockSetItem = jest.fn();
 const mockRemoveItem = jest.fn();
 const mockGet = jest.fn();
 const mockClearSession = jest.fn();
+const mockPost = jest.fn();
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -20,7 +23,7 @@ jest.mock('@services/apiClient', () => ({
   default: {
     get: (...args: unknown[]) => mockGet(...args),
     clearSession: (...args: unknown[]) => mockClearSession(...args),
-    post: jest.fn(),
+    post: (...args: unknown[]) => mockPost(...args),
     refreshCsrfToken: jest.fn(),
     getCsrfToken: jest.fn(),
     storeCsrfToken: jest.fn(),
@@ -60,6 +63,57 @@ beforeEach(() => {
 });
 
 describe('mobile UserProvider session restoration', () => {
+  it('shows a server-scoped ban and submits a single text appeal', async () => {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async()=>{tree=renderer.create(<UserProvider><Probe /></UserProvider>);});
+    await act(async()=>notifyAccountBan('https://old.example.org'));
+    expect(tree.root.findAllByType(Probe)).toHaveLength(1);
+    mockGet.mockResolvedValueOnce({ban:{version:'v1',policy:'standard',status:'available',message:'Appeal available'}});
+    mockPost.mockReset().mockResolvedValueOnce({status:'pending',message:'Pending'});
+    await act(async()=>notifyAccountBan(mockServer));
+    expect(tree.root.findAllByType(Probe)).toHaveLength(0);
+    const submit=()=>tree.root.findAllByType(Button).find(b=>b.props.title==='Submit appeal');
+    expect(submit()!.props.disabled).toBe(true);
+    await act(async()=>tree.root.findByType(TextInput).props.onChangeText('The account was misidentified.'));
+    await act(async()=>submit()!.props.onPress());
+    expect(mockPost).toHaveBeenCalledWith('/api/ban-appeal',{version:'v1',statement:'The account was misidentified.'});
+    expect(submit()).toBeUndefined();
+    await act(async()=>tree.unmount());
+  });
+
+  it('shows a hold only for the active server and rechecks without losing the session', async () => {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<UserProvider><Probe /></UserProvider>);
+    });
+    await act(async () => notifySafetyReview('https://old.example.org', 'Review pending'));
+    expect(tree.root.findAllByType(Probe)).toHaveLength(1);
+    await act(async () => notifySafetyReview(mockServer, 'Review pending'));
+    expect(tree.root.findAllByType(Probe)).toHaveLength(0);
+    const check = tree.root.findAllByType(Button).find(button => button.props.title === 'Check status');
+    await act(async () => check!.props.onPress());
+    expect(tree.root.findAllByType(Probe)).toHaveLength(1);
+    expect(mockClearSession).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  });
+
+  it('creates a hosted age link only after the account holder chooses to continue', async () => {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<UserProvider><Probe /></UserProvider>);
+    });
+    mockGet.mockResolvedValueOnce({check:{canStart:true,message:'Review requested'}});
+    mockPost.mockReset().mockResolvedValueOnce({check:{canRefresh:true,message:'Pending'},url:'https://test.veriff.me/check'});
+    await act(async () => notifySafetyReview(mockServer, 'Review pending'));
+    const button = (title:string) => tree.root.findAllByType(Button).find(b => b.props.title === title);
+    expect(mockPost).not.toHaveBeenCalled();
+    await act(async () => button('Create my Veriff link')!.props.onPress());
+    expect(mockPost).toHaveBeenCalledWith('/api/age-verification/start',{continueToProvider:true});
+    expect(button('Open Veriff')).toBeDefined();
+    expect(button('Check result')).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
   it('restores a cookie session when AsyncStorage has no cached user', async () => {
     let tree: renderer.ReactTestRenderer;
 

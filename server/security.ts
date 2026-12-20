@@ -1,17 +1,115 @@
-import rateLimit from 'express-rate-limit';
-import type { Request, Response, NextFunction } from 'express';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { storage } from './storage';
+import { isNewAccount } from './newAccount';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 
-// Rate limiter for general API endpoints
-export const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 400, // Limit each IP to 400 requests per windowMs
-  message: 'Too many requests from this IP, please try again later.',
+/**
+ * How many times an account's limit one IP address may use in total.
+ * Signed-in limits are counted per account, because a café's Wi-Fi puts
+ * everyone behind one IP: per-IP limits let the whole café play about one duel
+ * a minute (5-user test, 2026-12-16). The per-IP backstop stops one person
+ * from multiplying their limit with many accounts.
+ */
+export const SHARED_NETWORK_FACTOR = 50;
+// One low-volume request per established account can use this separate,
+// finite pool on a carrier address. All subsequent requests share the usual
+// ceiling. Fresh signups, unknown ages and public traffic never qualify.
+export const CARRIER_FIRST_REQUESTS = 2000;
+
+/** The signed-in account when the session is known, otherwise the IP address. */
+export function accountOrIpKey(req: Request): string {
+  const id = (req as any).user?.id;
+  return id ? `user:${id}` : `ip:${ipKeyGenerator(req.ip ?? '')}`;
+}
+
+/**
+ * A limit of `max` per account (per IP when there is no session), plus a per-IP
+ * backstop of `max × SHARED_NETWORK_FACTOR`. Use it on routes after
+ * authenticateSession; on a route without a session both count per IP, so
+ * `max` applies as before.
+ */
+export function perAccountLimiter(opts: { windowMs: number; max: number; message: string; firstRequestPool?: boolean }): RequestHandler {
+  const common = { windowMs: opts.windowMs, message: opts.message, standardHeaders: true, legacyHeaders: false } as const;
+  const perAccount = rateLimit({ ...common, max: opts.max, keyGenerator: accountOrIpKey });
+  const perNetwork = rateLimit({ ...common, max: opts.max * SHARED_NETWORK_FACTOR });
+  const firstRequests = opts.firstRequestPool ? rateLimit({
+    ...common, max: CARRIER_FIRST_REQUESTS,
+    // If this pool fills early, try the normal network budget instead.
+    handler: (req, res, next) => {
+      res.removeHeader("Retry-After");
+      return perNetwork(req, res, next);
+    },
+  }) : null;
+  // One middleware (not an array) so route handlers keep their inferred types.
+  return (req, res, next) => {
+    // An already-throttled account should not exhaust everyone else's budget.
+    perAccount(req, res, (err?: unknown) => {
+      if (err) return next(err);
+      const { user, rateLimit: account } = req as Request & {
+        user?: { id: string; createdAt: Date }; rateLimit?: { used: number };
+      };
+      if (firstRequests && account?.used === 1 && user?.id &&
+          user.createdAt instanceof Date && Number.isFinite(user.createdAt.getTime()) && !isNewAccount(user)) {
+        return firstRequests(req, res, next);
+      }
+      return perNetwork(req, res, next);
+    });
+  };
+}
+
+// Separate short windows for the waiting page and costly authentication
+// requests. An overloaded landing page must not consume the login budget.
+const burstWindow = { windowMs: 60_000, standardHeaders: true, legacyHeaders: false } as const;
+export const landingLimiter = rateLimit({ ...burstWindow, max: 300 });
+export const loginBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+export const verificationBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+export const resetBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+
+// Bound the combined volume of authenticated question reveals and answers.
+// Answers also retain their existing per-account action limit.
+export const duelProofLimiter = rateLimit({
+  ...burstWindow, max: 60, keyGenerator: accountOrIpKey,
+  message: 'Too many duel requests, please slow down.',
+});
+export const duelProofNetworkLimiter = rateLimit({
+  ...burstWindow, max: 60 * SHARED_NETWORK_FACTOR,
+  message: 'Too many duel requests, please slow down.',
+});
+
+// General API endpoints: 400 per 15 minutes per account.
+export const apiLimiter = perAccountLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 400,
+  message: 'Too many requests, please try again later.',
+});
+
+export const DEFAULT_SIGNUP_LIMIT_PER_HOUR = 50;
+
+// Short-lived, path-scoped retry budget. No fingerprint or permanent ID.
+// Clients can discard cookies, so retain an independent network ceiling.
+const hour = 60 * 60 * 1000;
+export const signupClientLimiter = rateLimit({
+  windowMs: hour,
+  max: 5,
+  keyGenerator(req, res) {
+    const id = req.cookies?.signupBudget;
+    if (typeof id === "string" && /^[a-f0-9-]{36}$/.test(id)) {
+      res.locals.signupBudget = id;
+      return id;
+    }
+    const fresh = randomUUID();
+    res.locals.signupBudget = fresh;
+    res.cookie("signupBudget", fresh, {
+      httpOnly: true, secure: process.env.NODE_ENV === "production" || !!process.env.HTTPS_ENABLED,
+      sameSite: "strict", path: "/api/users/anonymous", maxAge: hour,
+    });
+    return fresh;
+  },
+  message: "Too many sign-up attempts. Please try again later.",
   standardHeaders: true,
   legacyHeaders: false,
 });
-
-export const DEFAULT_SIGNUP_LIMIT_PER_HOUR = 5;
 
 /**
  * Sign-up attempts allowed per hour from one address (SIGNUP_LIMIT_PER_HOUR).
@@ -45,57 +143,96 @@ function readSignupLimit(raw: string | undefined): number | null {
 // invite code), so the limit also slows invite-code guessing.
 export const createUserLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: signupLimitPerHour(), // per IP; default 5, see SIGNUP_LIMIT_PER_HOUR
+  max: signupLimitPerHour(), // per IP; default 50, see SIGNUP_LIMIT_PER_HOUR
   message: 'Too many accounts created from this IP, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
 });
 
 // Rate limiter for message sending
-export const messageLimiter = rateLimit({
-  windowMs: 1 * 60 * 1000, // 1 minute
-  max: 30, // Limit each IP to 30 messages per minute
+export const messageLimiter = perAccountLimiter({
+  firstRequestPool: true,
+  windowMs: 1 * 60 * 1000,
+  max: 30, // per account; see perAccountLimiter
   message: 'Too many messages sent, please slow down.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
 // Rate limiter for post creation
-export const postLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10, // Limit each IP to 10 posts per 15 minutes
+export const postLimiter = perAccountLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10, // per account; see perAccountLimiter
   message: 'Too many posts created, please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
+// Rate limiter for comments: one account should not be able to carpet the
+// feed with spam comments under the general 400/15min API budget.
+export const commentLimiter = perAccountLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20, // per account; see perAccountLimiter
+  message: 'Too many comments, please slow down.',
+});
+
+// Rate limiter for likes and unlikes together (each like can notify the author).
+export const likeLimiter = perAccountLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60, // per account; see perAccountLimiter
+  message: 'Too many likes, please slow down.',
+});
+
+/** A feed's `?limit=`: a whole number from 1 to 100; anything else means 100. */
+export function feedPageSize(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return 100;
+  return Math.min(Math.floor(n), 100);
+}
+
 // Rate limiter for reporting users
-export const reportLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 10, // Limit each IP to 10 reports per hour
+export const reportLimiter = perAccountLimiter({
+  firstRequestPool: true,
+  windowMs: 60 * 60 * 1000,
+  max: 10, // per account; see perAccountLimiter
   message: 'Too many reports submitted, please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
 // Rate limiter for sending friend requests
-export const friendRequestLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 30, // Limit each IP to 30 friend requests per hour
+export const friendRequestLimiter = perAccountLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 30, // per account; see perAccountLimiter
   message: 'Too many friend requests, please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
 // Rate limiter for rating submissions
-export const ratingLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 20, // Limit each IP to 20 ratings per hour
+export const ratingLimiter = perAccountLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 20, // per account; see perAccountLimiter
   message: 'Too many ratings submitted, please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
+// Apply small budgets per destination, including nonexistent accounts.
+// Use a process-local pseudonym instead of retaining email addresses.
+// A network backstop bounds requests spread across many destinations.
+const limitKey = randomBytes(32);
+function publicAuthLimit(max: number, windowMs: number, message: string): RequestHandler {
+  const common = { windowMs, message, standardHeaders: true, legacyHeaders: false };
+  const network = rateLimit({ ...common, max: max * 10 });
+  const target = rateLimit({
+    ...common, max,
+    keyGenerator(req) {
+      const email = req.body?.email;
+      if (typeof email !== "string" || !email.trim()) return `ip:${ipKeyGenerator(req.ip ?? "")}`;
+      return createHmac("sha256", limitKey).update(email.trim().toLowerCase()).digest("hex");
+    },
+  });
+  return (req, res, next) => {
+    network(req, res, (err?: unknown) => (err ? next(err) : target(req, res, next)));
+  };
+}
+
+export const userLoginLimit = publicAuthLimit(10, 15 * 60_000, "Too many login attempts. Please try again later.");
+export const userResetLimit = publicAuthLimit(3, hour, "Too many password reset attempts. Please try again later.");
+export const userMagicLinkLimit = publicAuthLimit(5, hour, "Too many magic link requests. Please try again later.");
+
+// Admin authentication retains its independent strict IP limits.
 // Stricter rate limiter for password reset requests (prevents email bombing)
 export const passwordResetLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
@@ -106,21 +243,10 @@ export const passwordResetLimiter = rateLimit({
 });
 
 // Rate limiter for email linking (prevents spam)
-export const linkEmailLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5, // Limit each user to 5 email link attempts per hour
+export const linkEmailLimiter = perAccountLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 5, // per account; see perAccountLimiter
   message: 'Too many email link attempts. Please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-// Rate limiter for magic link requests (prevents email bombing)
-export const magicLinkLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5, // Limit each IP to 5 magic link requests per hour
-  message: 'Too many magic link requests. Please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
 // Rate limiter for login attempts (prevents brute force)
@@ -133,12 +259,10 @@ export const loginLimiter = rateLimit({
 });
 
 // Rate limiter for duel actions (create/answer/rematch)
-export const duelLimiter = rateLimit({
+export const duelLimiter = perAccountLimiter({
   windowMs: 60 * 1000,
-  max: 30,
+  max: 30, // per account; see perAccountLimiter
   message: 'Too many duel requests, please slow down.',
-  standardHeaders: true,
-  legacyHeaders: false,
 });
 
 // Rate limiter for invite code validation (prevents brute-force enumeration)
@@ -201,18 +325,26 @@ export function validateUsername(username: string): boolean {
   return usernameRegex.test(username);
 }
 
+const TAG_START = /<(?=\s*[a-zA-Z/!?])/;
+const TAG_START_GLOBAL = new RegExp(TAG_START.source, "g");
+
 export function sanitizeText(text: string, maxLength: number = 1000): string {
   // Defense-in-depth for stored plain-text fields (messages, posts, bios). The
   // primary XSS protection is that the client renders this content as plain text
   // (no dangerouslySetInnerHTML / raw-HTML markdown). We additionally strip:
-  //  - angle brackets, to prevent HTML injection if rendering ever changes
+  //  - a "<" that starts something tag-like ("<" + optional spaces + a letter,
+  //    "/", "!" or "?"), to prevent HTML injection if rendering ever changes.
+  //    Lone brackets stay: "<3", "x > 5" and "U1->U2" are ordinary text (every
+  //    < and > used to be deleted; 5-user test, 2026-12-16). Repeated until
+  //    stable, so removing one "<" cannot leave another tag behind ("<<b>").
   //  - C0 control characters (keeping tab/newline/CR), DEL, and the BOM, to block
   //    null-byte tricks and stray control characters.
   // NOTE: zero-width joiners (U+200C/U+200D) are deliberately PRESERVED -- they are
   // load-bearing in emoji sequences and Indic/Bengali conjuncts, so stripping them
   // would corrupt legitimate user text.
-  return text
-    .replace(/[<>]/g, "")
+  let out = text;
+  while (TAG_START.test(out)) out = out.replace(TAG_START_GLOBAL, "");
+  return out
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFEFF]/g, "")
     // Unicode bidi override/embedding/isolate controls (U+202A..U+202E, U+2066..U+2069):
     // trojan-source / display-spoofing vectors, never needed in this plain text, and NOT

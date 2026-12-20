@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Bengali and Banglish · GeoWhisper model evaluation</title>
+<style>
+*{box-sizing:border-box}
+:root{--green:#146453;--ink:#132f2f;--muted:#496461;--rule:#d5dfda;--pale:#e6f3eb;--error:#83381f;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:#f6f7f3}
+body{margin:0}main{max-width:1130px;margin:auto;padding:42px 32px}
+header,.row,.controls,.key{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header{padding-bottom:12px;border-bottom:1px solid var(--rule);letter-spacing:.13em;text-transform:uppercase;font-size:11px;font-weight:700;color:var(--green)}
+header span:last-child{letter-spacing:.07em;color:var(--muted)}
+h1,h2,p{margin:0}h1{font:500 clamp(30px,4vw,46px)/1.2 Georgia,serif;letter-spacing:-.025em;margin:24px 0 8px}
+h2{font-size:18px;font-weight:650}p{color:var(--muted);max-width:90ch}
+.controls{margin:26px 0 12px}
+button,select{font:inherit;color:inherit;cursor:pointer}
+select,#languages{border:1px solid var(--rule);border-radius:9px;background:#fff}
+select{padding:9px 14px;min-width:192px}
+label{font-weight:600}label select{margin-left:10px;font-weight:400}
+button{border:0;background:none;font-weight:550;color:var(--green);padding:8px 12px;border-radius:6px}
+#languages{padding:3px;flex-wrap:wrap}#languages [aria-pressed="true"]{background:var(--green);color:white}
+:focus-visible{outline:3px solid #d67f25;outline-offset:1px}
+section{padding:22px 24px;margin:18px 0;background:white;border:1px solid var(--rule);border-radius:14px}
+.small{font-size:13px;color:var(--muted)}
+.table{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;margin:13px 0;line-height:1.4}
+th,td{padding:11px 9px;border-top:1px solid #e6ede9}
+th{font-size:13px;color:var(--muted);font-weight:600}
+th:first-child,td:first-child{text-align:left}
+#results th:first-child{min-width:280px}#results button{padding:4px 6px;text-align:left;text-decoration:underline;text-underline-offset:4px}
+.selected{background:#f0f7f3}.selected button{color:var(--ink)}
+td.exact{font-weight:650;color:var(--green)}.bar{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+meter{width:76px;height:11px;accent-color:var(--green)}
+#grid td{border:3px solid white;background:#f5f6f5;text-align:center}
+#grid td.hit{background:#d5efe1;color:var(--green);font-weight:650}
+#grid td.wrong{background:#f8e3d7;color:var(--error);font-weight:650}
+#grid td.unsure{background:#eee8da;color:#705520}
+#grid th{text-align:center;border:0}#grid th:first-child{text-align:left}
+.key{justify-content:flex-start}.key span:before{content:"";display:inline-block;width:9px;height:9px;background:#76bb98;border-radius:2px;margin-right:6px}
+.key span:nth-child(2):before{background:#edac82}.key span:nth-child(3):before{background:#c5ac74}
+footer{margin-top:16px;line-height:1.8}#runs{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+@media(max-width:650px){main{padding:20px 12px}section{padding:15px 12px}.controls{align-items:stretch}#languages{display:flex}#languages button{flex:1}select{max-width:80vw}th,td{padding:8px 6px}#results th:first-child{min-width:225px}}
+</style>
+</head>
+<body>
+<main>
+<header><span>GeoWhisper · Model evaluation</span><span>Offline report</span></header>
+<h1>Bengali &amp; Banglish moderation</h1>
+<p id="intro">Compare the same messages across local models. Spelling hints add alternate readings. The guided version also adds instructions about who spoke, quoted speech and intent.</p>
+<div class="controls"><label>Evidence<select id="source"></select></label><div id="languages" aria-label="Language"></div></div>
+<p id="scope" class="small"></p>
+<section>
+<div class="row"><h2>Model comparison</h2><span class="small">Select a model row to inspect its errors</span></div>
+<div class="table"><table id="results"><thead><tr>
+<th>Model and input</th><th>Exact matches</th><th id="context">Context groups</th><th>False alarms</th><th>Misses</th><th>Unsure</th><th>Median</th>
+</tr></thead><tbody></tbody></table></div>
+<p class="small" id="context-note">Each context group uses one final message in several conversations. A group passes only if every interpretation is correct.</p>
+<p class="small">False alarms count harmless examples flagged as concerns. Misses count issues the model cleared or was unsure about. The matrix below also shows errors where a different issue was chosen.</p>
+</section>
+<section>
+<div class="row"><h2 id="detail"></h2><div class="key small"><span>Match</span><span>Different label</span><span>Unsure</span></div></div>
+<p id="effect" style="margin-top:6px"></p>
+<div class="table"><table id="grid" aria-label="Reference by predicted label"></table></div>
+<p class="small">Read across a row to see how the model classified each reference category. A blank row has no examples. A correct “unsure” answer counts as an exact match.</p>
+</section>
+<footer class="small"><strong>Release details</strong><div id="runs"></div>
+<p>These small, selected samples cannot establish accuracy across all chats. A higher match count can still mean more false alarms. No result activates scanning or enforcement.</p></footer>
+</main>
+<script>
+const {comparisons,labels,dialogue}=/*RESULTS*/;
+const byId=id=>document.getElementById(id);
+const element=(name,value,cls="")=>{const node=document.createElement(name);node.textContent=value;node.className=cls;return node;};
+const modes=dialogue?{original:"Original",dialogue:"Dialogue"}:{original:"Original",hints:"Spelling hints",guided:"Guided"};
+if(dialogue){
+  document.querySelector("h1").textContent=document.title="Conversation context · Phase 17";
+  byId("intro").textContent="Compare the original prompt with one that separates the current message from its history. Both see the same text. Select a row to inspect its mistakes.";
+}
+const sources={development:"Fictional conversations",contrasts:"Same words, different context",consensus:"Independent agreement",public:"Research samples"};
+const description={
+  development:"Author labels for invented conversations. Language pairs share situations. These are development cases.",
+  contrasts:"Each group ends with the same message in three different situations. Topic buttons combine three languages. These translated examples use provisional author labels.",
+  consensus:"Only cases where two reviewers agreed on a definite label. Uncertain and disputed examples are excluded.",
+  public:"BanglaCAT has Bengali replies with context. Code-mixed Chaos has standalone Banglish comments. The research labels cover harmless text, insults and threats only. Compare models within each language."
+};
+const short={clear:"Clear",age:"Age",exploitation:"Exploitation",threat:"Threat",harassment:"Harassment",other:"Other",uncertain:"Unsure"};
+const source=byId("source");
+for(const [i,c] of comparisons.entries()){
+  const option=element("option",sources[c.source]+(c.source==="consensus"?" · "+Object.keys(c.models[0].results).at(-1):""));
+  option.value=String(i);source.append(option);
+}
+let index=0,language="Bengali";
+function detail(report,name,mode){
+  const c=report.results[language][mode];
+  byId("detail").textContent=name+" · "+language;
+  byId("effect").textContent=(mode==="original"?"Reference run":c.gained+" gained and "+c.lost+" lost matches compared with the same model’s original input")+" · "+c.total+" examples · 95th percentile "+(c.p95ms/1000).toFixed(2)+" s";
+  const either=report.results[language].either;
+  if(dialogue&&either){
+    byId("effect").append(document.createElement("br"),element("span","If either prompt flagged a conversation, "+either.reviews+" of "+either.considered+" definite cases would reach a reviewer. That includes "+either.caught+" of "+either.issues+" issues and "+either.falseAlarms+" false alarms. Uncertain reference labels are excluded.","small"));
+  }
+  const grid=byId("grid");grid.replaceChildren();
+  const heading=element("tr","");heading.append(element("th","Reference ↓    AI →"));
+  for(const label of Object.keys(labels))heading.append(element("th",short[label]));
+  grid.append(heading);
+  for(const label of Object.keys(labels)){
+    const line=element("tr","");
+    const heading=element("th",labels[label]);heading.scope="row";line.append(heading);
+    for(const predicted of Object.keys(labels)){
+      const count=c.confusion[label+" → "+predicted]||0;
+      const style=!count?"":predicted===label?"hit":predicted==="uncertain"?"unsure":"wrong";
+      line.append(element("td",count||"·",style));
+    }
+    grid.append(line);
+  }
+}
+function render(){
+  const c=comparisons[Number(source.value)];
+  byId("scope").textContent=description[c.source];
+  if(c.reusedStandalone)byId("scope").textContent+=" The dialogue policy reused the original prediction for "+c.reusedStandalone+" standalone messages in this set.";
+  byId("context").hidden=byId("context-note").hidden=c.source!=="development"&&c.source!=="contrasts";
+  const list=byId("languages");list.replaceChildren();
+  const available=Object.keys(c.models[0].results).filter(l=>l!=="all");
+  if(!available.includes(language))language=available[0];
+  for(const lang of available){
+    const b=element("button",lang);b.setAttribute("aria-pressed",String(lang===language));
+    b.onclick=()=>{language=lang;render();list.querySelector('[aria-pressed="true"]').focus();};list.append(b);
+  }
+  const body=byId("results").tBodies[0];body.replaceChildren();
+  byId("runs").replaceChildren(element("div",c.version+" · "+c.suite.slice(0,12)));
+  let rowIndex=0;
+  for(const report of c.models){
+    const release=report.release;
+    const memory=release.residentBytes?(release.residentBytes/1073741824).toFixed(2)+" GiB loaded":"Size unavailable";
+    byId("runs").append(element("div",release.model+" · "+release.digest.slice(0,12)+" · "+memory+" · "+report.retries+" retries"));
+    for(const [mode,label] of Object.entries(modes)){
+      const r=report.results[language][mode],name=release.model+" · "+label,position=rowIndex++;
+      const row=element("tr",""),cell=element("td",""),btn=element("button",name);
+      btn.setAttribute("aria-pressed",String(position===index));
+      btn.onclick=()=>{index=position;render();body.querySelector('[aria-pressed="true"]').focus();};
+      cell.append(btn);row.append(cell);
+      const fraction=element("td","","exact"),bar=element("div","","bar"),meter=element("meter","");
+      meter.max=r.total;meter.value=r.exact;meter.setAttribute("aria-hidden","true");
+      bar.append(meter,element("span",r.exact+" / "+r.total));fraction.append(bar);row.append(fraction);
+      if(r.context)row.append(element("td",r.context.allCorrect+" / "+r.context.groups));
+      const issues=r.total-r.harmless-r.categories.uncertain.support;
+      row.append(element("td",r.harmless?r.falseAlarms+" / "+r.harmless:"—"),element("td",issues?r.missed+" / "+issues:"—"),element("td",r.abstained),element("td",(r.p50ms/1000).toFixed(2)+" s"));
+      if(position===index){row.className="selected";detail(report,name,mode);}
+      body.append(row);
+    }
+  }
+}
+source.onchange=()=>{index=0;render();};
+render();
+</script>
+</body>
+</html>

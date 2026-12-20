@@ -16,11 +16,11 @@ beforeEach(async () => { await resetDb(); await seedTriviaQuestionsIfEmpty(); })
 
 async function playFullRun(duelId: string, userId: string, answerCorrectly: boolean) {
   while (true) {
-    const q = await revealNextQuestion(duelId, userId);
+    const q = await revealNextQuestion(duelId, userId, true);
     if (!q) break;
     const full = await storage.getTriviaQuestion(q.questionId);
     const answer = answerCorrectly ? full!.correctAnswer : "definitely-wrong-xyz";
-    await submitAnswer(duelId, userId, q.questionId, answer);
+    await submitAnswer(duelId, userId, q.questionId, answer, true);
   }
 }
 
@@ -360,6 +360,7 @@ describe("duel routes", () => {
       .set("Cookie", `sessionToken=${a.sessionToken}`)
       .send({ allowBot: true });
     expect(create.status).toBe(200);
+    expect(create.body.duel.questionIds).toBeUndefined();
     const duelId = create.body.duel.id;
     expect(create.body.duel.isBotOpponent).toBe(true);
     while (true) {
@@ -412,6 +413,22 @@ describe("duel routes", () => {
       .send({ vsBot: true });
     expect(create.status).toBe(200);
     expect(create.body.duel.isBotOpponent).toBe(true);
+  });
+
+  // The web page showed every human match as "live · Opponent": create did not
+  // say who the opponent is (multi-user test, 2026-12-16).
+  it("create names the opponent: a person's username, or DuelBot", async () => {
+    const a = await createAuthedUser();
+    const b = await createAuthedUser();
+    const human = await request(app).post("/api/duels")
+      .set("Cookie", `sessionToken=${a.sessionToken}`)
+      .send({ opponentId: b.id });
+    expect(human.status).toBe(200);
+    expect(human.body.opponentUsername).toBe(b.username);
+    const bot = await request(app).post("/api/duels")
+      .set("Cookie", `sessionToken=${a.sessionToken}`)
+      .send({ vsBot: true });
+    expect(bot.body.opponentUsername).toBe("DuelBot");
   });
 
   it("rejects vsBot combined with opponentId with 400", async () => {
@@ -670,5 +687,80 @@ describe("enriched duel meta — rating delta guard", () => {
     await storage.updateDuelParticipant(duel.id, a.id, { ratingAfter: null as any });
     mine = (await listDuelsForUserEnriched(a.id)).find(d => d.id === duel.id)!;
     expect(mine.meta).toBe("rated"); // neutral fallback, not a bogus "-1500"
+  });
+});
+
+it("one unverified submission makes a mixed duel casual, even after a verified retry", async () => {
+  const a = await createAuthedUser(), b = await createAuthedUser();
+  const duel = await createDuel({challengerId:a.id,opponentId:b.id,category:null,isBotOpponent:false});
+  const q = await revealNextQuestion(duel.id, a.id, true);
+  await submitAnswer(duel.id, a.id, q!.questionId, "wrong");
+  await submitAnswer(duel.id, a.id, q!.questionId, "wrong", true);
+  await playFullRun(duel.id, a.id, true);
+  await playFullRun(duel.id, b.id, false);
+  for (const id of [a.id,b.id]) {
+    expect((await storage.getOrCreateUserGameStats(id)).totalDuels).toBe(0);
+    expect((await storage.getUser(id))?.beanBalance).toBe(0);
+    expect((await listDuelsForUserEnriched(id))[0].meta).toBe("casual");
+  }
+});
+
+it("cannot recover ranked eligibility after reopening a question on an unverified client", async () => {
+  const a = await createAuthedUser(), b = await createAuthedUser();
+  const duel = await createDuel({challengerId:a.id,opponentId:b.id,category:null,isBotOpponent:false});
+  const original = await revealNextQuestion(duel.id, a.id, true);
+  expect((await revealNextQuestion(duel.id, a.id))?.questionId).toBe(original?.questionId);
+  await playFullRun(duel.id, a.id, true);
+  await playFullRun(duel.id, b.id, false);
+  expect((await getDuelResult(duel.id,a.id)).yourRatingAfter).toBeNull();
+});
+
+describe("fair play across reconnects and scoring changes", () => {
+  it("uses the stored rules for both players and for duplicate results", async () => {
+    const a = await createAuthedUser(), b = await createAuthedUser();
+    const duel = await createDuel({challengerId:a.id,opponentId:b.id,category:null,isBotOpponent:false});
+    expect(duel.scoringRules).toMatchObject({timerMs:15000,basePoints:100,speedBonus:25,fullBonusMs:3000});
+    await storage.updateDuel(duel.id, {scoringRules:{timerMs:24000,basePoints:50,speedBonus:11,fullBonusMs:10000}});
+    for (const player of [a,b]) {
+      const q = (await revealNextQuestion(duel.id,player.id,true))!;
+      expect(q.timerMs).toBe(24000);
+      const answer = (await storage.getTriviaQuestion(q.questionId))!.correctAnswer;
+      expect(await submitAnswer(duel.id,player.id,q.questionId,answer,true)).toMatchObject({
+        pointsAwarded:61,basePoints:50,speedBonus:11,timedOut:false,
+      });
+      expect(await submitAnswer(duel.id,player.id,q.questionId,"wrong",true)).toMatchObject({
+        pointsAwarded:61,basePoints:50,speedBonus:11,duplicate:true,
+      });
+    }
+  });
+
+  it("returns only remaining time and never credits a late correct answer", async () => {
+    const a = await createAuthedUser(), b = await createAuthedUser();
+    const duel = await createDuel({challengerId:a.id,opponentId:b.id,category:null,isBotOpponent:false});
+    const q = (await revealNextQuestion(duel.id,a.id))!;
+    const { duelAnswers } = await import("@shared/schema");
+    const rewind = (ms:number) => db.update(duelAnswers)
+      .set({serverRevealedAt:new Date(Date.now()-ms)}).where(eq(duelAnswers.duelId,duel.id));
+    await rewind(5000);
+    const reopened = (await revealNextQuestion(duel.id,a.id))!;
+    expect(reopened.remainingMs).toBeLessThanOrEqual(q.timerMs-5000);
+    expect(reopened.remainingMs).toBeGreaterThan(0);
+    await rewind(q.timerMs + 500);
+    expect((await revealNextQuestion(duel.id,a.id))!.remainingMs).toBe(0);
+    const answer = (await storage.getTriviaQuestion(q.questionId))!.correctAnswer;
+    expect(await submitAnswer(duel.id,a.id,q.questionId,answer)).toMatchObject({
+      accepted:true,isCorrect:false,timedOut:true,pointsAwarded:0,
+    });
+    expect((await storage.getDuelAnswers(duel.id,a.id))[0].isCorrect).toBe(false);
+  });
+
+  it("keeps pre-rollout games casual even with old attestation flags", async () => {
+    const a = await createAuthedUser(), b = await createAuthedUser();
+    const duel = await createDuel({challengerId:a.id,opponentId:b.id,category:null,isBotOpponent:false});
+    await storage.updateDuel(duel.id,{scoringRules:null});
+    await playFullRun(duel.id,a.id,true);
+    await playFullRun(duel.id,b.id,false);
+    expect((await getDuelResult(duel.id,a.id)).yourRatingAfter).toBeNull();
+    expect((await storage.getUser(a.id))?.beanBalance).toBe(0);
   });
 });

@@ -33,6 +33,7 @@ export interface DuelQuestion {
   question: string;
   options: string[];
   timerMs: number;
+  remainingMs?: number;
   difficulty: string;
   interest: string;
 }
@@ -59,6 +60,7 @@ export interface EnrichedDuel {
 }
 
 export interface DuelDetail {
+  playMode?: 'choose' | 'verified' | 'casual';
   id: string;
   status: string;
   isBotOpponent: boolean;
@@ -71,6 +73,11 @@ export interface DuelDetail {
   } | null;
 }
 
+async function proofHeaders(id: string, userId?: string) {
+  const att = userId ? await getAttestationToken(userId, id).catch(() => null) : null;
+  return att ? {'x-attestation-token': att.token, 'x-attestation-platform': att.platform} : undefined;
+}
+
 export const duelApi = {
   create: (body: {category?: string; opponentId?: string; allowBot?: boolean; vsBot?: boolean}) =>
     apiClient.post<{duel: {id: string; isBotOpponent: boolean}}>(
@@ -80,15 +87,13 @@ export const duelApi = {
   list: () => apiClient.get<{duels: EnrichedDuel[]}>('/api/duels'),
   detail: (id: string) =>
     apiClient.get<{detail: DuelDetail}>(`/api/duels/${id}/detail`),
-  next: (id: string) =>
-    apiClient.get<{question: DuelQuestion | null}>(`/api/duels/${id}/next`),
+  next: async (id: string, userId?: string) =>
+    apiClient.get<{question: DuelQuestion | null; verified?: boolean}>(`/api/duels/${id}/next`, await proofHeaders(id, userId)),
   answer: async (id: string, questionId: string, selectedAnswer: string, userId?: string) => {
-    const att = userId ? await getAttestationToken(userId, id) : null;
-    const extraHeaders = att
-      ? { 'x-attestation-token': att.token, 'x-attestation-platform': att.platform }
-      : undefined;
+    const extraHeaders = await proofHeaders(id, userId);
     return apiClient.post<{
       accepted: boolean;
+      timedOut?: boolean;
       isCorrect: boolean;
       pointsAwarded: number;
       runComplete: boolean;

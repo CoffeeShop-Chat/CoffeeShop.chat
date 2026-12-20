@@ -20,6 +20,7 @@ export function clampEarn(rawCb: number, earnedWindowCb: number, capCb: number =
 }
 
 import { db } from "./db";
+import { sessionCache } from "./sessionCache";
 import { users, beanTransactions, BEAN_REASONS, BEAN_REF_TYPES } from "@shared/schema";
 import { eq, and, gt, sql } from "drizzle-orm";
 
@@ -51,6 +52,10 @@ export async function applyBeanDelta(tx: Tx, d: BeanDelta): Promise<{ applied: b
     .returning({ id: beanTransactions.id });
   if (inserted.length === 0) return { applied: false, balanceAfter: u.balance };
   await tx.update(users).set({ beanBalance: newBalance }).where(eq(users.id, d.userId));
+  // Runs inside the caller's transaction, so a request in that window may cache
+  // the old balance for up to the cache TTL; the ledger, not req.user, is
+  // authoritative for spends (row-locked above).
+  sessionCache.invalidateUser(d.userId);
   return { applied: true, balanceAfter: newBalance };
 }
 

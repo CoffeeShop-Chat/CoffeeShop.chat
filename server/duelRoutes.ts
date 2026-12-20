@@ -1,11 +1,12 @@
 import type { Express } from "express";
+import { contactPaused } from "./safetyReview";
 import { storage } from "./storage";
-import { getAttestationVerifier, attestationNonce, type AttestationPlatform } from "./attestation";
-import { createDuel, revealNextQuestion, submitAnswer, finalizeDuelIfReady, getDuelResult, listDuelsForUserEnriched, getDuelDetail, countDuelsAwaitingUser } from "./duelEngine";
+import { verifyDuelProof } from "./attestation";
+import { createDuel, revealNextQuestion, submitAnswer, finalizeDuelIfReady, getDuelResult, listDuelsForUserEnriched, getDuelDetail, countDuelsAwaitingUser, DuelOpponentUnavailableError, DuelRestrictedError } from "./duelEngine";
 import { findMatch } from "./duelMatchmaking";
 import { getDuelBotId, playBotTurn } from "./initializeDuelBot";
 import { createDuelRequestSchema, submitAnswerRequestSchema } from "@shared/schema";
-import { duelLimiter } from "./security";
+import { duelLimiter, duelProofLimiter, duelProofNetworkLimiter } from "./security";
 import { sendNotificationToUser } from "./notificationService";
 
 // A non-uuid :id would reach a parameterized query and throw a Postgres 22P02
@@ -84,13 +85,18 @@ export function registerDuelRoutes(
           }, { type: "message", priority: "high" });
         }
       }
-      res.json({ duel });
+      // Who the player faces, so the page can say so (it used to show every
+      // human match as "Opponent").
+      const opponent = resolvedOpponentId ? await storage.getUser(resolvedOpponentId) : undefined;
+      res.json({ duel: { ...duel, questionIds: undefined }, opponentUsername: opponent?.username ?? null });
     } catch (e: any) {
       // A thin question pool is a client-actionable condition (pick another
       // category), not a server fault — surface it as 400, not 500.
       if (typeof e?.message === "string" && /Not enough trivia questions/.test(e.message)) {
         return res.status(400).json({ message: e.message });
       }
+      if (e instanceof DuelOpponentUnavailableError) return res.status(404).json({ message: e.message });
+      if (e instanceof DuelRestrictedError) return res.status(403).json({ message: e.message });
       // Hitting the per-opponent open-duel cap is an anti-spam refusal → 429.
       if (typeof e?.message === "string" && /Too many pending duels/.test(e.message)) {
         return res.status(429).json({ message: e.message });
@@ -132,7 +138,7 @@ export function registerDuelRoutes(
     }
   });
 
-  app.get("/api/duels/:id/next", authenticateSession, async (req, res) => {
+  app.get("/api/duels/:id/next", authenticateSession, duelProofLimiter, duelProofNetworkLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
       if (!isUuid(req.params.id)) return res.status(404).json({ message: "Duel not found" });
@@ -141,15 +147,17 @@ export function registerDuelRoutes(
       if (duel.challengerId !== user.id && duel.opponentId !== user.id) {
         return res.status(403).json({ message: "Not your duel" });
       }
-      const q = await revealNextQuestion(req.params.id, user.id);
-      res.json({ question: q });
+      const verified = !duel.isBotOpponent && await verifyDuelProof(user.id, duel.id,
+        req.header("x-attestation-platform"), req.header("x-attestation-token"));
+      const q = await revealNextQuestion(duel.id, user.id, verified);
+      res.set("Cache-Control", "no-store").json({ question: q, verified });
     } catch (e: any) {
       console.error("GET /api/duels/:id/next failed", e?.message ?? e);
       res.status(500).json({ message: "Failed to get question" });
     }
   });
 
-  app.post("/api/duels/:id/answer", authenticateSession, csrfProtection, duelLimiter, async (req, res) => {
+  app.post("/api/duels/:id/answer", authenticateSession, csrfProtection, duelProofLimiter, duelProofNetworkLimiter, duelLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
       if (!isUuid(req.params.id)) return res.status(404).json({ message: "Duel not found" });
@@ -160,24 +168,16 @@ export function registerDuelRoutes(
       if (duel.challengerId !== user.id && duel.opponentId !== user.id) {
         return res.status(403).json({ message: "Not your duel" });
       }
-      // Record attestation for earning (mobile app sends a device-attestation token
-      // bound to this user+duel via the Play Integrity nonce).
-      const attToken = req.header("x-attestation-token");
-      const attPlatform = req.header("x-attestation-platform") as AttestationPlatform | undefined;
-      if (attToken && attPlatform) {
-        const nonce = attestationNonce(user.id, req.params.id);
-        if (await getAttestationVerifier().verify(attToken, attPlatform, user.id, nonce)) {
-          await storage.markParticipantAttested(req.params.id, user.id);
-        }
-      }
-      const result = await submitAnswer(req.params.id, user.id, parsed.data.questionId, parsed.data.selectedAnswer);
-      if (result.runComplete) {
+      const verified = !duel.isBotOpponent && await verifyDuelProof(user.id, duel.id,
+        req.header("x-attestation-platform"), req.header("x-attestation-token"));
+      const result = await submitAnswer(duel.id, user.id, parsed.data.questionId, parsed.data.selectedAnswer, verified);
+      if (result.accepted && !result.duplicate && result.runComplete) {
         const fresh = await storage.getDuel(req.params.id);
         if (fresh?.status === "completed") {
-          [fresh.challengerId, fresh.opponentId].forEach(uid => {
-            if (uid) sendToUser(uid, { type: "duelComplete", duelId: fresh.id, winnerId: fresh.winnerId });
-          });
-        } else if (fresh?.opponentId && !fresh.isBotOpponent) {
+          for (const uid of [fresh.challengerId, fresh.opponentId]) {
+            if (uid && !(await contactPaused(uid))) sendToUser(uid, { type: "duelComplete", duelId: fresh.id, winnerId: fresh.winnerId });
+          }
+        } else if (fresh?.opponentId && fresh.opponentId !== user.id && !fresh.isBotOpponent && !(await contactPaused(fresh.opponentId))) {
           const live = sendToUser(fresh.opponentId, { type: "duelChallenge", duelId: fresh.id, from: user.username });
           if (!live) {
             await sendNotificationToUser(fresh.opponentId, {
@@ -211,8 +211,13 @@ export function registerDuelRoutes(
       if (prev.isBotOpponent && opponentId) {
         kickBotTurn(duel.id, opponentId);
       }
-      res.json({ duel });
+      res.json({ duel: { ...duel, questionIds: undefined } });
     } catch (e: any) {
+      if (e instanceof DuelOpponentUnavailableError) return res.status(404).json({ message: e.message });
+      if (e instanceof DuelRestrictedError) return res.status(403).json({ message: e.message });
+      if (typeof e?.message === "string" && /Too many pending duels/.test(e.message)) {
+        return res.status(429).json({ message: e.message });
+      }
       console.error("POST /api/duels/:id/rematch failed", e?.message ?? e);
       res.status(500).json({ message: "Failed to rematch" });
     }

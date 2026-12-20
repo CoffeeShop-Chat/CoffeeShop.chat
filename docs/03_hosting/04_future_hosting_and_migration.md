@@ -37,7 +37,7 @@ The application has no platform-specific code. (Historical Replit env-var auto-i
 
 When migrating, ensure the new environment replicates these runtime conditions:
 
-- [ ] Node.js 20.x installed.
+- [ ] Node.js 24.x installed.
 - [ ] All required environment variables set: `DATABASE_URL`, `NODE_ENV=production`, `ALLOWED_ORIGINS`, `TRUST_PROXY`. (There is no `SESSION_SECRET` — auth uses custom session tokens.)
 - [ ] `ALLOWED_ORIGINS` updated to include the new domain(s).
 - [ ] `DISABLE_HTTPS_REDIRECT` evaluated — if the new reverse proxy already redirects HTTP to HTTPS, set this to `true` to avoid a double redirect.

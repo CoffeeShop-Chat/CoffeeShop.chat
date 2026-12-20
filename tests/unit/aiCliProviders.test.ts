@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makeClaudeProvider, makeCodexProvider, type CliRunner } from "../../server/ai/cliProviders";
+import { makeClaudeProvider, makeCodexProvider, DIFFICULTY_AUDIENCE, type CliRunner } from "../../server/ai/cliProviders";
 
 function fakeRunner(outputs: string[]): CliRunner {
   let i = 0;
@@ -7,6 +7,28 @@ function fakeRunner(outputs: string[]): CliRunner {
 }
 const candidates = JSON.stringify([{ interest: "Gaming", difficulty: "easy", question: "Who makes Mario?", correctAnswer: "Nintendo", wrongAnswers: ["Sony","Sega","Microsoft"] }]);
 const verdict = JSON.stringify([{ approve: true, confidence: 0.9, issues: [] }]);
+
+function recordingRunner(output: string, prompts: string[]): CliRunner {
+  return async (prompt) => { prompts.push(prompt); return output; };
+}
+
+describe("prompts say who each difficulty is for (QC 2026-12-11/16)", () => {
+  it("generation states the audience and forbids joke wrong answers", async () => {
+    const prompts: string[] = [];
+    await makeClaudeProvider(recordingRunner(candidates, prompts)).generate({ interest: "Philosophy", difficulty: "medium", count: 5 });
+    expect(prompts[0]).toContain(DIFFICULTY_AUDIENCE.medium);
+    expect(prompts[0]).toMatch(/never silly or joke options/);
+  });
+  it("the checker judges difficulty against the same audience", async () => {
+    const prompts: string[] = [];
+    await makeClaudeProvider(recordingRunner(verdict, prompts)).verify({ interest: "Philosophy", difficulty: "hard", question: "q", correctAnswer: "a", wrongAnswers: ["b", "c", "d"] });
+    expect(prompts[0]).toContain(DIFFICULTY_AUDIENCE.hard);
+  });
+  it("has an audience for every difficulty, and none of them is a specialist", () => {
+    expect(Object.keys(DIFFICULTY_AUDIENCE).sort()).toEqual(["easy", "hard", "medium"]);
+    for (const text of Object.values(DIFFICULTY_AUDIENCE)) expect(text).toMatch(/not .*special/i);
+  });
+});
 
 describe("CLI providers", () => {
   it("claude provider generates from CLI stdout (parsing .result envelope)", async () => {

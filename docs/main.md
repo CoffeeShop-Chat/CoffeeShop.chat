@@ -66,11 +66,17 @@ This documentation is written as docs-as-code. Keep it versioned with the reposi
 - [03 Monitoring and Logging](./05_operations/03_monitoring_and_logging.md)
 - [04 Incident Response](./05_operations/04_incident_response.md)
 - [05 Bot Operations](./05_operations/05_bot_operations.md)
+- [07 Load Test 2026-12-16](./05_operations/07_load_test_2026-12-16.md)
+- [08 Launch capacity and signup controls](./05_operations/08_launch_capacity.md)
 
 ### 06 Analytics
 
 - [01 Product and Usage Analytics](./06_analytics/01_product_and_usage_analytics.md)
 - [02 Technical and Operational Metrics](./06_analytics/02_technical_and_operational_metrics.md)
+- [03 Comparing a Local Model with Moderator Decisions](./06_analytics/03_moderation_observation.md)
+- [04 Independent Bengali and Banglish Moderation Review](./06_analytics/04_independent_moderation_review.md)
+- [05 Context Review Pilot for Direct Messages](./06_analytics/05_moderation_pilot.md)
+- [06 Bengali and Banglish Context Evaluation](./06_analytics/06_bangla_evaluation.md)
 
 ### 07 Business Process
 
@@ -84,6 +90,8 @@ This documentation is written as docs-as-code. Keep it versioned with the reposi
 - [03 Authentication and Authorization](./08_security/03_authentication_and_authorization.md)
 - [04 Privacy and GDPR](./08_security/04_privacy_and_gdpr.md)
 - [05 Content Moderation](./08_security/05_content_moderation.md)
+- [06 Moderation Readiness](./08_security/06_moderation_readiness.md)
+- [07 Fair Play and Contact Safety](./08_security/07_fair_play_and_contact_safety.md)
 
 ### 09 Troubleshooting
 

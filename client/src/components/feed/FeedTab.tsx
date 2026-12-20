@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,6 @@ import { useUser } from '@/contexts/UserContext';
 import { useToast } from '@/hooks/use-toast';
 import { UserActionDialog } from '@/components/ui/user-action-dialog';
 import { PostReportDialog } from './PostReportDialog';
-import { trackFeedPostCreated, trackFeedPostViewed } from '@/lib/analytics';
 import { FeedList } from './FeedList';
 import type { PostWithAuthor } from '@shared/schema';
 
@@ -34,7 +33,7 @@ export function FeedTab() {
   const canPost = newPost.trim().length > 0 && wordCount <= 20 && !!csrfToken;
 
   // Fetch posts
-  const { data: posts = [], isLoading } = useQuery({
+  const { data: posts = [], isLoading, error: feedError } = useQuery({
     queryKey: ['/api/posts', feedMode],
     queryFn: async () => {
       const endpoint = feedMode === 'local' ? '/api/posts/local' : '/api/posts/global';
@@ -42,7 +41,7 @@ export function FeedTab() {
       return response.json() as Promise<PostWithAuthor[]>;
     },
     enabled: authReady && !!user,
-    refetchInterval: 20000, // Refresh every 20 seconds
+    refetchInterval: 45000, // Every 45 s (was 20 s; load test 2026-12-16)
   });
 
   // Create post mutation
@@ -51,19 +50,12 @@ export function FeedTab() {
       const response = await apiRequest('POST', '/api/posts', { content });
       return response.json();
     },
-    onSuccess: (data) => {
-      const content = newPost.trim();
+    onSuccess: () => {
       setNewPost('');
       queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
       toast({
         title: "posted",
         description: "Your note is on the board."
-      });
-
-      // Track feed post creation
-      trackFeedPostCreated({
-        post_id: data?.id,
-        content_length: content.length,
       });
     },
     onError: (error) => {
@@ -138,16 +130,6 @@ export function FeedTab() {
     }
   };
 
-  // Track when posts are viewed
-  useEffect(() => {
-    if (posts.length > 0) {
-      // Track viewing the first post in the feed as a proxy for feed engagement
-      trackFeedPostViewed({
-        post_type: feedMode,
-      });
-    }
-  }, [posts.length, feedMode]);
-
   if (!user) return null;
 
   const overWordLimit = wordCount > 20;
@@ -158,7 +140,7 @@ export function FeedTab() {
       <div className="flex items-baseline justify-between">
         <div>
           <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
-            —— {feedMode} · today ——
+            —— {feedMode} · latest ——
           </div>
           <h2 className="mt-1 font-display text-3xl leading-none">Brewing nearby</h2>
         </div>
@@ -210,7 +192,9 @@ export function FeedTab() {
       </div>
 
       {/* Posts List */}
-      <FeedList
+      {feedError ? (
+        <p role="status" className="rounded-xl border p-4 text-sm">{feedError.message}</p>
+      ) : <FeedList
         posts={posts}
         isLoading={isLoading}
         feedMode={feedMode}
@@ -219,7 +203,7 @@ export function FeedTab() {
         onUserClick={(userId, username) => setSelectedUser({ id: userId, username })}
         onIgnoreUser={handleIgnoreUser}
         onReportPost={handleReportPost}
-      />
+      />}
 
       {/* User Action Dialog */}
       {selectedUser && (

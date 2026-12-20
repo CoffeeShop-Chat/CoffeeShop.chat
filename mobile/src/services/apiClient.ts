@@ -1,3 +1,4 @@
+import {notifySafetyReview, notifyAccountBan} from './safetyReview';
 import CookieManager from '@react-native-cookies/cookies';
 import * as Keychain from 'react-native-keychain';
 import {Platform} from 'react-native';
@@ -88,6 +89,7 @@ class ApiClient {
     try {
       const cookies = await CookieManager.get(server);
       const cookieString = Object.entries(cookies)
+        .filter(([name]) => name !== 'signupBudget' || server.endsWith('/api/users/anonymous'))
         .map(([name, cookie]) => `${name}=${cookie.value}`)
         .join('; ');
       return cookieString;
@@ -106,10 +108,16 @@ class ApiClient {
       if (setCookieHeader) {
         // Parse Set-Cookie header and store cookies
         // Note: This is simplified - real implementation might need cookie parsing library
-        const cookies = setCookieHeader.split(',');
+        // An Expires date contains a comma. Split only at another cookie name.
+        const cookies = setCookieHeader.split(/,(?=\s*[^;,=\s]+=)/);
         for (const cookie of cookies) {
           const [nameValue] = cookie.split(';');
           const [name, value] = nameValue.split('=');
+          if (name.trim() === 'signupBudget') {
+            // Preserve the server's one-hour expiry and signup-only path.
+            await CookieManager.setFromResponse(server, cookie.trim());
+            continue;
+          }
           if (name && value) {
             await CookieManager.set(server, {
               name: name.trim(),
@@ -152,7 +160,9 @@ class ApiClient {
     }
 
     // CRITICAL: Manually add Cookie header (React Native doesn't do this automatically!)
-    const cookieString = await this.getCookieHeader(server);
+    const cookieString = await this.getCookieHeader(
+      endpoint === '/api/users/anonymous' ? url : server,
+    );
     if (cookieString) {
       headers['Cookie'] = cookieString;
     }
@@ -218,6 +228,12 @@ class ApiClient {
         let errorMessage = text;
         try {
           const parsed = JSON.parse(text);
+          if (response.status === 403 && parsed.code === 'ACCOUNT_BANNED') {
+            notifyAccountBan(server);
+          }
+          if (response.status === 403 && parsed.code === 'SAFETY_REVIEW' && (parsed.reviewSession === true || !endpoint.startsWith('/api/auth/'))) {
+            notifySafetyReview(server, parsed.message);
+          }
           if (parsed.message) {
             errorMessage = parsed.message;
           }

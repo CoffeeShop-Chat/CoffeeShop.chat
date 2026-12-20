@@ -14,6 +14,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
 import type { PostWithAuthor, User, PostCommentWithAuthor } from '@shared/schema';
 import type { UseMutationResult } from '@tanstack/react-query';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 interface PostItemProps {
   post: PostWithAuthor;
@@ -26,6 +36,7 @@ interface PostItemProps {
 
 export function PostItem({ post, currentUser, deletePostMutation, onUserClick, onIgnoreUser, onReportPost }: PostItemProps) {
   const [showComments, setShowComments] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const queryClient = useQueryClient();
 
   const formatTimeAgo = (date: Date) => {
@@ -56,6 +67,8 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
+      // The post's reply count comes from the feed query; refresh it too.
+      queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
     },
   });
 
@@ -66,6 +79,8 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
+      // The post's reply count comes from the feed query; refresh it too.
+      queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
     },
   });
 
@@ -123,7 +138,7 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
             )}
             {post.author.id === currentUser?.id && (
               <DropdownMenuItem
-                onClick={() => deletePostMutation.mutate(post.id)}
+                onClick={() => setConfirmDelete(true)}
                 disabled={deletePostMutation.isPending}
                 className="text-destructive focus:text-destructive"
                 data-testid={`menu-delete-post-${post.id}`}
@@ -135,6 +150,24 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this post?</AlertDialogTitle>
+            <AlertDialogDescription>It and its replies are removed for everyone. This can't be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => deletePostMutation.mutate(post.id)}
+              data-testid={`confirm-delete-post-${post.id}`}
+            >
+              Delete post
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <p className="whitespace-pre-wrap break-words text-[15.5px] leading-relaxed text-foreground" data-testid={`text-post-content-${post.id}`}>{post.content}</p>
 
       {/* Comments Section */}

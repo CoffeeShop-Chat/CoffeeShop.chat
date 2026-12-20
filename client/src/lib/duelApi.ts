@@ -2,7 +2,7 @@ import { apiRequest } from "./queryClient";
 
 export interface DuelQuestion {
   index: number; total: number; questionId: string;
-  question: string; options: string[]; timerMs: number;
+  question: string; options: string[]; timerMs: number; remainingMs?: number;
   difficulty: string; interest: string;
 }
 export interface MyStats {
@@ -44,6 +44,7 @@ export interface EnrichedDuel {
   uiStatus: "your-turn" | "waiting" | "won" | "lost" | "draw" | "expired";
   meta: string;
   createdAt: string | null;
+  expiresAt: string | null;
 }
 
 export interface DuelDetail {
@@ -60,13 +61,15 @@ async function json<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 export const duelApi = {
-  create: (body: { category?: string; opponentId?: string; allowBot?: boolean }) =>
-    json<{ duel: { id: string; isBotOpponent: boolean } }>("POST", "/api/duels", body),
+  // allowBot only PERMITS the DuelBot when no person is found; vsBot forces it
+  // (practice: no matchmaking, no rating change).
+  create: (body: { category?: string; opponentId?: string; allowBot?: boolean; vsBot?: boolean }) =>
+    json<{ duel: { id: string; isBotOpponent: boolean; expiresAt?: string | null }; opponentUsername: string | null }>("POST", "/api/duels", body),
   list: () => json<{ duels: EnrichedDuel[] }>("GET", "/api/duels"),
   detail: (id: string) => json<{ detail: DuelDetail }>("GET", `/api/duels/${id}/detail`),
   next: (id: string) => json<{ question: DuelQuestion | null }>("GET", `/api/duels/${id}/next`),
   answer: (id: string, questionId: string, selectedAnswer: string) =>
-    json<{ accepted: boolean; isCorrect: boolean; pointsAwarded: number; runComplete: boolean; basePoints: number; speedBonus: number; secondsLeft: number; correctAnswer: string }>("POST", `/api/duels/${id}/answer`, { questionId, selectedAnswer }),
+    json<{ accepted: boolean; timedOut?: boolean; isCorrect: boolean; pointsAwarded: number; runComplete: boolean; basePoints: number; speedBonus: number; secondsLeft: number; correctAnswer: string }>("POST", `/api/duels/${id}/answer`, { questionId, selectedAnswer }),
   rematch: (id: string) => json<{ duel: { id: string } }>("POST", `/api/duels/${id}/rematch`),
   result: (id: string) => json<{ result: DuelResult }>("GET", `/api/duels/${id}/result`),
   stats: () => json<{ stats: MyStats }>("GET", "/api/me/stats"),

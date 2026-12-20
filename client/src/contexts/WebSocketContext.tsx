@@ -7,12 +7,13 @@ import {
   showBrowserNotification 
 } from '@/lib/notificationSound';
 import { queryClient } from '@/lib/queryClient';
+import { reconnectDelayMs } from '@/lib/reconnectBackoff';
 
 interface WebSocketContextType {
   socket: WebSocket | null;
   isConnected: boolean;
   connectionStatus: 'connected' | 'disconnected' | 'reconnecting' | 'failed';
-  sendMessage: (receiverId: string, content: string) => void;
+  sendMessage: (receiverId: string, content: string, clientId?: string) => void;
   onMessage: (callback: (message: Message & { sender: User }) => void) => () => void;
   onMessageSent: (callback: (message: Message) => void) => () => void;
   sendSignal: (payload: Record<string, unknown>) => void;
@@ -25,7 +26,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'reconnecting' | 'failed'>('disconnected');
-  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  // A ref, not state: changing it must never re-run the connect effect.
+  // As state it did — each failed attempt reconnected at once (skipping the
+  // backoff), and a successful one closed its own healthy socket (2026-12-16).
+  const reconnectAttemptRef = useRef(0);
   const { user } = useUser();
   const [messageHandlers, setMessageHandlers] = useState<Set<(message: any) => void>>(new Set());
   const [messageSentHandlers, setMessageSentHandlers] = useState<Set<(message: any) => void>>(new Set());
@@ -54,16 +58,13 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     signalHandlersRef.current = signalHandlers;
   }, [signalHandlers]);
 
-  // Reconnection constants
-  const maxReconnectAttempts = 10;
+  // No give-up limit: the backoff caps at 60 s, so a long outage costs one
+  // attempt a minute, and the page recovers by itself when the server is back.
   const maxMissedHeartbeats = 3;
 
-  // Calculate exponential backoff with jitter
-  const calculateBackoff = useCallback((attempt: number): number => {
-    const baseDelay = Math.min(1000 * Math.pow(2, attempt), 60000); // Max 60s
-    const jitter = baseDelay * 0.25 * (Math.random() - 0.5); // ±25%
-    return Math.max(100, baseDelay + jitter);
-  }, []);
+  // Exponential backoff with wide jitter, so a server restart is not followed
+  // by every browser reconnecting in the same second (see reconnectBackoff.ts).
+  const calculateBackoff = useCallback((attempt: number): number => reconnectDelayMs(attempt), []);
 
   // Cleanup timers and intervals
   const cleanup = useCallback(() => {
@@ -125,7 +126,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         console.log('WebSocket connected (cookie-based auth)');
         setIsConnected(true);
         setConnectionStatus('connected');
-        setReconnectAttempt(0); // Reset reconnect attempts on successful connection
+        reconnectAttemptRef.current = 0; // Reset reconnect attempts on successful connection
 
         // Start heartbeat monitoring
         startHeartbeat(ws);
@@ -137,6 +138,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         try {
           const data = JSON.parse(event.data);
 
+          if (data.type === "error" && data.code === "SAFETY_REVIEW") {
+            window.dispatchEvent(new Event("account-safety-review"));
+          }
           // Handle pong - reset missed heartbeats
           if (data.type === 'pong') {
             missedHeartbeats.current = 0;
@@ -146,7 +150,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           if (data.type === 'authenticated') {
             console.log('WebSocket authenticated');
           } else if (data.type === 'newMessage') {
-            console.log('WebSocket received newMessage:', data.message);
             console.log('Number of message handlers:', messageHandlersRef.current.size);
 
             // Get notification settings
@@ -174,9 +177,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
             messageHandlersRef.current.forEach(handler => handler(data.message));
           } else if (data.type === 'messageSent') {
-            console.log('WebSocket received messageSent:', data.message);
             messageSentHandlersRef.current.forEach(handler => handler(data.message));
-          } else if (typeof data.type === "string" && data.type.startsWith("voiceNote")) {
+          } else if ((data.type === "error" && data.clientId) || (typeof data.type === "string" && data.type.startsWith("voiceNote"))) {
             signalHandlersRef.current.forEach((handler) => handler(data));
           } else if (data.type === 'duelChallenge' || data.type === 'duelComplete') {
             // Real-time duel updates: refresh the Duels list + the tab's pending
@@ -212,31 +214,52 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         console.log('WebSocket closed', event.code, event.reason);
         setIsConnected(false);
         cleanup();
-
-        // Attempt reconnection
-        if (reconnectAttempt < maxReconnectAttempts) {
-          const delay = calculateBackoff(reconnectAttempt);
-          console.log(`Reconnecting in ${Math.round(delay)}ms (attempt ${reconnectAttempt + 1}/${maxReconnectAttempts})`);
-
-          setConnectionStatus('reconnecting');
-          setReconnectAttempt(prev => prev + 1);
-
-          reconnectTimeoutRef.current = setTimeout(() => {
-            if (!isCleaningUp) {
-              connect();
-            }
-          }, delay);
-        } else {
-          console.error('Max reconnection attempts reached');
-          setConnectionStatus('failed');
+        if (event.code === 1008 && event.reason === "Account banned") {
+          window.dispatchEvent(new Event("account-banned"));
+          setConnectionStatus("failed");
+          return;
         }
+        if (event.code === 1008 && event.reason === "Safety review") {
+          setConnectionStatus('failed');
+          return;
+        }
+
+        scheduleReconnect();
       };
     };
+
+    const scheduleReconnect = () => {
+      if (isCleaningUp) return;
+      const attempt = reconnectAttemptRef.current;
+      const delay = calculateBackoff(attempt);
+      console.log(`Reconnecting in ${Math.round(delay)}ms (attempt ${attempt + 1})`);
+      setConnectionStatus('reconnecting');
+      reconnectAttemptRef.current = attempt + 1;
+      reconnectTimeoutRef.current = setTimeout(() => {
+        reconnectTimeoutRef.current = undefined;
+        if (!isCleaningUp) connect();
+      }, delay);
+    };
+
+    // Back online, or back to this tab, while waiting to retry: try now.
+    const retryNow = () => {
+      if (isCleaningUp || !reconnectTimeoutRef.current) return;
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = undefined;
+      connect();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') retryNow();
+    };
+    window.addEventListener('online', retryNow);
+    document.addEventListener('visibilitychange', onVisible);
 
     connect();
 
     return () => {
       isCleaningUp = true;
+      window.removeEventListener('online', retryNow);
+      document.removeEventListener('visibilitychange', onVisible);
       cleanup();
       if (wsRef.current) {
         wsRef.current.close();
@@ -244,9 +267,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       }
       setSocket(null);
     };
-  }, [user, reconnectAttempt, calculateBackoff, startHeartbeat, cleanup]);
+  }, [user, calculateBackoff, startHeartbeat, cleanup]);
 
-  const sendMessage = useCallback((receiverId: string, content: string) => {
+  const sendMessage = useCallback((receiverId: string, content: string, clientId?: string) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       console.error('WebSocket not connected');
       return;
@@ -255,6 +278,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     // No token needed - WebSocket is already authenticated via cookie
     socket.send(JSON.stringify({
       type: 'sendMessage',
+      clientId,
       receiverId,
       content
     }));

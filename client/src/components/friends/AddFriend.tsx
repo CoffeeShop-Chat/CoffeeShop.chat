@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, X } from "lucide-react";
+import { Check, UserPlus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Stamp, PrimaryButton, GhostButton } from "@/components/beans/atoms";
@@ -96,7 +96,7 @@ export function AddFriend({ userId, size = "default" }: AddFriendProps) {
           disabled={busy}
           onClick={() => send.mutate()}
         >
-          <Check size={13} /> Add friend
+          <UserPlus size={13} /> Add friend
         </GhostButton>
       );
 

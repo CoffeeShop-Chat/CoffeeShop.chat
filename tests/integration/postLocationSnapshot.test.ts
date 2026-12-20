@@ -6,6 +6,14 @@ import { resetDb, db } from "../helpers/testDb";
 import { users, posts } from "@shared/schema";
 import { createAuthedUser, cookie, type TestUser } from "../helpers/auth";
 import { eq } from "drizzle-orm";
+import { sessionCache } from "../../server/sessionCache";
+
+/** Write a user row directly, then drop it from the session cache (a raw write bypasses storage). */
+async function setUser(id: string, values: Partial<typeof users.$inferInsert>) {
+  await db.update(users).set(values).where(eq(users.id, id));
+  sessionCache.invalidateUser(id);
+}
+
 
 let app: Express;
 beforeAll(async () => { ({ app } = await createApp()); });
@@ -24,7 +32,7 @@ const CALIFORNIA = { latitude: 36.7783, longitude: -119.4179 };
 describe("post creation snapshots the author's locale", () => {
   it("a city user's post carries their city/country", async () => {
     const me = await createAuthedUser({ username: "snap_city" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, me.id));
+    await setUser(me.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     const res = await request(app).post("/api/posts")
       .set("Cookie", cookie(me)).set("x-csrf-token", await csrf(me))
       .send({ content: "hello dhaka" });
@@ -37,7 +45,7 @@ describe("post creation snapshots the author's locale", () => {
 
   it("an Anywhere user's post carries no location at all", async () => {
     const me = await createAuthedUser({ username: "snap_none" });
-    await db.update(users).set({ city: null, country: null, latitude: null, longitude: null }).where(eq(users.id, me.id));
+    await setUser(me.id, { city: null, country: null, latitude: null, longitude: null });
     await request(app).post("/api/posts")
       .set("Cookie", cookie(me)).set("x-csrf-token", await csrf(me))
       .send({ content: "hello world" }).expect(200);
@@ -50,7 +58,7 @@ describe("post creation snapshots the author's locale", () => {
 describe("feeds route on the post's snapshot, not the author's live account", () => {
   it("a city post stays in that city's feed after the author moves away", async () => {
     const author = await createAuthedUser({ username: "snap_mover" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, author.id));
+    await setUser(author.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     await request(app).post("/api/posts")
       .set("Cookie", cookie(author)).set("x-csrf-token", await csrf(author))
       .send({ content: "made in dhaka" }).expect(200);
@@ -60,9 +68,9 @@ describe("feeds route on the post's snapshot, not the author's live account", ()
       { city: "Chittagong", country: "Bangladesh" },
       { city: null, country: null, latitude: null, longitude: null },
     ]) {
-      await db.update(users).set(move as any).where(eq(users.id, author.id));
+      await setUser(author.id, move as any);
       const viewer = await createAuthedUser({ username: `snap_dhk_${move.city ?? "none"}` });
-      await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, viewer.id));
+      await setUser(viewer.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
       const feed = await request(app).get("/api/posts/local").set("Cookie", cookie(viewer)).expect(200);
       expect(feed.body.map((p: any) => p.content)).toContain("made in dhaka");
     }
@@ -70,14 +78,14 @@ describe("feeds route on the post's snapshot, not the author's live account", ()
 
   it("a located (GPS) post stays in local feeds after the author goes Anywhere", async () => {
     const author = await createAuthedUser({ username: "snap_gps" });
-    await db.update(users).set({ ...DHAKA, city: null, country: null }).where(eq(users.id, author.id));
+    await setUser(author.id, { ...DHAKA, city: null, country: null });
     await request(app).post("/api/posts")
       .set("Cookie", cookie(author)).set("x-csrf-token", await csrf(author))
       .send({ content: "gps anchored" }).expect(200);
-    await db.update(users).set({ latitude: null, longitude: null }).where(eq(users.id, author.id));
+    await setUser(author.id, { latitude: null, longitude: null });
 
     const viewer = await createAuthedUser({ username: "snap_gps_viewer" });
-    await db.update(users).set({ ...NEAR_DHAKA }).where(eq(users.id, viewer.id));
+    await setUser(viewer.id, { ...NEAR_DHAKA });
     const feed = await request(app).get("/api/posts/local").set("Cookie", cookie(viewer)).expect(200);
     expect(feed.body.map((p: any) => p.content)).toContain("gps anchored");
     // And it must NOT drift into global.
@@ -87,14 +95,14 @@ describe("feeds route on the post's snapshot, not the author's live account", ()
 
   it("an Anywhere post stays global after the author later picks a city; global contains exactly the no-location posts", async () => {
     const author = await createAuthedUser({ username: "snap_glb" });
-    await db.update(users).set({ city: null, country: null, latitude: null, longitude: null }).where(eq(users.id, author.id));
+    await setUser(author.id, { city: null, country: null, latitude: null, longitude: null });
     await request(app).post("/api/posts")
       .set("Cookie", cookie(author)).set("x-csrf-token", await csrf(author))
       .send({ content: "global forever" }).expect(200);
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, author.id));
+    await setUser(author.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     // A located post that must NOT appear in global:
     const located = await createAuthedUser({ username: "snap_glb2" });
-    await db.update(users).set({ ...CALIFORNIA }).where(eq(users.id, located.id));
+    await setUser(located.id, { ...CALIFORNIA });
     await request(app).post("/api/posts")
       .set("Cookie", cookie(located)).set("x-csrf-token", await csrf(located))
       .send({ content: "california local" }).expect(200);
@@ -108,17 +116,17 @@ describe("feeds route on the post's snapshot, not the author's live account", ()
 
   it("the diaspora scenario: Dhaka post, California post, and a global post coexist", async () => {
     const x = await createAuthedUser({ username: "snap_diaspora" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, x.id));
+    await setUser(x.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     await request(app).post("/api/posts").set("Cookie", cookie(x)).set("x-csrf-token", await csrf(x)).send({ content: "for dhaka" }).expect(200);
-    await db.update(users).set({ city: null, country: null, ...CALIFORNIA }).where(eq(users.id, x.id));
+    await setUser(x.id, { city: null, country: null, ...CALIFORNIA });
     await request(app).post("/api/posts").set("Cookie", cookie(x)).set("x-csrf-token", await csrf(x)).send({ content: "for california" }).expect(200);
-    await db.update(users).set({ latitude: null, longitude: null }).where(eq(users.id, x.id));
+    await setUser(x.id, { latitude: null, longitude: null });
     await request(app).post("/api/posts").set("Cookie", cookie(x)).set("x-csrf-token", await csrf(x)).send({ content: "for the world" }).expect(200);
 
     const dhakaViewer = await createAuthedUser({ username: "snap_dv" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, dhakaViewer.id));
+    await setUser(dhakaViewer.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     const caliViewer = await createAuthedUser({ username: "snap_cv" });
-    await db.update(users).set({ ...CALIFORNIA }).where(eq(users.id, caliViewer.id));
+    await setUser(caliViewer.id, { ...CALIFORNIA });
 
     const dhakaFeed = (await request(app).get("/api/posts/local").set("Cookie", cookie(dhakaViewer)).expect(200)).body.map((p: any) => p.content);
     expect(dhakaFeed).toContain("for dhaka");
@@ -134,7 +142,7 @@ describe("feeds route on the post's snapshot, not the author's live account", ()
 describe("no post payload carries post-level location fields", () => {
   it("strips latitude/longitude/city/country on create, /local, /global, and /:id", async () => {
     const me = await createAuthedUser({ username: "snap_priv" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, me.id));
+    await setUser(me.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     const created = await request(app).post("/api/posts")
       .set("Cookie", cookie(me)).set("x-csrf-token", await csrf(me))
       .send({ content: "private locale" }).expect(200);
@@ -154,7 +162,7 @@ describe("no post payload carries post-level location fields", () => {
 describe("PATCH /api/users/me — the three location payloads both clients send", () => {
   it("gps payload sets coords and clears city", async () => {
     const me = await createAuthedUser({ username: "patch_gps" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh" }).where(eq(users.id, me.id));
+    await setUser(me.id, { city: "Dhaka", country: "Bangladesh" });
     await request(app).patch("/api/users/me")
       .set("Cookie", cookie(me)).set("x-csrf-token", await csrf(me))
       .send({ ...CALIFORNIA, city: null, country: null }).expect(200);
@@ -168,7 +176,7 @@ describe("PATCH /api/users/me — the three location payloads both clients send"
 
   it("city payload (coords omitted) sets city and the server's spoofed coords", async () => {
     const me = await createAuthedUser({ username: "patch_city" });
-    await db.update(users).set({ ...CALIFORNIA }).where(eq(users.id, me.id));
+    await setUser(me.id, { ...CALIFORNIA });
     await request(app).patch("/api/users/me")
       .set("Cookie", cookie(me)).set("x-csrf-token", await csrf(me))
       .send({ city: "Dhaka", country: "Bangladesh" }).expect(200);
@@ -179,7 +187,7 @@ describe("PATCH /api/users/me — the three location payloads both clients send"
 
   it("none payload clears all four fields (a true global user)", async () => {
     const me = await createAuthedUser({ username: "patch_none" });
-    await db.update(users).set({ city: "Dhaka", country: "Bangladesh", ...DHAKA }).where(eq(users.id, me.id));
+    await setUser(me.id, { city: "Dhaka", country: "Bangladesh", ...DHAKA });
     await request(app).patch("/api/users/me")
       .set("Cookie", cookie(me)).set("x-csrf-token", await csrf(me))
       .send({ latitude: null, longitude: null, city: null, country: null }).expect(200);

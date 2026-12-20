@@ -230,6 +230,20 @@ Server-side exceptions are captured by **Sentry** (`@sentry/node`). Initialisati
 
 ---
 
+## 7a. Capacity signals (pool, timeouts, logs)
+
+Settings added before open sign-up (2026-12-16) change what an overloaded server looks like:
+
+- **Pool exhausted.** The app holds at most `DB_POOL_MAX` (default 30) connections. A request that waits more than 5 s for one fails with `timeout exceeded when trying to connect` instead of hanging. A burst of these in `docker compose logs app` means the database is the bottleneck.
+- **Slow query cut off.** In production every statement is limited to `DB_STATEMENT_TIMEOUT_MS` (default 5000). A query that runs longer fails with `canceling statement due to statement timeout` (Postgres code `57014`). Occasional ones point at a missing index; a steady stream means the database is saturated. One-shot jobs in the container (the `migrate` service sets it already; any `docker compose exec app npx tsx scripts/...` run) should set `DB_STATEMENT_TIMEOUT_MS=0`.
+- **Unhandled promise rejections** are logged as `[unhandledRejection] …` and the server keeps running (`server/globalErrorHandlers.ts`). Before 2026-12-16 a duplicate handler in `server/index.ts` exited the process on one. An uncaught exception still exits, and Docker restarts the container.
+- **Docker logs** are capped at 5 × 20 MB per service (`docker-compose.prod.yml`), so `docker compose logs` only reaches back so far. Winston's own files under `/app/logs` are capped separately (10 MB × 5).
+- **Load-test follow-ups (2026-12-16).** The local load test found the single Node process, not the database, to be the limit, with the conversation list the slowest endpoint. Three changes followed:
+  - The list is now three queries whatever the number of chats. A single conversation returns its latest 500 messages.
+  - A user's session row is kept in memory for `SESSION_CACHE_TTL_MS` (default 5 s). If a revoked session or changed profile ever seems to linger, set it to `0` and restart to rule the cache out.
+  - The web client polls less often: discovery every 60 s, the feed every 45 s, and the chat list and tab badges every 60–90 s as a fallback to the WebSocket.
+- **Quick look at the database:** `docker compose -f docker-compose.prod.yml --env-file .env.production exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select state, count(*) from pg_stat_activity group by 1"'`.
+
 ## 8. Health Endpoints
 
 | Endpoint | Checks | Healthy response | Failure |

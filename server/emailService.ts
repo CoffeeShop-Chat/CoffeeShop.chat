@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { Resend } from 'resend';
 import { adminPanelPath } from './adminPanelPath';
 
@@ -694,4 +695,35 @@ export async function verifyEmailConfiguration(): Promise<boolean> {
     console.error('❌ Resend initialization failed:', error);
     return false;
   }
+}
+
+// Never include a localhost fallback, a URL with credentials, or a query
+// string in an operator alert. Counts can still be delivered without a link.
+function moderationOrigin() {
+  try {
+    const url = new URL(process.env.APP_URL ?? "");
+    if (url.protocol === "https:" && !url.username && !url.password &&
+        !url.search && !url.hash && url.pathname === "/") return url.origin;
+  } catch { /* optional link */ }
+}
+
+export function moderationMailStatus() {
+  const email = z.string().email();
+  const provider = !!RESEND_API_KEY.trim();
+  const sender = email.safeParse(process.env.FROM_EMAIL).success;
+  const recipient = email.safeParse(process.env.MODERATION_ALERT_EMAIL).success;
+  return { provider, sender, recipient, queueLink: !!moderationOrigin(), enabled: provider && sender && recipient };
+}
+
+// Moderation mail is counts only. Never include reports, evidence, or usernames.
+export async function sendModerationEmail(subject: string, summary: string) {
+  if (!moderationMailStatus().enabled) throw new Error("Moderation mail is not configured");
+  const origin = moderationOrigin();
+  const { data, error } = await getResendClient().emails.send({
+    from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+    to: process.env.MODERATION_ALERT_EMAIL!,
+    subject,
+    text: origin ? summary + "\n\nOpen the moderation queue at " + origin + adminPanelPath() : summary,
+  });
+  if (error || !data?.id) throw new Error("Moderation email failed");
 }

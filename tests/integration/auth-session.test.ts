@@ -34,7 +34,7 @@ describe("anonymous session", () => {
     const res = await createAnonUser("alice_test");
     expect(res.status).toBeLessThan(400);
     expect(res.body.sessionToken).toMatch(UUID_RE);
-    const setCookie = res.headers["set-cookie"]?.join(";") ?? "";
+    const setCookie = res.headers["set-cookie"]?.find((line: string) => line.startsWith("sessionToken=")) ?? "";
     expect(setCookie).toMatch(/sessionToken=/);
     expect(setCookie).toMatch(/HttpOnly/i);
   });
@@ -88,7 +88,7 @@ describe("anonymous session", () => {
     // DB expiresAt ≈ now + 30 days (±1 min)
     expect(Math.abs(row.expiresAt.getTime() - before - THIRTY_DAYS_MS)).toBeLessThanOrEqual(60_000);
     // Set-Cookie Max-Age (seconds) ≈ 30 days
-    const setCookie = res.headers["set-cookie"]?.join(";") ?? "";
+    const setCookie = res.headers["set-cookie"]?.find((line: string) => line.startsWith("sessionToken=")) ?? "";
     const maxAge = Number(setCookie.match(/Max-Age=(\d+)/i)?.[1]);
     expect(maxAge).toBe(THIRTY_DAYS_MS / 1000);
   });
@@ -168,7 +168,7 @@ describe("password login session TTL (30 days)", () => {
     expect(row).toBeTruthy();
     expect(Math.abs(row.expiresAt.getTime() - before - THIRTY_DAYS_MS)).toBeLessThanOrEqual(60_000);
 
-    const setCookie = res.headers["set-cookie"]?.join(";") ?? "";
+    const setCookie = res.headers["set-cookie"]?.find((line: string) => line.startsWith("sessionToken=")) ?? "";
     const maxAge = Number(setCookie.match(/Max-Age=(\d+)/i)?.[1]);
     expect(maxAge).toBe(THIRTY_DAYS_MS / 1000);
   });

@@ -246,7 +246,8 @@ export class TriviaGameEngine {
       .map((answer, index) => `${index + 1}. ${answer}`)
       .join('\n');
 
-    return `Here's a ${formatted.difficulty} question about ${formatted.interest}:\n\n${formatted.question}\n\n${answersList}\n\nType the number (1-4) of your answer!`;
+    const article = /^[aeiou]/i.test(formatted.difficulty) ? 'an' : 'a';
+    return `Here's ${article} ${formatted.difficulty} question about ${formatted.interest}:\n\n${formatted.question}\n\n${answersList}\n\nType the number (1-4) of your answer!`;
   }
 
   /**

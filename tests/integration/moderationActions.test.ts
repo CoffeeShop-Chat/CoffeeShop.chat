@@ -21,7 +21,7 @@ async function reportAndAct(action: string) {
     .patch(`/api/admin/reports/${report.id}/action`)
     .set("Cookie", adminCookie)
     .set("X-CSRF-Token", csrf)
-    .send({ action });
+    .send({ action, adminNotes: "Escalating for severity after review" });
   return { res, reported, report };
 }
 

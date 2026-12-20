@@ -4,12 +4,12 @@ import "./instrument";
 import { installGlobalErrorHandlers } from "./globalErrorHandlers";
 installGlobalErrorHandlers();
 
-import express from "express";
+import { staticFiles, compilePage } from "./staticServing";
 import path from "path";
 import fs from "fs";
-import { parse as parseHtml } from "node-html-parser";
 import { adminPanelStartupLine, isAdminPanelRequest, withAdminPanelPath } from "./adminPanelPath";
 import { createApp } from "./app";
+import { closeAllWebSockets } from "./routes";
 import { setupVite, log } from "./vite";
 import { initializeTriviabot } from "./initializeTriviabot";
 import { initializeSupportbot } from "./initializeSupportbot";
@@ -51,6 +51,15 @@ try {
     console.error("[startup] moderation schema migration skipped:", error);
   }
 
+  // Do not serve reports with the old cascading FK: deleting a post could
+  // silently discard the only reviewable record of the incident.
+  const { preservePostReports } = await import("./migrations/preservePostReports");
+  await preservePostReports();
+  const { addSafetyTables } = await import("./migrations/addSafetyTables");
+  await addSafetyTables();
+  const { addDuelRules } = await import("./migrations/addDuelRules");
+  await addDuelRules();
+
   // Idempotent, self-healing: create user_category_stats (trivia badges) if
   // missing and backfill it from historical duels on first application. No-op
   // once populated; never block startup if it fails.
@@ -91,6 +100,18 @@ try {
     await normalizeDemographics();
   } catch (error) {
     console.error("[startup] demographics normalization skipped:", error);
+  }
+
+  // Idempotent, self-healing: GiST indexes on ST_Point(longitude, latitude)::geography
+  // for posts and users, the exact expression the local feed and match
+  // candidates filter on. `db:push` drops them (drizzle-kit does not know
+  // them), so every boot puts them back. No-op without PostGIS; never blocks
+  // startup if it fails.
+  try {
+    const { addGeographyIndexes } = await import("./migrations/addGeographyIndexes");
+    await addGeographyIndexes();
+  } catch (error) {
+    console.error("[startup] geography index migration skipped:", error);
   }
 
   // Wire device-attestation verifier (reads env vars set by loadEnv/instrument).
@@ -142,7 +163,10 @@ try {
     log(`Serving static files from: ${distPath}`);
     // Tell pages which build is current (X-App-Build), so an old admin tab reloads.
     const { buildIdFromIndexHtml, setAppBuild } = await import("./appBuild");
-    setAppBuild(buildIdFromIndexHtml(fs.readFileSync(path.resolve(distPath, "index.html"), "utf8")));
+    const html = fs.readFileSync(path.resolve(distPath, "index.html"), "utf8");
+    setAppBuild(buildIdFromIndexHtml(html));
+    const publicPage = compilePage(html);
+    const adminPage = compilePage(withAdminPanelPath(html));
 
     // Add cache headers for static assets before serving
     app.use((req, res, next) => {
@@ -168,61 +192,18 @@ try {
       next();
     });
 
-    app.use(express.static(distPath));
+    // Not index.html: the page goes through the nonce-injecting fallback below.
+    app.use(staticFiles(distPath));
 
     // fall through to index.html if the file doesn't exist
     // In production, inject CSP nonces into script and style tags for security
     app.use("*", (req, res) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
-      const indexPath = path.resolve(distPath, "index.html");
-      const nonce = res.locals.nonce;
-      // Only the page served AT the admin panel's address learns that address
-      // (see server/adminPanelPath.ts); it is also kept out of search engines.
-      const adminPage = isAdminPanelRequest(req.originalUrl);
-      if (adminPage) {
-        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-      }
-
-      // Read and transform HTML with nonce injection using proper HTML parser
-      fs.readFile(indexPath, 'utf8', (err, html) => {
-        if (err) {
-          console.error('Error reading index.html:', err);
-          return res.status(500).send('Internal Server Error');
-        }
-
-        // Parse HTML with proper DOM parser for reliable nonce injection
-        const root = parseHtml(adminPage ? withAdminPanelPath(html) : html);
-
-        // Add nonce to meta tag for client-side JavaScript access
-        // This allows dynamic script/style creation to copy the nonce
-        const head = root.querySelector('head');
-        if (head) {
-          const nonceMeta = parseHtml(`<meta name="csp-nonce" content="${nonce}">`);
-          head.appendChild(nonceMeta);
-        }
-
-        // Inject nonce only into INLINE script tags (no src attribute)
-        // External scripts from whitelisted domains don't need nonces
-        const scriptTags = root.querySelectorAll('script');
-        scriptTags.forEach((script) => {
-          // Only add nonce to inline scripts (no src attribute)
-          if (!script.getAttribute('src') && !script.getAttribute('nonce')) {
-            script.setAttribute('nonce', nonce);
-          }
-        });
-
-        // Inject nonce only into INLINE style tags (no href attribute)
-        const styleTags = root.querySelectorAll('style');
-        styleTags.forEach((style) => {
-          // Only add nonce to inline styles (no href attribute)
-          if (!style.getAttribute('href') && !style.getAttribute('nonce')) {
-            style.setAttribute('nonce', nonce);
-          }
-        });
-
-        res.send(root.toString());
-      });
+      const isAdmin = isAdminPanelRequest(req.originalUrl);
+      if (isAdmin) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      const render = isAdmin ? adminPage : publicPage;
+      res.send(render(res.locals.nonce));
     });
   }
 
@@ -232,11 +213,20 @@ try {
   // It is the only port that is not firewalled.
   const port = parseInt(process.env.PORT || '5000', 10);
 
+  // Safety reviews need a reporter before the first submission.
+  // Initialize SupportBot
+  try {
+    await initializeSupportbot();
+    log('SupportBot initialized successfully');
+  } catch (error) {
+    console.error('Failed to initialize SupportBot:', error);
+  }
+
   // Promisify server.listen() to ensure process stays alive
   await new Promise<void>((resolve, reject) => {
     server.listen({
       port,
-      host: "0.0.0.0",
+      host: process.env.LOADTEST_LOOPBACK === "1" ? "127.0.0.1" : "0.0.0.0",
       // reusePort is unsupported on some platforms (e.g. macOS -> ENOTSUP).
       reusePort: process.platform === "linux",
     }, () => {
@@ -259,14 +249,6 @@ try {
     console.error('Failed to initialize TriviaBot:', error);
   }
 
-  // Initialize SupportBot
-  try {
-    await initializeSupportbot();
-    log('SupportBot initialized successfully');
-  } catch (error) {
-    console.error('Failed to initialize SupportBot:', error);
-  }
-
   // Initialize DuelBot
   try {
     await initializeDuelBot();
@@ -274,6 +256,13 @@ try {
   } catch (error) {
     console.error('Failed to initialize DuelBot:', error);
   }
+
+  const { startModerationAlerts } = await import("./moderationAlerts");
+  startModerationAlerts();
+  const { startObservations } = await import("./moderationObservation");
+  startObservations();
+  const { startPilot } = await import("./moderationPilot");
+  startPilot();
 
   // Auto-complete trivia sessions idle for more than the configured window
   // (SESSION_IDLE_MS, default 24h). They are marked status='expired' — NOT
@@ -311,6 +300,10 @@ try {
   const shutdown = async (signal: string) => {
     log(`${signal} received, starting graceful shutdown...`);
 
+    // Open WebSockets keep server.close() from finishing; close them first.
+    const closedSockets = closeAllWebSockets();
+    if (closedSockets > 0) log(`Closed ${closedSockets} WebSocket connection(s)`);
+
     server.close(() => {
       log('HTTP server closed');
       process.exit(0);
@@ -326,16 +319,10 @@ try {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 
-  // Handle uncaught errors to prevent silent failures
-  process.on('uncaughtException', (error) => {
-    console.error('Uncaught Exception:', error);
-    process.exit(1);
-  });
-
-  process.on('unhandledRejection', (reason, promise) => {
-    console.error('Unhandled Rejection at:', promise, 'reason:', reason);
-    process.exit(1);
-  });
+  // uncaughtException / unhandledRejection are handled once, at the top of
+  // this file, by installGlobalErrorHandlers(): an unhandled rejection is
+  // logged and the server keeps running (one stray promise used to take the
+  // only process, and every WebSocket, down); an uncaught exception still exits.
 
 } catch (error) {
   console.error('Fatal error during server initialization:', error);

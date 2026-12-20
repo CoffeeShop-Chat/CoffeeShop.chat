@@ -16,11 +16,13 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. |
+| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. A signup pause returns `503`, code `SIGNUP_BUSY` and `Retry-After: 60`. |
 | `GET` | `/api/users/me` | Get the current authenticated user (with interests). |
 | `PATCH` | `/api/users/me` | Update own profile fields (username, location, age, gender, bio). CSRF required. Also the profile **location switcher** — the three-state (GPS / City / Anywhere) payload table is documented in [Feed / Posts](#feed--posts--comments) below. |
 | `PUT` | `/api/users/profile` | Full profile update including interests. CSRF required. `ageRange`/`gender` are enum-validated against `AGE_RANGES`/`GENDERS` (non-enum → `400`, mirroring `PATCH /api/users/me`); an explicit empty/null still clears the field. |
 | `POST` | `/api/users/location` | Update own GPS coordinates. CSRF required. No longer used by the profile location switcher (that goes through `PATCH /api/users/me`). |
+
+**Location change limit** (both `POST /api/users/location` and `PATCH /api/users/me`): at most 10 real location changes an hour per account → `429`. Re-sending the same place or a move under 1 km does not count. **First-day rules**: for the first `NEW_ACCOUNT_HOURS` (24) an account cannot put a link in its bio (sign-up, `PUT /api/users/profile`, `PATCH /api/users/me`) → `400 "Links are available after your first day."`. **Sign-up** also stores the hashed sign-up IP (`users.signup_ip_hash`, in no payload but the own data export) and refuses a network banned by an admin with a generic `403 "We can't create an account right now. Please try again later."`. See [Security Baseline §2](../08_security/01_security_baseline.md).
 | `GET` | `/api/users/:id` | Get a user by ID (sanitized — no email or exact coordinates). Includes trivia-badge fields: `badges` (full array of active badge interest keys, primary first), `primaryBadge`, `badgeCount` — see [Trivia Badges](#trivia-badges) below. |
 | `GET` | `/api/users/:id/interests` | Get a user's interests array. |
 | `GET` | `/api/users/me/export` | GDPR data export. Returns the caller's own data (profile, account email, interests, posts, comments, messages, ratings) as a downloadable JSON file. |
@@ -71,6 +73,7 @@ All three mutating endpoints write an audit row via `storage.logAdminAction` (`a
 
 | Method | Path | Description |
 |--------|------|-------------|
+| `GET` | `/api/admin/capacity` | Admin-only snapshot of the app process. See [signup controls](../05_operations/08_launch_capacity.md) for counts and the separate proxy pause. |
 | `GET` | `/api/admin/join-policy` | The effective rule **including** venue `latitude` / `longitude`. |
 | `PUT` | `/api/admin/join-policy` | Body: `shared/schema.ts#joinPolicySchema`. Applies immediately (no restart). `400 { message, errors }` on invalid input — the venue name, coordinates and radius (200–100000 m) are all required when the rule is `nearby` or `nearby_or_code`. Writes an `update_join_policy` audit row whose details hold `previousRule`, the new rule, venue name and radius but not the coordinates. |
 
@@ -89,7 +92,11 @@ The request body **must** include `ageAttested: true`. If the field is absent or
 
 **`POST /api/users/anonymous` — rate limit**
 
-Limited by `createUserLimiter`: 5 attempts per hour per IP address by default, set with `SIGNUP_LIMIT_PER_HOUR`. Every attempt counts, including refused ones (`400`, `403`, `409`). Over the limit the endpoint returns `429` whose body is the bare string `Too many accounts created from this IP, please try again later.` (not the usual `{ message }` JSON).
+Two hourly budgets apply. `createUserLimiter` caps a shared IP at 50 attempts by default (`SIGNUP_LIMIT_PER_HOUR`). `signupClientLimiter` allows five attempts for each one-hour, HttpOnly `signupBudget` cookie scoped to this endpoint. Refused attempts count. Either limit can return plain-text `429`. Clients should read the session cookie by name because signup can set both cookies.
+
+**Signup review**
+
+The server checks for possible ban evasion on successful signups before issuing credentials. The request and response formats are unchanged. Signals come from existing credentials, the one-hour signup cookie and the submitted profile. The server ignores client-supplied match labels and account IDs. A valid session for a banned account can limit new contact and posting for up to one hour. SupportBot explains the limit and how to appeal. See the [security baseline](../08_security/01_security_baseline.md).
 
 **`POST /api/users/anonymous` — invite gate behaviour**
 
@@ -130,8 +137,8 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/api/posts` | Create a post (max 200 chars). CSRF required. **Snapshots** the author's location (all four of `latitude`/`longitude`/`city`/`country`) onto the post row at creation — see the snapshot note below. |
-| `GET` | `/api/posts/local` | Posts whose **own** snapshot is within 50 km or the same city as the caller (up to `?limit=100`). Coordinate-stripped (see below). |
-| `GET` | `/api/posts/global` | Posts whose **own** snapshot has no location (author was "Anywhere" when it was created). Coordinate-stripped (see below). |
+| `GET` | `/api/posts/local` | Posts whose **own** snapshot is within 50 km or the same city as the caller (`?limit=`, 1–100, default 100; a larger or non-numeric value is treated as 100 — `server/security.ts#feedPageSize`). Coordinate-stripped (see below). |
+| `GET` | `/api/posts/global` | Posts whose **own** snapshot has no location (author was "Anywhere" when it was created). Same `?limit=` bound as the local feed. Coordinate-stripped (see below). |
 | `GET` | `/api/posts/:id` | Get one post with its author + comments — `{ post, comments }`. Powers the mobile post-details screen (Feed → comment icon). Applies the mutual-ignore filter to **both** the post's author (404 across an ignore) **and** the comment authors (an ignored user's comments are omitted). A non-uuid `:id` 404s (it would otherwise reach Postgres as a malformed uuid literal → 22P02 → 500). **Must stay registered after the literal `/local` and `/global` routes** — Express matches in order, so `:id` would otherwise swallow them. |
 | `DELETE` | `/api/posts/:id` | Delete own post. CSRF required. |
 | `POST` | `/api/posts/:id/like` | Like a post → `{ likeCount, liked: true }`. CSRF required. **Idempotent** — a repeat like is a no-op that neither moves the counter nor re-notifies. Anonymous sessions may like (no registration gate), exactly as they may post and comment. Notifies the post's author on a *new* like only (never on a repeat, never on an unlike, never on a self-like); the push is **anonymous** (see below) and fire-and-forget — it neither delays the response nor can fail the like. A post deleted between the visibility check and the insert (FK violation, SQLSTATE `23503`) is a **404**, not a 500. |
@@ -140,7 +147,7 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | `POST` | `/api/posts/:postId/comments` | Add a comment to a post (max 500 chars). CSRF required. Same gate as the read — a post you cannot see **404**s (previously a one-directional `403`, which both confirmed the post existed and let you comment on a post whose author *you* had ignored). |
 | `DELETE` | `/api/posts/:postId/comments/:commentId` | Delete own comment. CSRF required. Keyed by `(commentId, callerId)`, so it can only ever touch the caller's own comment — an ignore has no bearing on it. |
 
-Both like routes use the same middleware chain as the comment routes (`authenticateSession, csrfProtection, apiLimiter`) and the same visibility rule as `GET /api/posts/:id`: a post hidden by a mutual ignore (**either** direction) or named by a non-uuid `:id` is **404 Post not found** — you cannot interact with content you cannot see.
+Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 likes and unlikes per 15 min per account; comment creation has `commentLimiter`, 20 per 15 min) and the same visibility rule as `GET /api/posts/:id`: a post hidden by a mutual ignore (**either** direction) or named by a non-uuid `:id` is **404 Post not found** — you cannot interact with content you cannot see.
 
 **Ignore is mutual and hidden content 404s.** `getHiddenUserIds(viewerId)` (`server/routes.ts`) is the single source for "who is invisible to this viewer": the union of `storage.getUsersIgnoringMe` and `storage.getIgnoredUsers` — ignoring hides content in **both** directions. Every read path that surfaces user-authored content filters through it (`GET /api/users/active`, `/api/posts/local`, `/api/posts/global`, `/api/posts/:id`, `/api/posts/:postId/comments`), as do the like routes. Hidden content returns **404, never 403** — a 403 confirms the content exists, which is itself a leak to a blocked user.
 
@@ -168,14 +175,14 @@ Both like routes use the same middleware chain as the comment routes (`authentic
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/conversations` | Get all conversation threads with latest message and unread count. |
+| `GET` | `/api/conversations` | Get all conversation threads with latest message and unread count. Built from one latest-message-per-partner query and one grouped unread count (`storage.getConversations`), not the whole history. `lastMessage.audioData` is always `null` here (the list never shows audio). |
 | `POST` | `/api/conversations` | Verify a conversation can be started (checks ignore status). |
 | `DELETE` | `/api/conversations/:userId` | Delete all messages in a conversation. CSRF required. |
-| `GET` | `/api/messages/:userId` | Get conversation history with a user; marks messages as read. |
-| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery and FCM push if receiver is offline. |
+| `GET` | `/api/messages/:userId` | Get conversation history with a user, oldest first; marks messages as read. Returns at most the **latest 500** messages (`CONVERSATION_HISTORY_LIMIT`, `server/storage.ts`): neither client pages, so the cap keeps a very long chat from becoming one huge read. Older messages stay stored and count toward the conversation, but are not returned. |
+| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery and FCM push if receiver is offline. For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in a first message to a stranger (`400`). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). |
 | `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. |
 | `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. |
-| `GET` | `/api/messages/unread/count` | Get total unread message count. |
+| `GET` | `/api/messages/unread/count` | Get total unread message count: `{ count: number }` (a number since 2026-12-16; it used to arrive as text, e.g. `"2"`). |
 
 ### Ratings
 
@@ -206,7 +213,7 @@ A friendship is a **mutual-consent** relationship (request → accept), distinct
 - `400 { message: "addresseeId required" }` — missing/invalid (non-UUID) body.
 - `400 { message: "Cannot friend yourself" }` — `addresseeId === self`.
 - `400 { message: "User not found" }` — unknown `addresseeId`.
-- `403 { message: "Register to add friends" }` — either party (caller **or** addressee) is an anonymous/unregistered user. Friends are registered-only on both ends.
+- `403 { message: "Friends limit reached…" }` — the caller is at their cap: 500 for a registered account, `ANON_FRIENDS_CAP` (20) for an anonymous one, whose message suggests registering. Also returned by accept. (Until 2026-12-16 friends were registered-only on both ends: `403 "Register to add friends"`.)
 - `403 { message: "Unable to friend this user" }` — an ignore exists in **either direction** (caller ignores addressee or addressee ignores caller).
 - `409 { message: "Already friends" }` — already friends (`status='friends'`).
 - `409 { message: "Request already sent" }` — a pending outbound request already exists (`pending_out`).
@@ -219,8 +226,8 @@ A friendship is a **mutual-consent** relationship (request → accept), distinct
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/users/report` | Report a user with reasons array and optional custom text. Optional `contextType: 'profile' \| 'conversation'` (default `'profile'`); `'conversation'` triggers server-side capture of an immutable evidence snapshot (last 20 messages, both directions, no `audioData`) into `reportEvidence` — see [Content Moderation](../08_security/05_content_moderation.md). CSRF required. |
-| `POST` | `/api/posts/:id/report` | Report a post with reasons from a predefined list. CSRF required. |
+| `POST` | `/api/users/report` | Submit `reportedUserId`, 1–10 `reasons`, optional `customReason`, `contextType` (default `profile`) and optional boolean `blockUser` (default false). `conversation` attaches up to 20 recent messages, excluding audio. A repeat merges reasons and adds previously unseen evidence to the open report. `blockUser: true` also applies Ignore and removes any friendship. Response includes `blockApplied` for this submission. Server timestamps are authoritative. CSRF required. |
+| `POST` | `/api/posts/:id/report` | Submit predefined reasons and optional details. The server snapshots the post at filing. Repeats merge into the same pending report per reporter and post. CSRF required. |
 
 ### Notifications
 
@@ -284,11 +291,11 @@ All duel endpoints require the session cookie. POST endpoints also require `X-CS
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/duels` | Create a duel. Body: `{ category?, opponentId?, allowBot?, vsBot? }`. With `opponentId` it's a direct challenge; without, matchmaking runs (human-first, async fallback, rating-neutral bot if `allowBot: true`). `vsBot: true` **forces** a practice duel against the DuelBot — it skips matchmaking entirely (no human candidate is ever considered, live or async) and is distinct from `allowBot`, which only *permits* the bot as a last-resort matchmaking fallback; `400` if `vsBot` is combined with `opponentId`. Returns `{ duel }`. An explicit `category` is **strict** — questions come only from that category (no cross-category backfill); `400 { message: "Not enough trivia questions in this category to start a duel" }` if the category pool is below `DUEL_QUESTION_COUNT`. Anti-spam: at most `DUEL_MAX_OPEN_PER_OPPONENT` (default 3) open (non-terminal) duels per challenger→opponent pair; exceeding it returns `429`. Bot/practice duels are exempt. |
-| `GET` | `/api/duels` | List the caller's duels (all statuses), enriched for the UI: `{ duels }` where each row has `opponentUsername`, `yourScore`, `opponentScore` (null until the duel is terminal — fairness), `uiStatus` (`your-turn`/`waiting`/`won`/`lost`/`draw`/`expired`), and a display `meta` string. |
+| `POST` | `/api/duels` | Create a duel. Body: `{ category?, opponentId?, allowBot?, vsBot? }`. With `opponentId` it's a direct challenge; without, matchmaking runs (human-first, async fallback, rating-neutral bot if `allowBot: true`). `vsBot: true` **forces** a practice duel against the DuelBot — it skips matchmaking entirely (no human candidate is ever considered, live or async) and is distinct from `allowBot`, which only *permits* the bot as a last-resort matchmaking fallback; `400` if `vsBot` is combined with `opponentId`. Returns `{ duel }`. An explicit `category` is **strict** — questions come only from that category (no cross-category backfill); `400 { message: "Not enough trivia questions in this category to start a duel" }` if the category pool is below `DUEL_QUESTION_COUNT`. Anti-spam: at most `DUEL_MAX_OPEN_PER_OPPONENT` (default 3) open (non-terminal) duels per challenger→opponent pair; exceeding it returns `429`. Bot/practice duels are exempt. A challenge to someone who has blocked the challenger, or whom the challenger has blocked, answers `404 Opponent not found` — the same as an unknown id, so a block is not revealed — and matchmaking never pairs two people when either has blocked the other. A restricted challenger gets `403` for any human opponent (DuelBot still works). Returns `{ duel, opponentUsername }` (`"DuelBot"` for a bot duel). The web and mobile "Play DuelBot" buttons send `vsBot: true`; "Find a duel" sends `allowBot: true`. |
+| `GET` | `/api/duels` | List the caller's duels (all statuses), enriched for the UI: `{ duels }` where each row has `opponentUsername`, `yourScore`, `opponentScore` (null until the duel is terminal — fairness), `uiStatus` (`your-turn`/`waiting`/`won`/`lost`/`draw`/`expired`), a display `meta` string, and `expiresAt` (the duel's real expiry from `DUEL_TURN_WINDOW_HOURS`; the web Duels screens show the time left from it instead of a hard-coded figure). |
 | `GET` | `/api/duels/:id/next` | Reveal the caller's next question (server-timestamped; correct answer excluded). Returns `{ question }` (incl. `difficulty` and `interest`) or `{ question: null }` when the run is complete. |
 | `POST` | `/api/duels/:id/answer` | Submit an answer. Body: `{ questionId, selectedAnswer }`. Server-authoritative timing + speed scoring; one answer per question enforced. Returns `{ accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` — `pointsAwarded = basePoints + speedBonus` (the split + `secondsLeft` on the timer drive the "{base} base + {bonus} speed bonus · {n}s left" feedback line; all zero on a wrong/timeout/rejected submit); `correctAnswer` is the just-answered question's answer (safe to reveal; the answer is now locked), or `""` when the submit is rejected. CSRF required. |
-| `POST` | `/api/duels/:id/rematch` | Re-challenge the same opponent with a new duel. CSRF required. Caller must be a participant. |
+| `POST` | `/api/duels/:id/rematch` | Re-challenge the same opponent with a new duel. CSRF required. Caller must be a participant. Same block (`404`), restriction (`403`) and open-duel cap (`429`) rules as `POST /api/duels`. |
 | `GET` | `/api/duels/:id/detail` | Participant-only duel summary: `{ detail }` with the caller's rating/finished flag and the opponent's username, isBot flag, rating, and finished flag. Opponent **rating** is exposed but opponent **score** is deliberately omitted (fairness). |
 | `GET` | `/api/duels/:id/result` | Head-to-head result for the caller: `{ result }` with outcome, your/opponent score, per-question breakdown, and `yourRatingBefore`/`yourRatingAfter` (the caller's rating delta — non-null only for a completed rated/non-bot duel; null for bot/expired/in-progress). Opponent score and answers are revealed only once the duel is terminal (completed/expired). Also returns `opponentId` (the human opponent's user id, or `null` for a bot duel) — used by the web/mobile "Add friend" affordance on the results screen. **Expiry forfeit:** when a duel expires (24h window) with exactly one player having completed their run and the other never playing, the finisher is recorded as `winnerId` (a *forfeit win* — outcome `won`/`lost`, not `draw`). Forfeits change the displayed outcome only: Glicko ratings and W/L/D stats are **not** touched on expiry (so an absent opponent can't be farmed for rating). A genuine no-contest (neither or both unfinished) stays `winnerId: null` → `draw`. Bot duels never award a forfeit. |
 | `GET` | `/api/me/stats` | Caller's Glicko rating plus W/L/D/streak/totalDuels aggregate. |
@@ -383,6 +390,13 @@ All admin endpoints require the `adminSessionToken` httpOnly cookie **of a finis
 | `DELETE` | `/api/admin/users/:id` | Hard-delete a user and all associated data. CSRF required. |
 | `POST` | `/api/admin/users/:id/pro` | Grant Pro tier to a user. CSRF required. Body: `{ days: integer 1..3650 }`. Sets `tier='pro'` and `proExpiresAt`. Audit-logged. Phase-1 billing stand-in. |
 | `DELETE` | `/api/admin/users/:id/pro` | Revoke Pro tier from a user. CSRF required. Resets `tier='free'`, clears `proExpiresAt`, and disables Ghost Mode (`ghostMode=false`). Audit-logged. |
+| `GET` | `/api/admin/users/:id/same-network` | Accounts that signed up from the same network as this user (hashed sign-up IP, matched server-side; the hash is never returned). `?window=1h` adds `createdNearby` (accounts created within ±1 h). Non-uuid or unknown id → `404`. |
+| `POST` | `/api/admin/users/bulk-ban` | `{ userIds: uuid[] (1–200), reason }` → `{ banned, skipped }`. Permanent bans through the single-ban path, one `ban_user` audit row each. Skips missing, already-banned and admin accounts. CSRF required. |
+| `POST` | `/api/admin/ip-bans` | `{ userId, reason, days: 1..365 }` — refuse new sign-ups from that user's sign-up network. `409` when the account has no recorded network (created before 2026-12-16). Returns `{ ipBan }` without the hash. CSRF required. |
+| `GET` | `/api/admin/ip-bans` | Unexpired network bans with `accountCount`; no hashes. |
+| `DELETE` | `/api/admin/ip-bans/:id` | Lift a network ban. CSRF required. |
+
+Details and caveats (shared networks, `IP_HASH_SECRET` rotation): [User and Admin Management §13](../07_business_process/02_user_and_admin_management.md).
 
 **Content moderation**
 
@@ -397,14 +411,14 @@ All admin endpoints require the `adminSessionToken` httpOnly cookie **of a finis
 |--------|------|---------|
 | `GET` | `/api/admin/reports` | List user reports. Supports `?status`, `?limit`, `?offset`. |
 | `GET` | `/api/admin/reports/:id/evidence` | Fetch the conversation-evidence transcript for a report (`{ evidence: ReportEvidence[] }`; empty for `contextType: 'profile'` reports). Every view is audit-logged via `logAdminAction` — see [Content Moderation](../08_security/05_content_moderation.md). |
-| `PATCH` | `/api/admin/reports/:id/action` | Take action on a user report: `dismiss`, `warn_user`, `restrict_user`, or `ban_user`. `warn_user`/`restrict_user` record a `moderationActions` row (audit-logged) and send the user a SupportBot DM; `restrict_user` additionally time-boxes a 72h can't-DM-strangers restriction. `ban_user` additionally force-closes the user's live WebSocket. CSRF required. |
+| `PATCH` | `/api/admin/reports/:id/action` | Admin and CSRF required. Ordinary actions are `dismiss`, `warn_user`, `restrict_user` (72 hours), `suspend_user` (7 days, routine cases only) and `ban_user` (permanent). For a different penalty, supply a reason in `adminNotes` (500 characters). See [moderator guidance](../07_business_process/01_moderation_workflow.md#23-actions). |
 
 **Post reports**
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/admin/post-reports` | List post reports. Supports `?status`, `?limit`, `?offset`. |
-| `PATCH` | `/api/admin/post-reports/:id/action` | Take action: `dismiss` or `delete_post`. CSRF required. |
+| `PATCH` | `/api/admin/post-reports/:id/action` | Use `dismiss`, `review` (close without deleting) or `delete_post`. CSRF required. |
 
 **Trivia management**
 
@@ -453,7 +467,7 @@ In production, the server also validates the `Origin` header against `runtimeOri
 2. Server validates session cookie and ban status.
 3. If valid, server sends `{ type: "authenticated", userId }`.
 4. Client starts using the connection.
-5. On disconnect, client reconnects with exponential back-off (max 10 attempts, base 1 s, max 60 s, ±25% jitter).
+5. On disconnect, the web client reconnects with back-off (first retry 1–5 s, then exponential to a 60 s cap, ±50% jitter) and keeps trying indefinitely; it retries at once when the browser comes back online or the tab becomes visible.
 
 ### Heartbeat
 
@@ -485,11 +499,11 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 | `newMessage` | `{ message: Message & { sender: User } }` | Incoming chat message (real-time delivery to recipient) |
 | `messageSent` | `{ message: Message }` | Confirmation to the sender that their message was persisted |
 | `error` | `{ message: string }` | Error response (rate limit, invalid content, auth failure, etc.) |
-| `duelQuestion` | `{ duel, question }` | Response to `duelGetQuestion` — the next question with server-set reveal timestamp. |
-| `duelAnswerResult` | `{ accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` | Response to `duelAnswer` (same shape as the REST `POST /api/duels/:id/answer`). |
-| `duelChallenge` | `{ duel }` | Pushed to the opponent when a new direct challenge is created, or when it becomes their turn in an async duel. |
-| `duelOpponentProgress` | `{ duelId, completedQuestions }` | Pushed when the opponent finishes their run so the waiting player can see progress. |
-| `duelComplete` | `{ duel, result }` | Pushed to both players when a duel reaches final state (winner, draw, or expired). |
+| `duelQuestion` | `{ duelId, question }` | Response to `duelGetQuestion` — the next question with server-set reveal timestamp. |
+| `duelAnswerResult` | `{ duelId, accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` | Response to `duelAnswer` (same shape as the REST `POST /api/duels/:id/answer`). |
+| `duelChallenge` | `{ duelId, from }` (`from` = challenger username) | Pushed to the opponent when a new direct challenge is created, or when it becomes their turn in an async duel. |
+| `duelOpponentProgress` | `{ duelId, from }` (`from` = answering player's username) | Pushed to the opponent after each answer the player submits over WebSocket (not only at run end). |
+| `duelComplete` | `{ duelId, winnerId }` (`winnerId` null on a draw) | Pushed to both players when the last answer completes the duel (sent from the REST and WebSocket answer paths; not sent on expiry). |
 | `voiceNoteOffer` | `{ fromUserId, offerId, durationSec, sdp }` | Relayed to the intended recipient; `fromUserId` is set by the server. |
 | `voiceNoteAnswer` | `{ fromUserId, offerId, sdp }` | Relayed to the sender after receiver accepts. |
 | `voiceNoteReject` | `{ fromUserId, offerId }` | Relayed to the sender when the receiver declines. |
@@ -517,6 +531,10 @@ When the server receives a `sendMessage` event:
    - **Offline**: calls `sendMessageNotification` (FCM push notification).
 7. Sends `{ type: "messageSent", message }` back to the sender.
 
+### When the socket is down (web)
+
+Since 2026-12-16 the web chat (`client/src/components/chat/ChatWindow.tsx`, rule in `client/src/lib/chatSendRoute.ts`) keeps working without the WebSocket in a chat with a **person**: it sends through `POST /api/messages` (the server delivers it live or by push) and reloads the conversation every 10 seconds until the socket is back. A **bot** chat waits for the socket, because TriviaBot and SupportBot reply only over it. Before this, sending was disabled in every chat ("Connection failed - Refresh page").
+
 ### Unread count
 
 Unread message counts are not pushed over WebSocket in real time. The client polls `GET /api/messages/unread/count` and marks conversations as read by calling `POST /api/messages/:userId/read` when a chat is opened.
@@ -533,3 +551,45 @@ Standard HTTP status codes are used throughout. Common patterns:
 - `404` — resource not found
 - `409` — conflict (duplicate username, already reported)
 - `500` — internal server error (sanitised message in production)
+
+## Conversation privacy and moderation
+
+| Method | Route | Behaviour |
+|---|---|---|
+| GET / PUT | `/api/users/me/dm-privacy` | Own authenticated session. PUT accepts only `{allowNewDms: boolean}`. Defaults to true. |
+| POST | `/api/messages/:messageId/dismiss-prompt` | Only the recipient of an eligible recent message. Mutes ordinary prompts from that sender for seven days. |
+| GET / POST | `/api/ban-appeal` | Current session only. GET returns the active ban’s version, policy, expiry, status and instructions or null. POST accepts only `version` and a 10–1,000 character `statement`. CSRF required. One submission per eligible ban. |
+| GET | `/api/admin/ban-appeals?offset=0` | Admin session. Up to 20 pending appeals, oldest first, with `more`. Statements are excluded. |
+| GET | `/api/admin/ban-appeals/:id` | Audited detail with original reason, statement and review mode. |
+| POST | `/api/admin/ban-appeals/:id/decision` | Admin and CSRF. Send `outcome` of `lifted` or `upheld`, `confirmReview: true` and `solo: true` only for the sole super admin exception. A stale appeal or unauthorized reviewer receives 409. |
+| GET | `/api/admin/moderation/accountability?days=30` | Super admin only, audited and no-store. Accepts 7, 30 (default) or 90 rolling days. Returns `asOf`, `days`, `totals`, per-moderator counts and grouped decisions by category, recommendation and applied penalty. A null moderator means unattributed. Excludes case IDs, evidence, notes and appeal statements. Returns 503 if the view cannot be logged. See [metric definitions](../07_business_process/01_moderation_workflow.md#25-moderator-accountability). |
+| GET | `/api/admin/moderation?offset=0&deadline=all` | Admin session. Up to 20 pending cases with `dueAt` and `deadline`, global counts including `soon` and `overdue`, oldest case, pause state and integration status. The default `all` sorts by priority first. Choose `soon`, `overdue`, `mine` or `attention` to filter before pagination and sort by earliest deadline. Counts for `mine` are specific to the signed-in moderator. Items and the oldest case include `confirmedCount` only for non-pilot reports with at least two confirmed cases in the past 90 days. |
+| POST | `/api/admin/moderation/:kind/:id/work` | Admin session and CSRF. Send `action` of `claim`, `renew`, `release` or `escalate`. The kind is `user` or `post`. Returns updated `work` or 409 for a conflict. A second review needs another staff account. Pilot escalation stays on the existing evidence-gated action route. |
+| GET | `/api/admin/moderation/:kind/work?ids=…` | Admin session, no-store. Up to 20 comma-separated UUIDs. Returns `id` and `work` for pending reports only. Eligible user reports include refreshed `guidance`. |
+| GET | `/api/admin/moderation/:kind/:id/activity` | Admin session, no-store. Up to 50 staff events, newest first. Each includes `actor`, `event` and `at`. |
+| GET | `/api/admin/moderation/deadlines` | Admin session, no-store. Returns only global `overdue` and `soon` counts for the other admin tabs. |
+| GET | `/api/admin/users/:id/risk-timeline?scope=all` | Admin session, audited, no-store. Returns current access, up to 25 newest events and `next`. Pass the URL-encoded `next` as `cursor` until null. Scopes are `all`, `reports`, `actions` and `confirmed`. The account-wide `confirmedCount` covers the past 90 days across pages and filters. The `confirmed` scope returns qualifying review events with `confirmedAction` set to `warn`, `restrict`, `suspend`, `ban` or `delete_post`. Optional `caseId` filters to one report UUID on this account before pagination. An unrelated UUID returns no events. Linked pending cases include `priority`, `dueAt` and `deadline`. Returns 503 if the audit cannot be recorded. |
+| PUT | `/api/admin/moderation/pauses` | Super admin only. Send `{feature, minutes}`. Feature is one of `registrations`, `conversations`, `posts`, `comments`, `friendRequests`. Minutes can be 15, 60, 360, 1440 or 0 to resume. |
+| GET | `/api/admin/moderation/pilot` | Super admin only. Returns status, configured release, job counts and aggregate closed-case feedback by release. No evidence or case IDs. |
+| PUT | `/api/admin/moderation/pilot` | Super admin with CSRF. Send `{"release":{"model":"...","version":"..."}}` matching the configured release or `{"release":null}` to stop. A mismatch returns 409. |
+| GET | `/api/admin/moderation/observations` | Admin session, no-store. Returns `mode` of `off`, `unconfigured` or `enabled`. Only super admins receive `stats` when enabled. |
+| POST | `/api/admin/moderation/:kind/:id/summary` | Admin request for a pending `user` or `post` case. Optional local review. Five requests per admin per minute. Returns 503 while observation is configured. |
+| GET | `/api/admin/reports` and `/api/admin/post-reports` | Optional `id` filters the list to a specific case. Pending rows include `work` with the current owner, claim expiry and second-review status. |
+
+Writes use the corresponding session's CSRF token. Opening a human conversation, HTTP sends and WebSocket sends all enforce reply-only privacy. A closed inbox returns HTTP 403 with “this user doesn't accept direct message”. A paused feature returns 503. Socket error frames for these refusals carry the message, receiverId and optional clientId for rollback. The recipient's history and newMessage payload may include `safetyPrompt` set to `language`, `threat` or `boundary`. The last value indicates a renewed private prompt after a recent request to stop. The sender's receipt omits this field.
+
+Use `Suspected underage account` as a reason on a user report to send the case to the urgent queue. This never creates a hold by itself.
+
+The server rejects withheld submissions and paused-account requests with HTTP 403 and `code: "SAFETY_REVIEW"`. A WebSocket sends an error frame with this code, then closes with 1008. A failed pre-publication check returns `SAFETY_UNAVAILABLE` (HTTP 503). Contradictory signup text returns 403 with `SAFETY_SIGNUP`. A hold case accepts only `dismiss` or `ban_user` through the authenticated admin action endpoint. A concurrent second decision returns 409.
+
+For server-created `pilot` cases the user report action endpoint requires an audited evidence view and `feedback` containing `category` from `shared/moderationPilot.ts` and `language` from `shared/moderationObservation.ts`. An `escalate` action omits feedback and requires a different moderator to finish. The remaining actions are `dismiss`, `warn_user`, `restrict_user` and `ban_user`. Only a human finding of a violation can support enforcement. Pilot cases reject `observation`, `flagAssessment` and local summaries.
+
+For an eligible pending contact case, `GET /api/admin/reports/:id/contact-review` requires an audited view of that case’s current evidence within 30 minutes. It returns a distinct conversation count, the number of distinct nonfriend accounts asked their age, up to 20 other case references and temporary limit status. Use the evidence endpoint separately for each exchange. `POST` to the same contact-review path with CSRF, `otherId` and `confirmedSeparateConcerns: true` applies a replies-only restriction for up to 24 hours. The same moderator must have viewed both snapshots. Ineligible pairs, stale views and retries return 409. Neither case closes on application.
+
+An open automatic **Possible ban evasion** report includes an `evasion` object in the admin list while the original ban is active. It contains `username`, `bannedAt` and a nullable `limitUntil`. The report description explains the signal. These reports accept `dismiss` or `ban_user`. A ban requires `flagAssessment: "confirmed"` and nonempty `adminNotes` documenting independent evidence. A stale ban or closed case returns 409. Dismissal expires only the associated limit.
+
+Eligible pending user reports include `guidance` with a fixed `category`, same-category `prior` count over 90 days and `recommended` action. Send `expectedGuidance` from `guidanceKey` in `shared/enforcement.ts` when confirming enforcement. The server recomputes guidance inside the decision transaction. A stale value returns 409. An override without a reason returns 400 even if the client omitted the expected value. Dismissals never require an override. An active ban cannot be replaced through ordinary report actions.
+
+For non-pilot cases both `PATCH /api/admin/reports/:id/action` and `PATCH /api/admin/post-reports/:id/action` accept an optional `observation` object with exactly `judgment` and `language` from `shared/moderationObservation.ts`. Invalid labels return 400. A successful closure can enqueue a [comparison](../06_analytics/03_moderation_observation.md) only when observation is enabled. User cases require an audited evidence view by the resolving admin. The response never includes predictions.
+
+For automatic cases only, `PATCH /api/admin/reports/:id/action` accepts optional `flagAssessment` values `confirmed` or `false_positive`. The latter requires `dismiss`. The admin moderation overview includes `flagQuality` with `confirmed`, `falsePositives` and `unassessed` counts for automatic cases closed in the last 30 days.

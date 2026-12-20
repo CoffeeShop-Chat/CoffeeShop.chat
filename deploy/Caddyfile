@@ -7,7 +7,45 @@
 
 coffeeshop.chat {
 	encode zstd gzip
-	reverse_proxy app:5000
+	# Emergency switch, even when Node is overloaded. Cookie presence only
+	# selects a page. The signup pause applies to all clients, including mobile.
+	@pausedSignup {
+		method POST
+		path /api/users/anonymous /api/users/anonymous/
+		file {
+			root /srv/traffic
+			try_files /pause
+		}
+	}
+	@pausedLanding {
+		method GET HEAD
+		path / /index.html
+		not header_regexp Cookie "(^|; *)sessionToken=[^;]+"
+		not query returning=1
+		file {
+			root /srv/traffic
+			try_files /pause
+		}
+	}
+	handle @pausedSignup {
+		header Cache-Control no-store
+		header Retry-After 60
+		header Content-Type application/json
+		respond `{"code":"SIGNUP_BUSY","message":"All tables are occupied. Please try again in a minute."}` 503
+	}
+	handle @pausedLanding {
+		header Cache-Control no-store
+		header Retry-After 60
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+		rewrite * /waiting.html
+		file_server {
+			root /srv/pages
+			status 503
+		}
+	}
+	handle {
+		reverse_proxy app:5000
+	}
 
 	# SECURITY (audit B14): the mobile client authenticates the WebSocket by passing
 	# the session token as a `/ws?token=...` query param. Do NOT enable an access

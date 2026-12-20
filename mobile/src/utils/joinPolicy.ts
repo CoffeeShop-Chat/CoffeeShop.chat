@@ -85,7 +85,7 @@ export function welcomeNote(policy: PublicJoinPolicy): string | null {
   }
 }
 
-export type JoinLocationProblem = 'denied' | 'imprecise' | 'unavailable' | 'rate_limited' | 'network';
+export type JoinLocationProblem = 'simulated' | 'denied' | 'imprecise' | 'unavailable' | 'rate_limited' | 'network';
 
 export function locationProblemMessage(problem: JoinLocationProblem, policy: PublicJoinPolicy): string {
   switch (problem) {
@@ -93,6 +93,10 @@ export function locationProblemMessage(problem: JoinLocationProblem, policy: Pub
       return usesCode(policy.rule)
         ? "The app needs your location once to check you're nearby. Allow it in Settings, or enter a code."
         : "The app needs your location once to check you're nearby. Allow it in Settings and try again.";
+    case 'simulated':
+      return usesCode(policy.rule)
+        ? 'Your device marked this reading as simulated. Try a fresh location or enter a code.'
+        : 'Your device marked this reading as simulated. Try a fresh location to confirm you are nearby.';
     case 'imprecise':
       return usesCode(policy.rule)
         ? 'This check needs your precise location. Tap Check again and allow precise location, or enter a code.'

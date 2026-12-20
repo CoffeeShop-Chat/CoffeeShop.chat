@@ -7,12 +7,13 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import {Appbar, ActivityIndicator, Text} from 'react-native-paper';
+import {Appbar, ActivityIndicator, Button, Text} from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
 import type {Message} from '../../types/schema';
 import apiClient from '@services/apiClient';
+import {UserReportDialog} from '@components/UserReportDialog';
 import {useWebSocket} from '@contexts/WebSocketContext'; // For receiving messages
 import {useUser} from '@contexts/UserContext';
 import {MessageBubble} from '@components/MessageBubble';
@@ -102,10 +103,14 @@ export function ChatScreen() {
   const route = useRoute<ChatScreenRouteProp>();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
+  const [quietAfter, setQuietAfter] = useState(0);
+  const [acting, setActing] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const {onMessage} = useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
+  useEffect(() => setQuietAfter(0), [userId]);
   const flatListRef = useRef<FlatList>(null);
 
   const [isOtherUserTyping, _setIsOtherUserTyping] = useState(false);
@@ -125,6 +130,14 @@ export function ChatScreen() {
     trackScreenView({screen_name: 'Chat', screen_class: 'ChatScreen'});
     trackChatSessionStart(userId);
   }, [userId]);
+
+  const contact = useQuery({
+    queryKey: ['contact', userId, user?.id],
+    queryFn: () => apiClient.get<{paused: boolean}>(`/api/messages/${userId}/contact`),
+    enabled: !!userId && !isBot(username),
+    refetchInterval: 30000,
+    retry: false,
+  });
 
   // Fetch message history
   const {
@@ -198,10 +211,9 @@ export function ChatScreen() {
       // Note: REST endpoint handles WebSocket delivery to online receivers
       // and push notifications for offline receivers - no need to call wsSendMessage
     },
-    onError: (_error, _content, context) => {
-      // The send failed: drop the optimistic echo. (Text sends showed no alert
-      // before this change — that behaviour is preserved; only the temp row is
-      // cleaned up.)
+    onError: (error, _content, context) => {
+      void contact.refetch();
+      Alert.alert('Message not sent', error.message.replace(/^\d+: /, ''));
       if (context?.tempId) {
         queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
           old ? old.filter(m => m.id !== context.tempId) : old,
@@ -243,6 +255,7 @@ export function ChatScreen() {
       }, 100);
     },
     onError: (error: any) => {
+      void contact.refetch();
       Alert.alert('Error', error.message || 'Failed to send voice message');
     },
   });
@@ -318,9 +331,39 @@ export function ChatScreen() {
     () => sortByCreatedAt(messagesData ?? []),
     [messagesData],
   );
+  const cues = messages.filter(m => {
+    if (m.senderId !== userId || m.receiverId !== user?.id || !m.safetyPrompt) return false;
+    if (!quietAfter) return true;
+    // New cues are server-authorized. Keep stale language prompts hidden
+    // without suppressing future cues in a chat left open for a week.
+    const elapsed = new Date(m.createdAt ?? 0).getTime() - quietAfter;
+    return m.safetyPrompt === 'language' ? elapsed >= 7 * 86_400_000 : elapsed > 0;
+  }).reverse();
+  const prompt = cues.find(m => m.safetyPrompt === 'threat') ?? cues[0];
+  const answer = async (block: boolean) => {
+    setActing(true);
+    try {
+      if (block) {
+        await apiClient.post('/api/users/ignore', {userId});
+        for (const key of ['activeUsers', 'conversations', 'friends', 'friend-requests', 'ignoredUsers']) {
+          queryClient.invalidateQueries({queryKey: [key]});
+        }
+        navigation.goBack();
+      } else {
+        await apiClient.post(`/api/messages/${prompt.id}/dismiss-prompt`);
+        setQuietAfter(new Date(prompt.createdAt ?? 0).getTime());
+        queryClient.invalidateQueries({queryKey: ['messages', userId]});
+      }
+    } catch {
+      Alert.alert('Could not save your choice', 'Please try again.');
+    } finally {
+      setActing(false);
+    }
+  };
 
   // Handle send message
   const handleSendMessage = (content: string) => {
+    if (contact.data?.paused) return;
     trackChatMessage({
       message_length: content.length,
       recipient_id: userId,
@@ -330,6 +373,7 @@ export function ChatScreen() {
 
   // Handle send audio message
   const handleSendAudio = (audioBase64: string, duration: number) => {
+    if (contact.data?.paused) return;
     trackChatMessage({
       message_length: 0,
       recipient_id: userId,
@@ -361,38 +405,6 @@ export function ChatScreen() {
     [currentlyPlayingId, audioIsPlaying, pauseAudio, playAudio],
   );
 
-  // Handle report user (conversation context — server attaches an evidence snapshot)
-  const handleReportUser = () => {
-    Alert.prompt(
-      'Report User',
-      `Why are you reporting ${username}? The last messages of this conversation will be attached as evidence.`,
-      [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Submit',
-          onPress: async (reason?: string) => {
-            if (!reason || !reason.trim()) return;
-            try {
-              await apiClient.post('/api/users/report', {
-                reportedUserId: userId,
-                reasons: [reason.trim().slice(0, 100)],
-                customReason: null,
-                timestamp: new Date().toISOString(),
-                contextType: 'conversation',
-              });
-              Alert.alert('Thank you', 'Your report has been submitted for review.');
-            } catch (err: any) {
-              Alert.alert('Error', err.message || 'Failed to submit report');
-            }
-          },
-        },
-      ],
-      'plain-text',
-      '',
-    );
-  };
-
-  // Handle delete conversation
   const handleDeleteConversation = () => {
     Alert.alert(
       'Delete Conversation',
@@ -428,7 +440,7 @@ export function ChatScreen() {
         <View style={styles.triviaContainer}>
           <TriviaTicket
             data={trivia}
-            disabled={!isLast}
+            disabled={!isLast || !!contact.data?.paused}
             onAnswer={n => handleSendMessage(String(n))}
           />
         </View>
@@ -512,7 +524,9 @@ export function ChatScreen() {
             ) : undefined
           }
         />
-        <Appbar.Action icon="flag" onPress={handleReportUser} />
+        {!isBot(username) && (
+          <Appbar.Action icon="flag" accessibilityLabel="Report user" onPress={() => setReportOpen(true)} />
+        )}
         <Appbar.Action
           icon="delete"
           onPress={handleDeleteConversation}
@@ -520,6 +534,18 @@ export function ChatScreen() {
         />
       </Appbar.Header>
 
+      {reportOpen && (
+        <UserReportDialog
+          key={userId}
+          userId={userId}
+          username={username}
+          context="conversation"
+          onDismiss={() => setReportOpen(false)}
+          onSubmitted={blocked => {
+            if (blocked) navigation.goBack();
+          }}
+        />
+      )}
       {/* Messages List */}
       <View style={[styles.messagesContainer, {backgroundColor: theme.colors.background}]}>
         {isLoading ? (
@@ -554,12 +580,35 @@ export function ChatScreen() {
         )}
       </View>
 
+      {contact.data?.paused && (
+        <View style={[styles.checkIn, {backgroundColor: theme.colors.surfaceVariant}]}>
+          <Text variant="titleSmall">Conversation paused</Text>
+          <Text>Please don’t contact this person elsewhere. If you suspect they’re under 18, report the account.</Text>
+          <View style={styles.checkActions}>
+            <Button compact onPress={() => setReportOpen(true)}>Report concern</Button>
+            <Button compact onPress={() => navigation.goBack()}>Close chat</Button>
+          </View>
+        </View>
+      )}
+      {!contact.data?.paused && !isBot(username) && prompt && (
+        <View style={[styles.checkIn, {backgroundColor: theme.colors.surfaceVariant}]}>
+          <Text variant="titleSmall">Do you want to block {username}?</Text>
+          <Text numberOfLines={2}>“{prompt.content}”</Text>
+          <Text variant="bodySmall">Blocking removes any friendship. “No” quiets prompts here for 7 days, except for threats or insults after you ask them to stop.</Text>
+          <View style={styles.checkActions}>
+            <Button compact disabled={acting} onPress={() => answer(true)}>Yes, block</Button>
+            <Button compact disabled={acting} onPress={() => answer(false)}>No</Button>
+            <Button compact disabled={acting} onPress={() => setReportOpen(true)}>Report</Button>
+          </View>
+        </View>
+      )}
       {/* Message Input */}
       <MessageInput
         onSend={handleSendMessage}
         onSendAudio={handleSendAudio}
         onTyping={handleTyping}
         disabled={
+          !!contact.data?.paused ||
           isLoading ||
           sendMessageMutation.isPending ||
           sendAudioMessageMutation.isPending
@@ -570,6 +619,8 @@ export function ChatScreen() {
 }
 
 const styles = StyleSheet.create({
+  checkIn: {paddingHorizontal: 16, paddingTop: 8, gap: 4},
+  checkActions: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
   container: {
     flex: 1,
   },

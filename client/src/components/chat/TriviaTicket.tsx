@@ -14,7 +14,7 @@ export interface TriviaTicketData {
   options: string[];
 }
 
-// Matches: "Here's a {difficulty} question about {interest}:\n\n{question}\n\n
+// Matches: "Here's a(n) {difficulty} question about {interest}:\n\n{question}\n\n
 //           1. opt\n2. opt\n...\n\nType the number (1-4) of your answer!"
 export function parseTriviaQuestion(content: string | null | undefined): TriviaTicketData | null {
   if (!content) return null;

@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
-import {Platform} from 'react-native';
+import {Alert, Platform} from 'react-native';
 import {PaperProvider, RadioButton} from 'react-native-paper';
 import {cafeLightTheme} from '../theme/cafeQuotidien';
 import LocationSelector, {type LocationData} from './LocationSelector';
@@ -210,4 +210,25 @@ describe('asks for the location permission of the platform it runs on', () => {
     await setTypeAsync('gps');
     expect(permissions().request).toHaveBeenCalledWith('fine');
   });
+});
+
+it('discards a simulated fix, allows Anywhere and accepts a subsequent device reading', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  permissions().request.mockResolvedValue('granted');
+  geo().getCurrentPosition
+    .mockImplementationOnce((ok: Function) => ok({mocked: true, coords: {latitude: 1, longitude: 2}}))
+    .mockImplementationOnce((ok: Function) => ok({mocked: false, coords: {latitude: 3, longitude: 4}}));
+  const {onChange, setTypeAsync, setType, hintNodes} = setup();
+  try {
+    await setTypeAsync('gps');
+    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({type: 'gps'}));
+    expect(hintNodes()).toHaveLength(1);
+    expect(alert).toHaveBeenCalledWith('Simulated location', expect.stringContaining('Anywhere'));
+    setType('none');
+    expect(onChange).toHaveBeenLastCalledWith({type: 'none'});
+    await setTypeAsync('gps');
+    expect(onChange).toHaveBeenLastCalledWith({type: 'gps', latitude: 3, longitude: 4});
+  } finally {
+    alert.mockRestore();
+  }
 });

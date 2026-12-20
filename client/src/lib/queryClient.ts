@@ -8,6 +8,15 @@ async function throwIfResNotOk(res: Response) {
     let errorMessage = text;
     try {
       const parsed = JSON.parse(text);
+      if (res.status === 403 && parsed.reviewSession === true && typeof window !== 'undefined') {
+        window.location.replace("/");
+      }
+      if (res.status === 403 && parsed.code === "ACCOUNT_BANNED" && typeof window !== "undefined") {
+        window.dispatchEvent(new Event("account-banned"));
+      }
+      if (res.status === 403 && parsed.code === 'SAFETY_REVIEW' && !res.url?.includes('/api/auth/') && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event("account-safety-review"));
+      }
       if (parsed.message) {
         errorMessage = parsed.message;
       }

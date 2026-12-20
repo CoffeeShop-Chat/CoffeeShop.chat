@@ -22,9 +22,9 @@ All responses pass through a per-request Helmet middleware in `server/index.ts`.
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Cross-Origin-Embedder-Policy` | disabled (required for third-party resources) |
 
-In production, inline `<script>` and `<style>` tags in `index.html` are rewritten at serve time by a Node HTML parser to carry the per-request nonce.
+In production, inline `<script>` and `<style>` tags in `index.html` are rewritten at serve time by a Node HTML parser to carry the per-request nonce. Every page, the home page included, is served through that rewrite: `server/staticServing.ts` keeps `express.static` from answering `/` and `/index.html` itself. Before 2026-12-16 it did, so the landing page went out without nonces and browsers blocked its inline analytics loader (found when GA4 was switched on; pinned by `tests/unit/staticServing.test.ts`).
 
-> **Deferred hardening:** `scriptSrc` still includes `'unsafe-inline'`. The per-request nonce machinery exists and is wired for production HTML injection, but removing `'unsafe-inline'` from `scriptSrc` (full nonce-only enforcement) is deferred until host selection, since it requires verifying that all third-party tags carry the nonce in the chosen production environment.
+> **Production is nonce-only:** `buildScriptSrc` (`server/app.ts`) leaves `'unsafe-inline'` out of `scriptSrc` in production (development keeps it for Vite's hot reload), so an inline script without the nonce does not run. Pinned by `tests/unit/cspScriptSrc.test.ts`.
 
 CORS is restricted to `/api/*` routes only. Allowed origins are built at startup from `ALLOWED_ORIGINS` env var plus hard-coded Replit and custom-domain entries (`geo-whisper-monami.replit.app`, `coffeeshop.chat`). In production, requests with an unknown `Origin` header are rejected.
 
@@ -42,21 +42,30 @@ Source: `server/security.ts`
 
 | Limiter | Window | Max | Applies to |
 |---|---|---|---|
-| `apiLimiter` | 15 min | 400 requests | General API endpoints |
-| `createUserLimiter` | 60 min | 5 (default; `SIGNUP_LIMIT_PER_HOUR`) | Account creation (`POST /api/users/anonymous`). Every attempt counts, refused ones included (a taken username, a missing or wrong invite code) — so it also slows invite-code guessing |
-| `messageLimiter` | 1 min | 30 | Message sends |
-| `postLimiter` | 15 min | 10 | Post creation |
-| `reportLimiter` | 60 min | 10 | User/post reports |
-| `ratingLimiter` | 60 min | 20 | Rating submissions |
-| `passwordResetLimiter` | 60 min | 3 | Password reset requests |
-| `linkEmailLimiter` | 60 min | 5 | Email linking |
-| `magicLinkLimiter` | 60 min | 5 | Magic link requests |
-| `loginLimiter` | 15 min | 10 | Login attempts (user **and** admin) |
+| `apiLimiter` | 15 min | 400 requests | General API endpoints (**per account**) |
+| `createUserLimiter` | 60 min | 50 per IP by default | Account creation, including unsuccessful attempts |
+| `signupClientLimiter` | 60 min | 5 per cookie | Account creation, including unsuccessful attempts |
+| `messageLimiter` | 1 min | 30 | Message sends (**per account**) |
+| `postLimiter` | 15 min | 10 | Post creation (**per account**) |
+| `commentLimiter` | 15 min | 20 | Comment creation (**per account**) |
+| `likeLimiter` | 15 min | 60 | Likes and unlikes together (**per account**) |
+| `reportLimiter` | 60 min | 10 | User/post reports (**per account**) |
+| `ratingLimiter` | 60 min | 20 | Rating submissions (**per account**) |
+| `friendRequestLimiter` | 60 min | 30 | Friend requests (**per account**) |
+| `duelLimiter` | 1 min | 30 | Duel create / answer / rematch (**per account**) |
+| `passwordResetLimiter` | 60 min | 3 per IP | Admin password resets |
+| `userResetLimit` | 60 min | 3 per email, 30 per IP | User password resets |
+| `linkEmailLimiter` | 60 min | 5 | Email linking (**per account**) |
+| `userMagicLinkLimit` | 60 min | 5 per email, 50 per IP | Magic links |
+| `loginLimiter` | 15 min | 10 per IP | Admin authentication |
+| `userLoginLimit` | 15 min | 10 per email, 100 per IP | User login |
 | `inviteValidateLimiter` | 1 min | 20 | Invite-code validation (`POST /api/invite/validate`) — prevents brute-force code enumeration |
 | `joinCheckLimiter` | 1 min | 10 | Nearby pre-check (`POST /api/join/check`) — slows probing of the venue position |
 | `inviteRequestLimiter` | 60 min | 3 | Self-serve invite requests (`POST /api/invite/request`), keyed per IP. `skipFailedRequests: true` — a `400` (malformed body) does not consume the budget, only requests that pass validation and attempt a write count, so retrying a typo isn't punished |
 
-**Sign-up limit and shared addresses.** The limiters are keyed per client IP, so everyone behind one address (a venue's Wi-Fi, an office, a campus) shares a single budget. The default of 5 sign-up attempts an hour suits a server where invitation codes are the real control (coffeeshop.chat). A server that expects many people to join from one shared address should raise it with `SIGNUP_LIMIT_PER_HOUR` (about `30` for a venue). Only a positive whole number is accepted; anything else keeps the default of 5, and the startup log states the value in force (`Sign-up limit: N attempts per hour per address`) and says when a set value was ignored. Raising it weakens spam-account and code-guessing protection in proportion, so raise it only as far as the room needs. `tests/unit/signupLimit.test.ts` pins the parsing, the default, and that refused attempts count.
+**Per-account limits.** Signed-in accounts each get an independent budget. The normal shared IP ceiling is 50 times that budget. HTTP messages and user/post reports each have an additional pool of 2,000 first attempts per IP per window, one per established account with a known creation time. Repeat attempts, fresh accounts and overflow use the normal budget. Each process tracks its own limits. Requests refused at the account limit do not consume the shared reserve. Unauthenticated calls to these routes still share one IP budget.
+
+**Shared addresses.** The signup cookie lasts one hour and is scoped to `/api/users/anonymous`. It holds a random identifier, with no device fingerprint. Clients can clear or omit it. The separate IP ceiling (`SIGNUP_LIMIT_PER_HOUR`, default 50) bounds that traffic and can still affect busy shared networks. A positive integer overrides the default on restart. Public authentication uses a process-local HMAC of the trimmed, lowercased email, including unknown addresses, with a separate network limit. Admin limits are independent. See `tests/unit/sharedNetwork.test.ts` and `tests/unit/signupLimit.test.ts`.
 
 **Backups.** Production dumps hold everything the database holds, including locations and messages. `deploy/backup.sh` encrypts each one with `age` to a public key (`BACKUP_AGE_RECIPIENT`) before it is written, so neither the copy on the server's disk nor the copy in OneDrive is readable without the private key, which is kept off the server. This protects the copies; it does not protect the live database on the same machine. The script fails closed: with no key configured it writes nothing unless `BACKUP_ALLOW_PLAINTEXT=yes`.
 
@@ -65,6 +74,25 @@ Source: `server/security.ts`
 **Admin second sign-in step (required for every admin).** After the password, an admin session is half-open: `admin_sessions.second_step_at` is null, it lasts 10 minutes, and `requireAdmin` refuses it (`401`, `code: "SECOND_STEP_REQUIRED"`). It becomes a full 24-hour session only after a code from an authenticator app (TOTP, RFC 6238: 6 digits, 30-second steps, one step of drift, each step accepted once per secret — `server/totp.ts`) or a single-use backup code. The authenticator secret is stored AES-256-GCM-encrypted and the 10 backup codes as HMAC-SHA-256, both keyed by `ADMIN_TWO_STEP_KEY` from the server's settings (`server/adminTwoStepSecrets.ts`), so a database copy holds nothing usable. In production, no valid key means admin sign-in answers `503` — it fails closed. Set-up, new backup codes, moving to a new phone, signing in with a backup code and a reset are audit-logged. A password reset does not remove the step; for a lost phone with no backup codes, `scripts/resetAdminTwoStep.ts --email …` on the server clears it and signs that admin out. The sign-in routes of the second step carry no CSRF token (none can be issued before sign-in completes); the admin cookie is `SameSite=Strict`, as for the password login. Design: `docs/superpowers/specs/2026-12-10-admin-two-step-signin-design.md`.
 
 **WebSocket rate limit** (PostgreSQL-backed): 30 messages per minute per user, enforced via `checkWebSocketRateLimit()` in `server/security.ts`. The key is `ws:<userId>`.
+
+**Per-recipient message cap** (PostgreSQL-backed): 15 messages a minute from one account to any one person, key `convo:<senderId>:<receiverId>`, applied on **both** message paths (WebSocket `sendMessage` and `POST /api/messages`) through `withinConversationLimit` in `server/routes.ts`. Until 2026-12-16 only the WebSocket path had it, so the HTTP route allowed 30 a minute to one person (each a push when they are offline). The HTTP path answers `429`.
+
+**First-day rules for new accounts** (since 2026-12-16, `server/newAccount.ts`). With open sign-up an account costs nothing, so what a fresh account can do is what a spammer gets per account. For `NEW_ACCOUNT_HOURS` (default 24) after `users.created_at`:
+- at most `NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY` (default 10) **new** conversations in a rolling 24 hours — a conversation counts when this account sent its first message (`storage.countNewContactsSince`). Messages in a conversation that already exists, in either direction, are never limited, so replies are free. Both message paths (`checkNewAccountDm` in `server/routes.ts`); bots exempt; HTTP answers `429`, WebSocket an `error` frame.
+- no links (`containsLink`: `http(s)://`, `www.`, `t.me/`-style short links and bare domains on a list of common TLDs) in posts, comments, the bio (sign-up, `PUT /api/users/profile`, `PATCH /api/users/me`) or a first message to a stranger → `400 "Links are available after your first day."`. A link in a conversation the other person started is allowed.
+- at most 3 posts per 15 minutes (DB key `newpost:<userId>`), on top of `postLimiter`'s 10.
+
+Registered (email-linked) accounts are **not** exempt: linking an email is free too, so it says nothing about intent, and the window is short. Pinned by `tests/unit/newAccount.test.ts` and `tests/integration/newAccountLimits.test.ts`.
+
+**Location changes** (since 2026-12-16): at most 10 an hour per account (DB key `location:<userId>`), counted across `POST /api/users/location` and `PATCH /api/users/me` (including a city choice, which sets city coordinates) → `429`. Only real changes count (`isLocationChange`: gaining or dropping a location, or moving 1 km or more), so a client re-sending the same position never uses the budget. This stops one account sweeping discovery around the world. There is deliberately no "impossible jump" check: picking a city far away is a normal use. Pinned by `tests/integration/locationChangeLimit.test.ts`.
+
+**Possible ban evasion.** After admission and before issuing a session, `server/banEvasion.ts` checks active bans and records at most one high-priority report per signup. In descending order of strength, the signals are a valid session, the same signup cookie within one hour, or the same signup network plus a substantial matching bio from an account banned within seven days. The last comparison requires 40 characters and 12 distinct letters or digits. A shared address alone never triggers this detector. Cookie and bio matches are review-only. Only the session match applies a replies-only restriction for at most one hour, capped by ban expiry. Expiry, reversal or deletion of the original ban disables enforcement. A moderator can dismiss early. The linked ban reference is removed on resolution.
+
+No new browser identifier or fingerprint is created. The existing signup cookie is digested with a separate purpose prefix under `IP_HASH_SECRET`. An unset secret falls back to a per-process key, so marker matching can miss across restarts or instances. The cleanup job removes expired markers every minute and queries ignore them immediately. No extra copy of a bio or session token is stored. The detector requires active SupportBot for reporting. If detection is unavailable, signup proceeds without this additional restriction and the server logs a diagnostic. Fresh clients without matching signals can pass. Run `npm test -- banEvasion moderationWeb sharedNetwork ipBans openSignupAbuse` on the test database.
+
+**Network bans** (since 2026-12-16): the hashed sign-up IP is stored on each account (`users.signup_ip_hash`) and an admin can refuse new sign-ups from a user's network for 1–365 days (`ip_bans`); refused sign-ups get a generic `403`. See [User and Admin Management §13](../07_business_process/02_user_and_admin_management.md) and [Privacy §1](./04_privacy_and_gdpr.md).
+
+**`storage.checkRateLimit` counts exactly** (fixed 2026-12-16): it compares against the UTC wall time Drizzle stores in the `timestamp` column. Before, on a machine whose clock is not UTC, the second call in a window saw the window as expired and restarted at 1, allowing one extra call. Production runs in UTC, so it was exact there.
 
 Account-level lockout (separate from rate limiting) applies after 5 failed password login attempts, locking the account for 15 minutes. Admin accounts have the same 5-attempt / 15-minute rule via `server/adminRoutes.ts`, and wrong second-step codes count in the same counter as wrong passwords; it is cleared only by a complete sign-in, not by the password alone. Admin login (`POST /api/admin/auth/login`) uses the strict `loginLimiter` (10 req / 15 min) rather than the general `apiLimiter`.
 
@@ -76,7 +104,7 @@ All API inputs are validated at the server boundary using Drizzle-generated Zod 
 
 - **`sanitizeUsername(username)`** — strips any character that is not alphanumeric, underscore, or hyphen; truncates to 15 characters.
 - **`validateUsername(username)`** — enforces the regex `^[a-zA-Z0-9_-]{3,15}$`.
-- **`sanitizeText(text, maxLength)`** — strips `<` and `>` characters (HTML injection prevention) **plus** C0 control characters, `DEL`, and the byte-order mark (BOM); trims whitespace; truncates to `maxLength` (default 1000). It deliberately **preserves** zero-width joiners (`U+200C`/`U+200D`) so emoji sequences and Indic/Bengali text are not corrupted. Used on message content, post content, bios, report reasons, and post comment content. Primary XSS protection remains the client rendering all such content as plain text (no `dangerouslySetInnerHTML`); `sanitizeText` is defense-in-depth.
+- **`sanitizeText(text, maxLength)`** — removes a `<` that starts something tag-like (`<` + optional spaces + a letter, `/`, `!` or `?`; repeated until none is left) as HTML-injection defence in depth, while lone brackets stay (`<3`, `x > 5`, `U1->U2`; until 2026-12-16 every `<` and `>` was deleted) **plus** C0 control characters, `DEL`, and the byte-order mark (BOM); trims whitespace; truncates to `maxLength` (default 1000). It deliberately **preserves** zero-width joiners (`U+200C`/`U+200D`) so emoji sequences and Indic/Bengali text are not corrupted. Used on message content, post content, bios, report reasons, and post comment content. Primary XSS protection remains the client rendering all such content as plain text (no `dangerouslySetInnerHTML`); `sanitizeText` is defense-in-depth.
 - **`validateTextLength(text, min, max)`** — checks trimmed length is within bounds.
 - **`validateCoordinates(lat, lng)`** — rejects non-`number` types (prevents string coercion attacks), NaN, and out-of-range values (lat: −90 to 90, lng: −180 to 180).
 
@@ -110,7 +138,7 @@ A successful password reset invalidates **all** of the user's sessions (`storage
 
 ## 6. Ban Checking
 
-The `checkIfBanned` middleware in `server/security.ts` and `server/adminAuth.ts` queries `bannedUsers` for an active ban on every authenticated request. Banned users receive a `403` response including the ban reason and expiry (if set). Permanent bans have `expiresAt = null`.
+The session middleware and WebSocket handshake in `server/routes.ts` check for an active account ban. Normal requests return HTTP 403 with `ACCOUNT_BANNED` and no private reason. A verified password or magic link can restore the session cookie for status, appeal, CSRF and logout without returning profile data. Data export and deletion retain their separate session checks. Each appeal is bound to the ban ID and original timestamp. The decision transaction locks both records and rechecks eligibility, reviewer and prior access to the appeal.
 
 ---
 

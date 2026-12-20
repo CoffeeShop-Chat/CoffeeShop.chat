@@ -33,6 +33,7 @@ jest.mock('./serverStore', () => ({getActiveServer: () => mockServer}));
 
 import {Platform} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
+import {onSafetyReview} from './safetyReview';
 import { apiClient } from './apiClient';
 
 const A = 'https://coffeeshop.chat';
@@ -54,6 +55,23 @@ beforeEach(() => {
   mockKeychain['csrf_token:coffeeshop.chat'] = 'csrf-test-token';
   // Reset the in-memory CSRF cache so the Keychain mock is consulted each time
   (apiClient as any).csrfTokens.clear();
+});
+
+it('announces an authenticated safety hold once and keeps credentials', async () => {
+  const listener = jest.fn();
+  const unsubscribe = onSafetyReview(listener);
+  try {
+    fetchMock.mockResolvedValue({
+      ...okResponse({code:'SAFETY_REVIEW',message:'Access paused'}), ok:false, status:403,
+    });
+    await expect(apiClient.get('/api/users/me')).rejects.toThrow('Access paused');
+    expect(listener).toHaveBeenCalledWith(A, 'Access paused');
+    await expect(apiClient.post('/api/auth/login', {})).rejects.toThrow('Access paused');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(mockKeychain['csrf_token:coffeeshop.chat']).toBeTruthy();
+  } finally {
+    unsubscribe();
+  }
 });
 
 describe('apiClient extraHeaders', () => {
@@ -177,7 +195,12 @@ describe('apiClient.clearSession', () => {
   });
 
   it("iOS: removes the active server's cookies by name and nothing else", async () => {
-    await apiClient.clearSession();
+    const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+    try {
+      await apiClient.clearSession();
+    } finally {
+      ios.restore();
+    }
     expect((CookieManager.clearByName as jest.Mock).mock.calls).toEqual([
       [A, 'sessionToken'],
       [A, 'other'],
@@ -216,7 +239,28 @@ describe('apiClient.clearSession', () => {
       headers: { get: () => null },
     });
     await expect(apiClient.get('/api/users/me')).rejects.toThrow('Session expired');
-    expect((CookieManager.clearByName as jest.Mock).mock.calls).toEqual([[B, 'sessionToken']]);
+    if (Platform.OS === 'ios') {
+      expect((CookieManager.clearByName as jest.Mock).mock.calls).toEqual([[B, 'sessionToken']]);
+    } else {
+      expect((CookieManager.setFromResponse as jest.Mock).mock.calls).toEqual([
+        [B, 'sessionToken=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+      ]);
+    }
     expect(mockKeychain).toEqual({ 'csrf_token:coffeeshop.chat': 'csrf-test-token' });
   });
+});
+
+it('keeps the signup retry cookie scoped and preserves expiry alongside the session', async () => {
+  const signup = '/api/users/anonymous';
+  const budget = 'signupBudget=abc; Path=/api/users/anonymous; Expires=Sun, 20 Dec 2026 02:00:00 GMT; HttpOnly';
+  fetchMock.mockResolvedValueOnce(okResponse({}, {'set-cookie': budget + ', sessionToken=ok; Path=/'}));
+  mockCookies[A + signup] = {signupBudget: {name: 'signupBudget', value: 'abc'}};
+  await apiClient.post(signup, {});
+  expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('signupBudget=abc');
+  expect(CookieManager.setFromResponse).toHaveBeenCalledWith(A, budget);
+  expect(CookieManager.set).toHaveBeenCalledTimes(1);
+  expect(CookieManager.set).toHaveBeenCalledWith(A, {name: 'sessionToken', value: 'ok'});
+  mockCookies[A] = mockCookies[A + signup];
+  await apiClient.get('/api/users/me');
+  expect(fetchMock.mock.calls[1][1].headers.Cookie).toBeUndefined();
 });

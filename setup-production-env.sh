@@ -30,7 +30,6 @@ TRUST_PROXY=1
 
 # Optional
 PORT=5000
-VITE_GA4_MEASUREMENT_ID=G-6KY5D87MX3
 LOG_LEVEL=info
 EOF
 echo "─────────────────────────────────────────────────────────────"
@@ -64,7 +63,6 @@ TRUST_PROXY=1
 
 # Optional settings
 PORT=5000
-VITE_GA4_MEASUREMENT_ID=G-6KY5D87MX3
 LOG_LEVEL=info
 EOF
     echo "✅ Created .env.production"

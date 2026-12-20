@@ -136,10 +136,7 @@ const mounted: {tree: renderer.ReactTestRenderer; queryClient: QueryClient}[] = 
 
 const renderScreen = async (el: React.ReactElement) => {
   const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {retry: false, gcTime: 0},
-      mutations: {retry: false, gcTime: 0},
-    },
+    defaultOptions: {queries: {retry: false, gcTime: Infinity}, mutations: {retry: false, gcTime: Infinity}},
   });
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {

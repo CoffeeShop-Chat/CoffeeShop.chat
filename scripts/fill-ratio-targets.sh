@@ -9,7 +9,7 @@
 # floor per difficulty (FLOOR_BY_DIFFICULTY in server/triviaConfig.ts), so the
 # generator's thin-cell sweep targets easy→300 and medium→200 independently.
 #
-# Local/dev only: drives the live `claude` + `codex` subscription CLIs. Long-
+# Local/dev only: drives the live `claude` subscription CLI. Long-
 # running (hours). Stops on completion, saturation (models stop producing new
 # unique questions), or MAX_PASSES. Safe to re-run / resume — it reads live DB
 # counts each pass, so it just continues from wherever the pool is.
@@ -26,33 +26,20 @@ export TRIVIA_FLOOR_EASY=${TRIVIA_FLOOR_EASY:-300}
 export TRIVIA_FLOOR_MEDIUM=${TRIVIA_FLOOR_MEDIUM:-200}
 export TRIVIA_FLOOR_HARD=${TRIVIA_FLOOR_HARD:-0}   # 0 → hard never thin (untouched)
 
-# Candidates requested per cell per provider per pass (×2 providers, minus
-# dedup/structural/consensus drops). One CLI call authors this many in a single
+# Candidates requested per cell per pass (minus dedup/structural/validation
+# drops). One CLI call authors this many in a single
 # 240s-timeout invocation — keep it modest (20 is the proven, safe value).
 export AI_BATCH_PER_CELL=${AI_BATCH_PER_CELL:-20}
 
-# Provider topology: Claude AUTHORS (cheap — one call yields many questions),
-# Codex VALIDATES every candidate (the heavy, ~20×-more-calls phase). This spares
-# Claude balance and leans on Codex, which currently has the larger balance.
-# Output is tagged source=ai:codex-validated (single validator) so a later Claude
-# cross-verify sweep can find and re-check it. Set AI_TOPOLOGY=cross to revert to
-# dual-model author+verify.
-export AI_TOPOLOGY=${AI_TOPOLOGY:-gen-validate}
-export AI_GENERATOR=${AI_GENERATOR:-claude}
-
-# Per-provider concurrent CLI caps, matched to the topology: Claude only authors
-# (few calls) → low cap; Codex validates everything (the bulk) → high cap. This
-# also keeps Claude well under its hourly subscription limit. LESSON (2026-06-01):
-# 8 Claude concurrent sustained EXHAUSTED the hourly Claude balance — keep Claude
-# modest. AI_CONCURRENCY (outer fan-out) is kept ≥ the sum of the two caps.
-export AI_CLAUDE_CONCURRENCY=${AI_CLAUDE_CONCURRENCY:-2}
-export AI_CODEX_CONCURRENCY=${AI_CODEX_CONCURRENCY:-8}
-export AI_CONCURRENCY=${AI_CONCURRENCY:-10}
-
-# Claude model for the (now author-only) generation step. Sonnet is fast +
-# economical; override with AI_CLAUDE_MODEL=<tag> (empty string → the claude
-# CLI's account-default model).
-export AI_CLAUDE_MODEL=${AI_CLAUDE_MODEL:-sonnet}
+# Claude only (the project stopped using Codex on 2026-12-16): Sonnet authors,
+# Opus validates every candidate (source=ai:opus-validated). Both roles use the
+# Claude subscription, so the two caps add up — keep them small (1 + 2).
+# Set AI_TOPOLOGY=cross or gen-validate to bring Codex back.
+export AI_TOPOLOGY=${AI_TOPOLOGY:-claude-dual}
+export AI_GEN_MODEL=${AI_GEN_MODEL:-sonnet} AI_VALIDATE_MODEL=${AI_VALIDATE_MODEL:-opus}
+export AI_GEN_CONCURRENCY=${AI_GEN_CONCURRENCY:-1} AI_VALIDATE_CONCURRENCY=${AI_VALIDATE_CONCURRENCY:-2}
+# LESSON (2026-06-01): 8 Claude calls in flight, sustained, exhausted the hourly
+# Claude balance — keep the caps modest.
 
 # Categories to fill: positional args, else all canonical interests.
 if [ "$#" -gt 0 ]; then

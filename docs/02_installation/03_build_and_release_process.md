@@ -36,7 +36,6 @@ Vite reads `vite.config.ts`. Key configuration facts:
 - **Root:** `client/` — Vite treats `client/index.html` as the entry point.
 - **Output:** `dist/public/` — `emptyOutDir: true` wipes this directory on each build.
 - **Path aliases:** `@` → `client/src`, `@shared` → `shared/`.
-- **GA4 injection:** A custom `html-transform` plugin replaces `%VITE_GA4_MEASUREMENT_ID%` in the HTML template with the literal value from `vite.config.ts` (currently `G-XXXXXXXXXX`). This means the GA4 ID is baked in at build time regardless of the runtime env var.
 - **No Replit plugins:** The former `@replit/*` Vite plugins (including `vite-plugin-cartographer`) have been removed; the build is platform-neutral.
 - **Asset hashing:** Vite appends content hashes to JS and CSS filenames. The server sets `Cache-Control: public, max-age=31536000, immutable` for these versioned files.
 
@@ -111,7 +110,7 @@ The server itself also verifies `dist/public` on startup and throws a descriptiv
 
 The following sequence matches what `deploy.sh` automates for a VM deployment (CI already runs the typecheck/lint/test gates on the PR):
 
-1. **Verify Node version** — Node 20 is the target; Node 18 is the minimum supported by `deploy.sh`.
+1. **Verify Node version** — Use Node 24 LTS with npm 11.
 2. **Install dependencies** — `npm ci --only=production` for a clean, locked install (npm 11).
 3. **Type-check** — `npm run check` (runs `tsc --noEmit`). Fix any errors before proceeding.
 4. **Apply database migrations** — `npm run db:push`.

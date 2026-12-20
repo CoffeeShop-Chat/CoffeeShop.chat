@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { queryClient, apiRequest } from '@/lib/queryClient';
 import { Star } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { ratingSummary } from '@/lib/ratingDisplay';
 
 interface ClickableStarRatingProps {
   userId: string;
@@ -19,7 +20,7 @@ export function ClickableStarRating({
   showCount = true, 
   size = 'sm'
 }: ClickableStarRatingProps) {
-  const [rating, setRating] = useState(5.0);
+  const [rating, setRating] = useState<number | null>(null);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [showRatingWidget, setShowRatingWidget] = useState(false);
@@ -59,8 +60,7 @@ export function ClickableStarRating({
       }
       
       const data = await response.json();
-      // If count is 0, display default 5.0 rating
-      setRating(data.count === 0 ? 5.0 : (data.rating || 5.0));
+      setRating(data.rating ?? null);
       setCount(data.count || 0);
     } catch (error) {
       console.error('Error fetching user rating:', error);
@@ -109,6 +109,7 @@ export function ClickableStarRating({
   }
 
   const ratable = !!conversationPartnerId && canRate;
+  const summary = ratingSummary(rating, count);
 
   return (
     <div className="flex items-center gap-1">
@@ -117,14 +118,14 @@ export function ClickableStarRating({
           <button
             className={`flex items-center gap-1 ${ratable ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
             disabled={!ratable}
-            aria-label={`Rating ${(rating || 5.0).toFixed(1)} out of 5 from ${count} ratings${ratable ? ', activate to rate this user' : ''}`}
+            aria-label={`${summary.rated ? `Rating ${summary.value} out of 5 from ${count} ratings` : summary.text}${ratable ? ', activate to rate this user' : ''}`}
             data-testid={`rating-display-${userId}`}
           >
-            <Star size={starSize} className="fill-primary text-primary" />
+            <Star size={starSize} className={summary.rated ? "fill-primary text-primary" : "text-muted-foreground"} />
             <span className={`${textSize} font-medium text-muted-foreground`}>
-              {(rating || 5.0).toFixed(1)}
+              {summary.text}
             </span>
-            {showCount && (
+            {showCount && summary.rated && (
               <span className={`${textSize} text-muted-foreground`}>({count})</span>
             )}
           </button>

@@ -1,3 +1,4 @@
+import BanAppeal from '@components/BanAppeal';
 import React, {
   createContext,
   useContext,
@@ -5,6 +6,9 @@ import React, {
   useEffect,
   ReactNode,
 } from 'react';
+import {Alert, Button, Text, ScrollView} from 'react-native';
+import AgeVerification from '@components/AgeVerification';
+import {onSafetyReview} from '@services/safetyReview';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
@@ -33,6 +37,15 @@ export function UserProvider({children}: {children: ReactNode}) {
   const [user, setUserState] = useState<UserWithInterests | null>(null);
   const [csrfToken, setCsrfTokenState] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [banned, setBanned] = useState(false);
+  const [review, setReview] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [reviewVersion, setReviewVersion] = useState(0);
+  useEffect(() => onSafetyReview((server, message, isBan) => {
+    if (server !== getActiveServer()) return;
+    setBanned(!!isBan);
+    setReview(message || 'Access is paused for a safety review.');
+  }), []);
   const [storageReady, setStorageReady] = useState(false);
   // Each server's cached user lives under its own key (`user:<host>`). The key
   // is fixed for this provider's lifetime: ServerProvider remounts everything
@@ -210,7 +223,42 @@ export function UserProvider({children}: {children: ReactNode}) {
     await AsyncStorage.removeItem(userKey);
     await apiClient.clearSession();
     queryClient.clear();
+    setReview('');
   };
+
+  const checkReview = async () => {
+    setChecking(true);
+    try {
+      const current = await apiClient.get<UserWithInterests>('/api/users/me');
+      queryClient.clear();
+      setUserState(current);
+      setReview('');
+    } catch (err) {
+      setReviewVersion(v => v + 1);
+      Alert.alert('Account status', err instanceof Error ? err.message.replace(/^403: /, '') : 'Please try again later.');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  if (review) {
+    return (
+      <ScrollView contentContainerStyle={{flexGrow: 1, justifyContent: 'center', padding: 32, gap: 20, backgroundColor: '#faf8f4'}}>
+        <Text accessibilityRole="header" style={{fontSize: 26, color: '#332820', fontWeight: '700'}}>
+          {banned ? 'Account banned' : 'Account under review'}
+        </Text>
+        {banned ? <BanAppeal key={reviewVersion} /> : <>
+        <Text selectable style={{fontSize: 17, lineHeight: 25, color: '#332820'}}>{review}</Text>
+        <AgeVerification key={reviewVersion} />
+        </>}
+        <Button title="Check status" disabled={checking} onPress={checkReview} />
+        <Button title="Sign out" disabled={checking} onPress={() => Alert.alert(
+          'Sign out?', 'Signing out may permanently lose access to an unlinked account.',
+          [{text: 'Cancel', style: 'cancel'}, {text: 'Sign out', onPress: logout}],
+        )} />
+      </ScrollView>
+    );
+  }
 
   const isAuthenticated = !!user;
 

@@ -20,7 +20,7 @@ export function TabNavigation({ activeTab, onTabChange }: TabNavigationProps) {
       return response.json();
     },
     enabled: authReady && !!user,
-    refetchInterval: 30000, // Poll every 30 seconds (WebSocket invalidates this on new messages)
+    refetchInterval: 60000, // Fallback every 60 s (WebSocket invalidates this on new messages)
   });
 
   // Duels awaiting the user's action (challenges / their turn) — mirrors the
@@ -32,7 +32,7 @@ export function TabNavigation({ activeTab, onTabChange }: TabNavigationProps) {
       return response.json();
     },
     enabled: authReady && !!user,
-    refetchInterval: 30000,
+    refetchInterval: 60000, // Fallback; WebSocket invalidates this on duel events
   });
 
   // Use explicit null/undefined checks to handle valid 0,0 coordinates at equator/prime meridian

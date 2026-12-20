@@ -49,6 +49,9 @@ client/
                            #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
                            #     approve/deny/delete actions), wired in pages/admin.tsx
                            #   admin/JoiningSettings.tsx — admin "Joining" tab: rule, venue name, location, radius
+                           #   admin/SameNetworkPanel.tsx, BulkBanDialog.tsx, BlockNetworkDialog.tsx, BlockedNetworks.tsx,
+                           #     SharedNetworkCaution.tsx — spam-wave tools in the Users tab (and "Same network" on a
+                           #     reported user); lib/abuseTools.ts (pure helpers) + lib/abuseToolsApi.ts (requests)
                            #   admin/twoStep/ — the admin second sign-in step: SecondStep.tsx (code / backup code /
                            #     three set-up screens, shown by pages/adminLogin.tsx after the password),
                            #     SecurityDialog.tsx (header "Security": backup codes, new phone), CodeInput.tsx
@@ -134,6 +137,7 @@ server/
 ├── friendRoutes.ts       # Friends endpoints (mounted at /api/friends): mutual-consent request/accept/decline/list/status; sanitizeFriendUser strips location + presence
 ├── inviteCodes.ts        # Closed-beta invite-code gate: isInviteGateEnabled(), generateCode/normalizeCode/formatCode, atomic claim
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
+├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
 ├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
@@ -155,13 +159,21 @@ server/
 ├── triviaImportStats.ts   # Prints trivia DB statistics (npm run trivia:stats)
 ├── seedSupportFaqs.ts     # Seeds SupportBot FAQ entries
 ├── moderationNotices.ts   # SupportBot moderation notices — warn/restrict DMs; DI-initialized from routes
+├── contentFlagger.ts      # Pure local keyword scanner (scanText) — csae, solicitation, contact, link, scam, slur
+├── contentFlaggerTerms.ts # Operator-editable word lists for the flagger
+├── contentFlagReports.ts  # Files flagger hits as SupportBot 'auto' reports + evidence (flag only; dedupe + daily cap)
+├── dbPoolConfig.ts        # Pool size, wait/idle timeouts, per-statement limit from env (pure; used by db.ts)
+├── lastActive.ts          # users.last_active write throttle (skip when under a minute old)
 ├── migrations/            # Idempotent, advisory-lock-guarded schema touch-ups run at startup
 │                          #   (self-heal what db:push can't apply cleanly on a populated DB; no-op once applied)
 │   ├── renameUserRatingsConstraints.ts # In-place RENAME of the two user_ratings unique constraints
+│   ├── preservePostReports.ts          # Backfills post evidence and removes cascading post deletion
 │   ├── addModerationSchema.ts          # Adds user_reports.context_type + report_evidence + moderation_actions
 │   │                                   #   (FK-less report_evidence; SET NULL report_id/created_by on moderation_actions)
-│   └── backfillCategoryStats.ts        # Creates user_category_stats (trivia badges) + one-time backfill from
+│   ├── backfillCategoryStats.ts        # Creates user_category_stats (trivia badges) + one-time backfill from
 │                                       #   historical duel_answers when the table is empty
+│   └── addGeographyIndexes.ts          # GiST indexes on ST_Point(lng,lat)::geography for posts + users
+│                                       #   (db:push drops them; recreated every boot; key 8472013007)
 └── ai/                    # AI question-generation pipeline (local developer tool; not deployed)
     ├── questionProvider.ts   # QuestionProvider abstraction + metered-API hook for future server-side swap
     ├── jsonExtract.ts        # Extracts + repairs JSON from freeform CLI output
@@ -360,3 +372,17 @@ Coverage spans the anonymous-session lifecycle, CSRF enforcement, authorization/
 | `.dockerignore` | Files excluded from the Docker build context |
 | `.github/workflows/ci.yml` | CI pipeline — `build-test` job (check, lint, build, audit, tests) |
 | `ecosystem.config.js` | PM2 process config for production deployments |
+
+## Moderation additions
+
+- `server/ageAssessment.ts` classifies age and exploitation cues. `server/safetyReview.ts` records evidence and checks account holds. `server/safetyResolution.ts` handles staff decisions.
+
+- `server/directedLanguage.ts` holds multilingual threat, insult and stop-request rules. `scripts/evaluateModeration.ts` reads `tests/fixtures/moderation*.txt`. `scripts/testModerationAlert.ts` checks the mail configuration.
+- `server/chatSafety.ts` and `server/migrations/addSafetyTables.ts` handle private chat decisions and schema setup.
+- `server/moderationRoutes.ts`, `moderationQueue.ts`, `moderationAlerts.ts`, `incident.ts` and `localReview.ts` handle case priority, staff mail, feature pauses and optional evidence summaries.
+- `scripts/reviewModeration.ts` builds standalone pages from `scripts/moderationReview.html` and compares completed responses. `scripts/benchmarkModeration.ts` and `scripts/publicModerationData.py` handle the [public research check](../06_analytics/04_independent_moderation_review.md).
+- `server/banglaContext.ts` supplies offline reading hints. `scripts/banglaTrial.ts` compares model releases and produces interactive reports using `scripts/banglaResults.html`. See [the evaluation workflow](../06_analytics/06_bangla_evaluation.md).
+- `scripts/dialogueTrial.ts` compares the original and [Phase 17](../06_analytics/06_bangla_evaluation.md#phase-17--conversation-context) prompts on one local model. `scripts/dialoguePrompt.ts` contains fixed teaching examples. `tests/fixtures/dialogueContrasts.ts` holds separate fictional cases for scoring.
+- `server/moderationPilot.ts` samples new DMs under explicit approval. `server/pilotResolution.ts` handles human resolution. `client/src/components/admin/PilotPanel.tsx` provides the assessment form and per-release results.
+- `server/moderationObservation.ts` processes labeled, closed reports. `server/observationPrompt.ts` defines the versioned model instructions, synthetic demonstrations and response schema. `client/src/components/admin/ObservationPanel.tsx` uses the shared contract in `shared/moderationObservation.ts`. `scripts/evaluateObservation.ts` runs the synthetic rehearsal.
+- `client/src/components/admin/ModerationPanel.tsx` opens the existing user and post reviewers. `shared/moderation.ts` and `shared/incident.ts` define the shared contracts.

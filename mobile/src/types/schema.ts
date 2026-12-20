@@ -29,6 +29,7 @@ export interface User {
 }
 
 export interface Message {
+  safetyPrompt?: 'language' | 'threat' | 'boundary';
   id: string;
   senderId: string;
   receiverId: string;

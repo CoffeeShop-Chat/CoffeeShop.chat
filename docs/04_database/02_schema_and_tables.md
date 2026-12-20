@@ -33,6 +33,7 @@ Core user record for both anonymous and registered users.
 | `average_rating` | integer | denormalised; updated from `user_ratings` |
 | `rating_count` | integer | denormalised |
 | `joined_via` | varchar(10) | `open` \| `code` \| `nearby` — how the account passed the joining rule. Null on rows that predate it. Never in a public or other-user payload: only the admin user listing and the person's own data export. |
+| `signup_ip_hash` | varchar(64) | HMAC-SHA-256 of the sign-up IP (since 2026-12-16; null before). Indexed (`users_signup_ip_hash_idx`). Server-side only: in no payload except the person's own data export — not even the admin user list. Used by the admin same-network view and `ip_bans`. **Production migration:** additive — `db:push` adds a nullable column, an index and the new `ip_bans` table with no unique constraint on a populated table, so it needs no prompt (the deploy's `db:push --force` applies it). |
 
 **Indexes:** `users_location_idx` on `(latitude, longitude)`; `users_last_active_idx` on `(last_active)`.
 
@@ -104,7 +105,7 @@ Direct messages sent between two users.
 | `is_read` | boolean | default false |
 | `created_at` | timestamp | |
 
-**Indexes:** `messages_sender_receiver_idx` on `(sender_id, receiver_id)`; `messages_receiver_read_idx` on `(receiver_id, is_read)`; `messages_created_at_idx` on `(created_at)`.
+**Indexes:** `messages_sender_receiver_idx` on `(sender_id, receiver_id)`; `messages_receiver_read_idx` on `(receiver_id, is_read)`; `messages_created_at_idx` on `(created_at)`; `messages_receiver_sender_created_idx` on `(receiver_id, sender_id, created_at)` (one conversation in time order).
 
 ---
 
@@ -123,6 +124,8 @@ Tracks session tokens for users who have not registered (i.e. `is_registered = f
 | `session_token` | varchar(255) | unique |
 | `expires_at` | timestamp | required |
 | `created_at` | timestamp | |
+
+**Indexes:** `anonymous_sessions_expires_at_idx` on `(expires_at)` (the every-minute expired-session sweep); `anonymous_sessions_user_id_idx` on `(user_id)`.
 
 ---
 
@@ -160,7 +163,7 @@ Marks a conversation partner as a favourite. Cascade-deletes on either user remo
 
 ### `user_ratings`
 
-Stores star ratings (1–5) submitted after conversations. Two unique constraints prevent both duplicate IP-based ratings of the same user and duplicate per-conversation ratings.
+Stores star ratings (1–5) submitted after conversations. One rating per rater and rated user (`storage.submitRating` updates an existing one; `user_ratings_convo_uq` backs it). The unique (IP, rated user) constraint `user_ratings_ip_user_uq` was **dropped on 2026-12-16**: in a café everyone shares one IP, so it silently discarded every rating after the first. `ip_address` (hashed) is kept as an abuse signal.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -306,6 +309,23 @@ Tracks active and expired bans. A null `expires_at` means a permanent ban.
 | `is_active` | boolean | NOT NULL |
 
 **Indexes:** `banned_users_user_id_idx`; `banned_users_is_active_idx`.
+
+---
+
+### `ip_bans`
+
+Network bans (since 2026-12-16): a new sign-up whose hashed IP matches an unexpired row is refused with a generic `403`. Created only through `POST /api/admin/ip-bans`, which takes a **user** and bans that user's `signup_ip_hash`; the hash never leaves the server.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `ip_hash` | varchar(64) | HMAC-SHA-256 of the IP (`IP_HASH_SECRET`), NOT NULL |
+| `reason` | text | NOT NULL |
+| `created_by` | uuid FK → `users.id` | the admin's user id; ON DELETE SET NULL, so the ban survives that account's deletion |
+| `expires_at` | timestamp | NOT NULL; 1–365 days after creation |
+| `created_at` | timestamp | NOT NULL |
+
+**Indexes:** `ip_bans_ip_hash_idx`.
 
 ---
 
@@ -512,7 +532,7 @@ Question bank for TriviaBot and Trivia Duels, organised by interest category and
 | `source` | varchar(100) | import origin, e.g. `opentdb`, `thetriviaapi`, `seed` |
 | `normalized_hash` | varchar(64) | SHA-256 of lowercased, whitespace-normalised question text; UNIQUE (nulled on deactivated duplicates) |
 | `status` | varchar(20) | `published` (default) / `pending_review` / `rejected` |
-| `last_served_at` | timestamp | updated each time the question is sent to any user |
+| `last_served_at` | timestamp | updated each time the question is served to a player (`storage.recordQuestionSeen`: TriviaBot rounds and the duel challenger's question set); null = never served since 2026-12-16 |
 | `tags` | text[] | arbitrary labels (e.g. `['geography', 'capitals']`) |
 | `meta` | jsonb | import metadata (API category, source question ID, etc.) |
 

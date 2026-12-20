@@ -9,7 +9,7 @@ interface QuestionData {
   isActive?: boolean;
 }
 
-const sampleQuestions: QuestionData[] = [
+export const sampleQuestions: QuestionData[] = [
   // Technology - Easy
   { interest: 'Technology', difficulty: 'easy', question: 'What does HTML stand for?', correctAnswer: 'HyperText Markup Language', wrongAnswers: ['Hyper Transfer Markup Language', 'High Tech Modern Language', 'Home Tool Markup Language'] },
   { interest: 'Technology', difficulty: 'easy', question: 'What does CPU stand for?', correctAnswer: 'Central Processing Unit', wrongAnswers: ['Central Power Unit', 'Computer Processing Unit', 'Core Processing Unit'] },
@@ -219,6 +219,111 @@ const sampleQuestions: QuestionData[] = [
   { interest: 'Fitness', difficulty: 'hard', question: 'What is the recommended protein intake for muscle building?', correctAnswer: '1.6-2.2g per kg of body weight', wrongAnswers: ['0.5-1g per kg', '3-4g per kg', '5-6g per kg'] },
   { interest: 'Fitness', difficulty: 'hard', question: 'What is the concentric phase of a lift?', correctAnswer: 'Muscle shortening phase', wrongAnswers: ['Muscle lengthening phase', 'Rest phase', 'Stretching phase'] },
   { interest: 'Fitness', difficulty: 'hard', question: 'What is EPOC in fitness?', correctAnswer: 'Excess Post-exercise Oxygen Consumption', wrongAnswers: ['Exercise Performance Optimization Cycle', 'Enhanced Physical Output Capacity', 'Elevated Protein Output Control'] },
+
+  // Science - Easy
+  { interest: 'Science', difficulty: 'easy', question: 'What is the chemical symbol for gold?', correctAnswer: 'Au', wrongAnswers: ['Ag', 'Gd', 'Go'] },
+  { interest: 'Science', difficulty: 'easy', question: 'Which planet is known as the Red Planet?', correctAnswer: 'Mars', wrongAnswers: ['Jupiter', 'Venus', 'Mercury'] },
+  { interest: 'Science', difficulty: 'easy', question: 'Which gas do plants take in from the air for photosynthesis?', correctAnswer: 'Carbon dioxide', wrongAnswers: ['Oxygen', 'Nitrogen', 'Hydrogen'] },
+  { interest: 'Science', difficulty: 'easy', question: 'What is the largest animal on Earth?', correctAnswer: 'Blue whale', wrongAnswers: ['African elephant', 'Sperm whale', 'Whale shark'] },
+  { interest: 'Science', difficulty: 'easy', question: 'How many legs does an insect have?', correctAnswer: '6', wrongAnswers: ['4', '8', '10'] },
+
+  // Science - Medium
+  { interest: 'Science', difficulty: 'medium', question: 'What is the most abundant gas in Earth\'s atmosphere?', correctAnswer: 'Nitrogen', wrongAnswers: ['Oxygen', 'Argon', 'Carbon dioxide'] },
+  { interest: 'Science', difficulty: 'medium', question: 'Who wrote "On the Origin of Species" (1859)?', correctAnswer: 'Charles Darwin', wrongAnswers: ['Gregor Mendel', 'Jean-Baptiste Lamarck', 'Thomas Henry Huxley'] },
+  { interest: 'Science', difficulty: 'medium', question: 'Which mineral sits at 10, the top of the Mohs hardness scale?', correctAnswer: 'Diamond', wrongAnswers: ['Corundum', 'Topaz', 'Quartz'] },
+  { interest: 'Science', difficulty: 'medium', question: 'What is the chemical formula for table salt?', correctAnswer: 'NaCl', wrongAnswers: ['KCl', 'NaOH', 'CaCl2'] },
+  { interest: 'Science', difficulty: 'medium', question: 'Roughly how long does sunlight take to reach Earth?', correctAnswer: 'About 8 minutes', wrongAnswers: ['About 8 seconds', 'About 1 minute', 'About 1 hour'] },
+
+  // Science - Hard
+  { interest: 'Science', difficulty: 'hard', question: 'Which metal has the highest melting point?', correctAnswer: 'Tungsten', wrongAnswers: ['Titanium', 'Platinum', 'Iron'] },
+  { interest: 'Science', difficulty: 'hard', question: 'Who was the first person to win Nobel Prizes in two different sciences?', correctAnswer: 'Marie Curie', wrongAnswers: ['Linus Pauling', 'Niels Bohr', 'Ernest Rutherford'] },
+  { interest: 'Science', difficulty: 'hard', question: 'Which blood type is known as the universal donor for red blood cells?', correctAnswer: 'O negative', wrongAnswers: ['AB positive', 'A negative', 'B positive'] },
+  { interest: 'Science', difficulty: 'hard', question: 'What was the supercontinent that existed roughly 300 to 200 million years ago?', correctAnswer: 'Pangaea', wrongAnswers: ['Rodinia', 'Columbia', 'Pannotia'] },
+  { interest: 'Science', difficulty: 'hard', question: 'Which planet has the shortest day in the Solar System?', correctAnswer: 'Jupiter', wrongAnswers: ['Saturn', 'Uranus', 'Neptune'] },
+
+  // Politics - Easy
+  { interest: 'Politics', difficulty: 'easy', question: 'How many years is one term of a US president?', correctAnswer: '4', wrongAnswers: ['2', '5', '6'] },
+  { interest: 'Politics', difficulty: 'easy', question: 'In which city is the headquarters of the United Nations?', correctAnswer: 'New York City', wrongAnswers: ['Geneva', 'Paris', 'Brussels'] },
+  { interest: 'Politics', difficulty: 'easy', question: 'What is the address of the British Prime Minister\'s official residence?', correctAnswer: '10 Downing Street', wrongAnswers: ['1 Whitehall', '10 Pall Mall', '12 Baker Street'] },
+  { interest: 'Politics', difficulty: 'easy', question: 'Along with the Senate, which chamber makes up the US Congress?', correctAnswer: 'House of Representatives', wrongAnswers: ['Supreme Court', 'Cabinet', 'Electoral College'] },
+  { interest: 'Politics', difficulty: 'easy', question: 'Who was the first President of the United States?', correctAnswer: 'George Washington', wrongAnswers: ['John Adams', 'Thomas Jefferson', 'Benjamin Franklin'] },
+
+  // Politics - Medium
+  { interest: 'Politics', difficulty: 'medium', question: 'How many amendments make up the US Bill of Rights?', correctAnswer: '10', wrongAnswers: ['5', '12', '27'] },
+  { interest: 'Politics', difficulty: 'medium', question: 'In which year did the UN adopt the Universal Declaration of Human Rights?', correctAnswer: '1948', wrongAnswers: ['1945', '1955', '1964'] },
+  { interest: 'Politics', difficulty: 'medium', question: 'Which charter, sealed by King John of England in 1215, limited the power of the monarch?', correctAnswer: 'Magna Carta', wrongAnswers: ['Bill of Rights', 'Domesday Book', 'Petition of Right'] },
+  { interest: 'Politics', difficulty: 'medium', question: 'How many permanent members does the UN Security Council have?', correctAnswer: '5', wrongAnswers: ['3', '7', '10'] },
+  { interest: 'Politics', difficulty: 'medium', question: 'In which year did the Berlin Wall fall?', correctAnswer: '1989', wrongAnswers: ['1985', '1987', '1991'] },
+
+  // Politics - Hard
+  { interest: 'Politics', difficulty: 'hard', question: 'Which country, in 1893, became the first self-governing nation to give women the vote in national elections?', correctAnswer: 'New Zealand', wrongAnswers: ['Australia', 'Finland', 'Norway'] },
+  { interest: 'Politics', difficulty: 'hard', question: 'Who is known as the "Father of the US Constitution"?', correctAnswer: 'James Madison', wrongAnswers: ['Alexander Hamilton', 'Thomas Jefferson', 'John Jay'] },
+  { interest: 'Politics', difficulty: 'hard', question: 'Which 1992 treaty established the European Union?', correctAnswer: 'Maastricht Treaty', wrongAnswers: ['Treaty of Rome', 'Treaty of Lisbon', 'Treaty of Paris'] },
+  { interest: 'Politics', difficulty: 'hard', question: 'What is the name of Israel\'s parliament?', correctAnswer: 'Knesset', wrongAnswers: ['Duma', 'Riksdag', 'Sejm'] },
+  { interest: 'Politics', difficulty: 'hard', question: 'The Althing, one of the oldest parliaments in the world, belongs to which country?', correctAnswer: 'Iceland', wrongAnswers: ['Norway', 'Denmark', 'Finland'] },
+
+  // Movies - Easy
+  { interest: 'Movies', difficulty: 'easy', question: 'Who directed "Jurassic Park" (1993)?', correctAnswer: 'Steven Spielberg', wrongAnswers: ['George Lucas', 'James Cameron', 'Ridley Scott'] },
+  { interest: 'Movies', difficulty: 'easy', question: 'What is the name of the cowboy doll in "Toy Story"?', correctAnswer: 'Woody', wrongAnswers: ['Buzz', 'Rex', 'Hamm'] },
+  { interest: 'Movies', difficulty: 'easy', question: 'Which film series is known for the line "May the Force be with you"?', correctAnswer: 'Star Wars', wrongAnswers: ['Star Trek', 'Dune', 'The Matrix'] },
+  { interest: 'Movies', difficulty: 'easy', question: 'In the 1939 film "The Wizard of Oz", what colour are Dorothy\'s slippers?', correctAnswer: 'Red', wrongAnswers: ['Blue', 'Green', 'Gold'] },
+  { interest: 'Movies', difficulty: 'easy', question: 'What kind of creature is Shrek?', correctAnswer: 'Ogre', wrongAnswers: ['Troll', 'Giant', 'Goblin'] },
+
+  // Movies - Medium
+  { interest: 'Movies', difficulty: 'medium', question: 'Who played Jack Dawson in "Titanic" (1997)?', correctAnswer: 'Leonardo DiCaprio', wrongAnswers: ['Matt Damon', 'Brad Pitt', 'Johnny Depp'] },
+  { interest: 'Movies', difficulty: 'medium', question: 'Which 1994 film has the line "Life was like a box of chocolates"?', correctAnswer: 'Forrest Gump', wrongAnswers: ['The Shawshank Redemption', 'Pulp Fiction', 'The Lion King'] },
+  { interest: 'Movies', difficulty: 'medium', question: 'Which hobbit does Elijah Wood play in "The Lord of the Rings" films?', correctAnswer: 'Frodo Baggins', wrongAnswers: ['Samwise Gamgee', 'Bilbo Baggins', 'Peregrin Took'] },
+  { interest: 'Movies', difficulty: 'medium', question: 'Who composed the music for both "Jaws" and "Star Wars"?', correctAnswer: 'John Williams', wrongAnswers: ['Hans Zimmer', 'Ennio Morricone', 'Howard Shore'] },
+  { interest: 'Movies', difficulty: 'medium', question: 'In "The Matrix", which colour pill does Neo take?', correctAnswer: 'Red', wrongAnswers: ['Blue', 'Green', 'White'] },
+
+  // Movies - Hard
+  { interest: 'Movies', difficulty: 'hard', question: 'Which film won the first Academy Award for Best Picture?', correctAnswer: 'Wings', wrongAnswers: ['The Broadway Melody', 'All Quiet on the Western Front', 'Cimarron'] },
+  { interest: 'Movies', difficulty: 'hard', question: 'Who directed "Seven Samurai" (1954)?', correctAnswer: 'Akira Kurosawa', wrongAnswers: ['Yasujiro Ozu', 'Kenji Mizoguchi', 'Nagisa Oshima'] },
+  { interest: 'Movies', difficulty: 'hard', question: 'In "Citizen Kane", what is the name on Charles Foster Kane\'s childhood sled?', correctAnswer: 'Rosebud', wrongAnswers: ['Bluebird', 'Snowflake', 'Silverbell'] },
+  { interest: 'Movies', difficulty: 'hard', question: 'Which 1927 film is famous as the first feature-length "talkie" with synchronized dialogue?', correctAnswer: 'The Jazz Singer', wrongAnswers: ['Metropolis', 'Nosferatu', 'The General'] },
+  { interest: 'Movies', difficulty: 'hard', question: 'Which was the first animated film nominated for the Academy Award for Best Picture?', correctAnswer: 'Beauty and the Beast', wrongAnswers: ['The Lion King', 'Snow White and the Seven Dwarfs', 'Toy Story'] },
+
+  // Photography - Easy
+  { interest: 'Photography', difficulty: 'easy', question: 'What is a photo you take of yourself, usually with a phone, commonly called?', correctAnswer: 'Selfie', wrongAnswers: ['Panorama', 'Snapshot', 'Headshot'] },
+  { interest: 'Photography', difficulty: 'easy', question: 'What is a three-legged stand that holds a camera steady called?', correctAnswer: 'Tripod', wrongAnswers: ['Monopod', 'Gimbal', 'Easel'] },
+  { interest: 'Photography', difficulty: 'easy', question: 'Which common photo file format is named after the "Joint Photographic Experts Group"?', correctAnswer: 'JPEG', wrongAnswers: ['PNG', 'TIFF', 'GIF'] },
+  { interest: 'Photography', difficulty: 'easy', question: 'What colour do people\'s eyes often look in photos taken with a direct flash?', correctAnswer: 'Red', wrongAnswers: ['Blue', 'Green', 'Yellow'] },
+  { interest: 'Photography', difficulty: 'easy', question: 'What does the abbreviation DSLR stand for?', correctAnswer: 'Digital Single-Lens Reflex', wrongAnswers: ['Digital Standard Lens Recorder', 'Dual Sensor Light Reader', 'Digital Shutter Lens Reflex'] },
+
+  // Photography - Medium
+  { interest: 'Photography', difficulty: 'medium', question: 'Into how many equal parts does the "rule of thirds" grid divide a frame?', correctAnswer: '9', wrongAnswers: ['3', '6', '12'] },
+  { interest: 'Photography', difficulty: 'medium', question: 'What does a camera\'s aperture control?', correctAnswer: 'How much light passes through the lens', wrongAnswers: ['How long the shutter stays open', 'How sensitive the sensor is to light', 'The colour temperature of the image'] },
+  { interest: 'Photography', difficulty: 'medium', question: 'Which camera setting describes the image sensor\'s sensitivity to light?', correctAnswer: 'ISO', wrongAnswers: ['Aperture', 'Shutter speed', 'White balance'] },
+  { interest: 'Photography', difficulty: 'medium', question: 'What do photographers mean by the "golden hour"?', correctAnswer: 'The time shortly after sunrise or before sunset', wrongAnswers: ['The hour around midday', 'The hour after midnight', 'The night of a full moon'] },
+  { interest: 'Photography', difficulty: 'medium', question: 'Compared with f/2, what does a setting of f/16 mean?', correctAnswer: 'A smaller aperture opening', wrongAnswers: ['A larger aperture opening', 'A faster shutter speed', 'A higher ISO'] },
+
+  // Photography - Hard
+  { interest: 'Photography', difficulty: 'hard', question: 'Who took the 1945 photograph "Raising the Flag on Iwo Jima"?', correctAnswer: 'Joe Rosenthal', wrongAnswers: ['Robert Capa', 'Alfred Eisenstaedt', 'Dorothea Lange'] },
+  { interest: 'Photography', difficulty: 'hard', question: 'Which photographer is famous for black-and-white landscapes of Yosemite National Park?', correctAnswer: 'Ansel Adams', wrongAnswers: ['Richard Avedon', 'Alfred Stieglitz', 'Walker Evans'] },
+  { interest: 'Photography', difficulty: 'hard', question: 'Dorothea Lange\'s 1936 photograph "Migrant Mother" was taken during which period?', correctAnswer: 'The Great Depression', wrongAnswers: ['World War I', 'World War II', 'The Vietnam War'] },
+  { interest: 'Photography', difficulty: 'hard', question: 'Who made "View from the Window at Le Gras", the oldest surviving camera photograph?', correctAnswer: 'Nicéphore Niépce', wrongAnswers: ['Louis Daguerre', 'William Henry Fox Talbot', 'Mathew Brady'] },
+  { interest: 'Photography', difficulty: 'hard', question: 'Which photographic process, announced in France in 1839, made images on silver-plated copper?', correctAnswer: 'Daguerreotype', wrongAnswers: ['Calotype', 'Tintype', 'Cyanotype'] },
+
+  // Anime - Easy
+  { interest: 'Anime', difficulty: 'easy', question: 'Which young ninja dreams of becoming Hokage of the Hidden Leaf Village?', correctAnswer: 'Naruto Uzumaki', wrongAnswers: ['Sasuke Uchiha', 'Kakashi Hatake', 'Rock Lee'] },
+  { interest: 'Anime', difficulty: 'easy', question: 'Which studio made "My Neighbor Totoro"?', correctAnswer: 'Studio Ghibli', wrongAnswers: ['Toei Animation', 'Madhouse', 'Kyoto Animation'] },
+  { interest: 'Anime', difficulty: 'easy', question: 'Who is the main character of "Dragon Ball"?', correctAnswer: 'Goku', wrongAnswers: ['Vegeta', 'Gohan', 'Piccolo'] },
+  { interest: 'Anime', difficulty: 'easy', question: 'In "One Piece", what does Monkey D. Luffy want to become?', correctAnswer: 'King of the Pirates', wrongAnswers: ['The world\'s greatest swordsman', 'Fleet Admiral of the Navy', 'A famous pirate hunter'] },
+  { interest: 'Anime', difficulty: 'easy', question: 'In the Pokémon anime, which Pokémon is Ash\'s partner from the very first episode?', correctAnswer: 'Pikachu', wrongAnswers: ['Charmander', 'Squirtle', 'Bulbasaur'] },
+
+  // Anime - Medium
+  { interest: 'Anime', difficulty: 'medium', question: 'In "Death Note", which student finds the notebook?', correctAnswer: 'Light Yagami', wrongAnswers: ['L Lawliet', 'Near', 'Mello'] },
+  { interest: 'Anime', difficulty: 'medium', question: 'Who is the main protagonist of "Attack on Titan"?', correctAnswer: 'Eren Yeager', wrongAnswers: ['Levi Ackerman', 'Armin Arlert', 'Reiner Braun'] },
+  { interest: 'Anime', difficulty: 'medium', question: 'Who directed "Princess Mononoke"?', correctAnswer: 'Hayao Miyazaki', wrongAnswers: ['Isao Takahata', 'Makoto Shinkai', 'Mamoru Hosoda'] },
+  { interest: 'Anime', difficulty: 'medium', question: 'In "Fullmetal Alchemist", what did Alphonse Elric lose, leaving his soul bound to a suit of armour?', correctAnswer: 'His entire body', wrongAnswers: ['His right arm', 'His left leg', 'His voice'] },
+  { interest: 'Anime', difficulty: 'medium', question: 'In "Neon Genesis Evangelion", what is the name of the agency whose teenage pilots fight the Angels?', correctAnswer: 'NERV', wrongAnswers: ['Section 9', 'Survey Corps', 'SOS Brigade'] },
+
+  // Anime - Hard
+  { interest: 'Anime', difficulty: 'hard', question: 'Which 1988 anime film is set in a post-apocalyptic Neo-Tokyo?', correctAnswer: 'Akira', wrongAnswers: ['Ghost in the Shell', 'Grave of the Fireflies', 'Perfect Blue'] },
+  { interest: 'Anime', difficulty: 'hard', question: 'Which film won Best Animated Feature at the 2003 Academy Awards ceremony?', correctAnswer: 'Spirited Away', wrongAnswers: ['Princess Mononoke', 'Howl\'s Moving Castle', 'Your Name'] },
+  { interest: 'Anime', difficulty: 'hard', question: 'Which manga artist created "Dragon Ball"?', correctAnswer: 'Akira Toriyama', wrongAnswers: ['Eiichiro Oda', 'Masashi Kishimoto', 'Rumiko Takahashi'] },
+  { interest: 'Anime', difficulty: 'hard', question: 'Which manga artist, often called the "God of Manga", created "Astro Boy"?', correctAnswer: 'Osamu Tezuka', wrongAnswers: ['Leiji Matsumoto', 'Go Nagai', 'Shotaro Ishinomori'] },
+  { interest: 'Anime', difficulty: 'hard', question: 'In "Cowboy Bebop", what is the name of the ship the bounty-hunter crew lives aboard?', correctAnswer: 'Bebop', wrongAnswers: ['Arcadia', 'Yamato', 'Macross'] },
 ];
 
 /**
@@ -265,7 +370,7 @@ export async function seedTriviaQuestionsIfEmpty(): Promise<void> {
     });
 
     if (total === 0) {
-      console.log('📝 No trivia questions found in database. Seeding 222 questions...');
+      console.log(`📝 No trivia questions found in database. Seeding ${sampleQuestions.length} questions...`);
       const startTime = Date.now();
       await seedTriviaQuestions();
       const duration = Date.now() - startTime;

@@ -13,6 +13,7 @@ import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
 import {shouldReconnectOnForeground} from '@utils/websocketReconnect';
 import {getActiveServer} from '@services/serverStore';
+import {notifySafetyReview, notifyAccountBan} from '@services/safetyReview';
 import {webSocketUrl} from '@utils/serverAddress';
 
 interface WebSocketContextType {
@@ -259,6 +260,9 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               messageSentHandlersRef.current.forEach(handler =>
                 handler(data.message),
               );
+            } else if (data.type === 'error' && data.code === 'SAFETY_REVIEW') {
+              sessionInvalidRef.current = true;
+              notifySafetyReview(server, data.message);
             } else if (data.type === 'error') {
               if (
                 data.message === 'Invalid session' ||
@@ -310,6 +314,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
           // strings. Retrying a permanent rejection forever would just hammer
           // the server, so stop (the old attempt cap used to bound this).
           if (event.code === 1008) {
+            if (event.reason === 'Account banned') notifyAccountBan(server);
             console.log(
               'WS closed by server policy — not reconnecting:',
               event.reason,

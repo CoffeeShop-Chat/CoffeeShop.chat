@@ -1,4 +1,6 @@
 import type { Express, RequestHandler } from "express";
+import { contactPaused } from "./safetyReview";
+import { unlessPaused } from "./incident";
 import { storage } from "./storage";
 import { sendFriendRequestSchema } from "@shared/schema";
 import { isPro } from "./entitlements";
@@ -6,6 +8,23 @@ import { getBadgesForUsers, NO_BADGES, type BadgeSet } from "./badges";
 import type { User } from "@shared/schema";
 
 const FRIENDS_CAP = 500;
+/**
+ * Anonymous users may have friends too (since 2026-12-16; before, friends were
+ * registered-only and, since everyone joins anonymous, nobody could add one
+ * until they linked an email). An anonymous account lives in one sign-in and
+ * is lost with it, so it gets a small cap; registering lifts it to FRIENDS_CAP.
+ */
+export const ANON_FRIENDS_CAP = 20;
+
+function friendsCapFor(user: { isRegistered?: boolean | null }): number {
+  return user.isRegistered ? FRIENDS_CAP : ANON_FRIENDS_CAP;
+}
+
+function capMessage(user: { isRegistered?: boolean | null }): string {
+  return user.isRegistered
+    ? "Friends limit reached"
+    : `Friends limit reached: anonymous accounts can have ${ANON_FRIENDS_CAP} friends. Register with an email to add more.`;
+}
 
 /** Public friend profile: never any location, and (Friends decision) no presence —
  *  so latitude/longitude AND lastActive are omitted. `interests` are public profile
@@ -46,18 +65,20 @@ export function registerFriendRoutes(app: Express, deps: {
 }): void {
   const { authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter } = deps;
 
-  app.post("/api/friends/requests", authenticateSession, csrfProtection, friendRequestLimiter, async (req, res) => {
+  app.post("/api/friends/requests", authenticateSession, csrfProtection, friendRequestLimiter, unlessPaused("friendRequests"), async (req, res) => {
     try {
       const me = (req as any).user;
       const parsed = sendFriendRequestSchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "addresseeId required" });
       const { addresseeId } = parsed.data;
       if (addresseeId === me.id) return res.status(400).json({ message: "Cannot friend yourself" });
-      if (!me.isRegistered) return res.status(403).json({ message: "Register to add friends" });
+      // A restricted account may not reach out to new people (moderation spec §4.2).
+      if (await storage.getActiveRestriction(me.id)) {
+        return res.status(403).json({ message: "Your account is restricted right now. You can still reply to people who messaged you." });
+      }
 
       const addressee = await storage.getUser(addresseeId);
-      if (!addressee) return res.status(400).json({ message: "User not found" });
-      if (!addressee.isRegistered) return res.status(403).json({ message: "Register to add friends" });
+      if (!addressee || await contactPaused(addresseeId)) return res.status(400).json({ message: "User not found" });
 
       if (await storage.isUserIgnored(me.id, addresseeId) || await storage.isUserIgnored(addresseeId, me.id)) {
         return res.status(403).json({ message: "Unable to friend this user" });
@@ -69,8 +90,8 @@ export function registerFriendRoutes(app: Express, deps: {
       if (status === "pending_in") {
         // Auto-accept the reverse pending request. Enforce the cap here too, so this
         // path can't exceed FRIENDS_CAP (parity with the explicit accept endpoint).
-        if (await storage.countFriends(me.id) >= FRIENDS_CAP) {
-          return res.status(403).json({ message: "Friends limit reached" });
+        if (await storage.countFriends(me.id) >= friendsCapFor(me)) {
+          return res.status(403).json({ message: capMessage(me) });
         }
         const rev = await storage.getDirectedFriendship(addresseeId, me.id);
         if (rev) await storage.acceptFriendRequest(rev.id, me.id);
@@ -83,8 +104,8 @@ export function registerFriendRoutes(app: Express, deps: {
         return res.json({ status: "pending" });
       }
 
-      if (await storage.countFriends(me.id) >= FRIENDS_CAP) {
-        return res.status(403).json({ message: "Friends limit reached" });
+      if (await storage.countFriends(me.id) >= friendsCapFor(me)) {
+        return res.status(403).json({ message: capMessage(me) });
       }
       await storage.createFriendRequest(me.id, addresseeId);
       res.json({ status: "pending" });
@@ -101,9 +122,9 @@ export function registerFriendRoutes(app: Express, deps: {
   app.post("/api/friends/requests/:userId/accept", authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
     try {
       const me = (req as any).user;
-      if (await storage.countFriends(me.id) >= FRIENDS_CAP) return res.status(403).json({ message: "Friends limit reached" });
+      if (await storage.countFriends(me.id) >= friendsCapFor(me)) return res.status(403).json({ message: capMessage(me) });
       const rev = await storage.getDirectedFriendship(req.params.userId, me.id);
-      const row = rev ? await storage.acceptFriendRequest(rev.id, me.id) : undefined;
+      const row = rev && !(await contactPaused(req.params.userId)) ? await storage.acceptFriendRequest(rev.id, me.id) : undefined;
       if (!row) return res.status(404).json({ message: "Request not found" });
       res.json({ status: "friends" });
     } catch (error) {

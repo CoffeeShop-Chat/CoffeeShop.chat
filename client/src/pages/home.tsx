@@ -1,4 +1,5 @@
-import { useState, lazy, Suspense } from 'react';
+import { useState, Suspense } from 'react';
+import { lazyWithReload } from '@/lib/lazyWithReload';
 import { useMutation } from '@tanstack/react-query';
 import { isJoinRefused, type JoinPass } from '@/lib/joinPolicy';
 import { useUser } from '@/contexts/UserContext';
@@ -17,9 +18,9 @@ import {
 } from '@/components/ui/alert-dialog';
 
 // Lazy load onboarding and main app components
-const LandingPage = lazy(() => import('@/components/onboarding/LandingPage').then(m => ({ default: m.LandingPage })));
-const OnboardingFlow = lazy(() => import('@/components/onboarding/OnboardingFlow').then(m => ({ default: m.OnboardingFlow })));
-const MainApp = lazy(() => import('@/components/main/MainApp').then(m => ({ default: m.MainApp })));
+const LandingPage = lazyWithReload(() => import('@/components/onboarding/LandingPage').then(m => ({ default: m.LandingPage })));
+const OnboardingFlow = lazyWithReload(() => import('@/components/onboarding/OnboardingFlow').then(m => ({ default: m.OnboardingFlow })));
+const MainApp = lazyWithReload(() => import('@/components/main/MainApp').then(m => ({ default: m.MainApp })));
 
 export default function Home() {
   const { user, setUser, setSessionToken, authReady } = useUser();

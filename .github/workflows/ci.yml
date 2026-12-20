@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-test:
     runs-on: ubuntu-latest
@@ -33,19 +36,27 @@ jobs:
       NODE_ENV: test
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24.24.0
           cache: npm
-      # The lockfile requires npm 11 (npm 10 rejects optional/peer-optional drift).
-      - run: npm install -g npm@11.6.2
+      - run: npm install -g npm@11.21.3
       - run: npm ci
       - name: Type check
         run: npm run check
       - name: Lint
         run: npm run lint
       - name: Build
+        env:
+          VITE_GA4_MEASUREMENT_ID: G-LAUNCHCANARY
+          VITE_UNUSED_LAUNCH_VARIABLE: UNUSED_LAUNCH_MARKER
         run: npm run build
+      - name: Check the launch bundle
+        run: node scripts/check-launch-build.mjs
+      - name: Test load report thresholds
+        run: python3 -I scripts/loadtest/test_analyze.py
       - name: Audit (fail on high or critical)
         run: npm audit --audit-level=high
       - name: Prepare test database
@@ -58,27 +69,26 @@ jobs:
 
   mobile-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: |
             package-lock.json
             mobile/package-lock.json
-      # The shared schema resolves its dependencies from the repository root.
+      - run: npm install -g npm@11.21.3
+      - name: Install dependencies for shared schema types
+        run: npm ci --prefix .. --ignore-scripts --no-audit
       - run: npm ci --ignore-scripts --no-audit
-      - run: npm ci --ignore-scripts --no-audit
-        working-directory: mobile
-      - name: Mobile type check
-        working-directory: mobile
-        run: ./node_modules/.bin/tsc --noEmit
-      - name: Mobile unit tests
-        working-directory: mobile
-        run: npm test -- --runInBand
+      - run: ./node_modules/.bin/tsc --noEmit
+      - run: npm test -- --runInBand
+      - name: Audit mobile packages and fail on critical issues
+        run: npm audit --audit-level=critical

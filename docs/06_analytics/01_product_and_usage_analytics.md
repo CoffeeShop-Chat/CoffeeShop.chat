@@ -1,6 +1,16 @@
 # Product and Usage Analytics
 
-GeoWhisper uses Google Analytics 4 (GA4) for product and usage analytics. All tracking is
+## December 2026 web release candidate
+
+The launch build omits the GA4 loader, resource hints and event calls. Existing measurement IDs are ignored. The server policy excludes the analytics script and collection endpoints. Verify the built files and a fresh browser session before release. Google Fonts remains a separate external service. Mobile telemetry has a separate implementation.
+
+Keep tracking disabled until the consent flow and data collection have been reviewed. Never send full URLs, session values, account or post identifiers, precise locations or demographic properties. Use aggregate server metrics to monitor the launch.
+
+## Archived implementation before the launch candidate
+
+The following notes describe the previous code. They are retained for reference only.
+
+GeoWhisper used Google Analytics 4 (GA4) for product and usage analytics. All tracking is
 client-side, deferred for performance, and deliberately free of personally identifiable
 information (PII).
 

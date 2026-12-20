@@ -22,8 +22,8 @@ TARGET=${1:-400}
 [[ "$TARGET" =~ ^[0-9]+$ ]] || { echo "ERROR: target must be a number" >&2; exit 1; }
 
 # Sonnet→Opus on the Claude subscription. Exported so the per-cell script (which
-# reads these with ${VAR:-default}) inherits the claude-dual config instead of
-# its own Claude-generate/Codex-validate default. Keep the sum of the two caps
+# reads these with ${VAR:-default}) inherits the same claude-dual config
+# (its default too since 2026-12-16). Keep the sum of the two caps
 # small — it is the live Claude in-flight count (the hourly balance is the limit).
 export AI_TOPOLOGY=claude-dual
 export AI_GEN_MODEL=${AI_GEN_MODEL:-sonnet}

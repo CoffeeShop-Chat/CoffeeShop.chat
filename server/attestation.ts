@@ -47,7 +47,7 @@ export function attestationNonce(userId: string, duelId: string): string {
 
 let verifier: AttestationVerifier = new StubAttestationVerifier();
 export function getAttestationVerifier(): AttestationVerifier { return verifier; }
-export function setAttestationVerifier(v: AttestationVerifier): void { verifier = v; } // Phase 2b / tests
+export function setAttestationVerifier(v: AttestationVerifier): void { verifiedRuns.clear(); verifier = v; } // Phase 2b / tests
 
 /** True once a real verifier is installed (initAttestation(), or a test); false
  *  while the load-time stub is in place. Published as features.beanEarning. */
@@ -98,4 +98,29 @@ export function initAttestation(): void {
 
 if (process.env.NODE_ENV === "production") {
   console.warn("[attestation] StubAttestationVerifier active in production — Bean earning is DISABLED (fails closed) until initAttestation() wires a real Play Integrity (Android) / App Attest (iOS) verifier.");
+}
+
+// iOS assertions are single-use. The mobile app reuses one token throughout a
+// short run. Check the identical, already-verified proof without advancing the
+// assertion counter again. Never accept an account-wide "verified" flag.
+const verifiedRuns = new Map<string, number>();
+const proofLifetime = 240_000;
+export async function verifyDuelProof(userId: string, duelId: string, platform?: string, token?: string) {
+  if (!token || (platform !== "android" && platform !== "ios") || !isAttestationConfigured()) return false;
+  const nonce = attestationNonce(userId, duelId);
+  const key = createHash("sha256").update(nonce).update(platform).update(token).digest("hex");
+  const now = Date.now();
+  if ((verifiedRuns.get(key) ?? 0) > now) return true;
+  try {
+    if (!(await verifier.verify(token, platform, userId, nonce))) return false;
+  } catch {
+    return false;
+  }
+  if (verifiedRuns.size >= 5000) verifiedRuns.delete(verifiedRuns.keys().next().value!);
+  const expiry = now + proofLifetime;
+  verifiedRuns.set(key, expiry);
+  setTimeout(() => {
+    if (verifiedRuns.get(key) === expiry) verifiedRuns.delete(key);
+  }, Math.max(0, expiry - Date.now())).unref();
+  return true;
 }

@@ -3,7 +3,7 @@
  * Automated re-verification triage of the pending_review queue.
  *
  * Each pending question is re-checked for ACCURACY ONLY (difficulty ignored) by
- * BOTH subscription CLIs, then:
+ * two Claude models (Sonnet and Opus by default; AI_TRIAGE_MODELS="a,b"), then:
  *   - both reject                  → status='rejected', is_active=false (drop)
  *   - both approve (≥ minConf)     → status='published'
  *   - split / low-confidence / CLI error → left in pending_review for a human
@@ -14,12 +14,13 @@
  * Usage:
  *   npx tsx scripts/triage-pending-trivia.ts            # dry run (no writes)
  *   npx tsx scripts/triage-pending-trivia.ts --apply    # apply decisions
- * Recommended env: AI_CLAUDE_MODEL=claude-sonnet-4-6 (light on the hourly balance).
+ * Keep AI_CONCURRENCY low (e.g. 2): every check runs on the Claude subscription.
+ * (Until 2026-12-16 the second vote came from the Codex CLI.)
  */
 import { db } from "../server/db";
 import { triviaQuestions } from "../shared/schema";
 import { and, eq } from "drizzle-orm";
-import { makeClaudeProvider, makeCodexProvider } from "../server/ai/cliProviders";
+import { makeClaudeProvider } from "../server/ai/cliProviders";
 import { triageDecision, type TriageDecision } from "../server/ai/triagePending";
 import { mapLimit } from "../server/ai/concurrency";
 import { AI_CONCURRENCY } from "../server/triviaConfig";
@@ -27,16 +28,18 @@ import type { RawCandidate } from "../server/ai/questionProvider";
 
 async function main() {
   const apply = process.argv.includes("--apply");
-  const claude = makeClaudeProvider();
-  const codex = makeCodexProvider();
-  if (!claude.verifyAccuracy || !codex.verifyAccuracy) throw new Error("providers lack verifyAccuracy");
+  const [modelA, modelB] = (process.env.AI_TRIAGE_MODELS || "sonnet,opus").split(",").map((m) => m.trim());
+  if (!modelA || !modelB || modelA === modelB) throw new Error("AI_TRIAGE_MODELS must name two different Claude models, e.g. sonnet,opus");
+  const first = makeClaudeProvider(undefined, { model: modelA, name: `claude-${modelA}` });
+  const second = makeClaudeProvider(undefined, { model: modelB, name: `claude-${modelB}` });
+  if (!first.verifyAccuracy || !second.verifyAccuracy) throw new Error("providers lack verifyAccuracy");
 
   const rows = await db.select({
     id: triviaQuestions.id, interest: triviaQuestions.interest, difficulty: triviaQuestions.difficulty,
     question: triviaQuestions.question, correctAnswer: triviaQuestions.correctAnswer, wrongAnswers: triviaQuestions.wrongAnswers,
   }).from(triviaQuestions).where(and(eq(triviaQuestions.isActive, true), eq(triviaQuestions.status, "pending_review")));
 
-  console.log(`${apply ? "APPLY" : "DRY-RUN"}: re-verifying ${rows.length} pending_review questions (accuracy-only, both models)…`);
+  console.log(`${apply ? "APPLY" : "DRY-RUN"}: re-verifying ${rows.length} pending_review questions (accuracy-only, ${first.name} + ${second.name})…`);
 
   const counts: Record<TriageDecision | "error", number> = { publish: 0, reject: 0, keep: 0, error: 0 };
   const rejectSamples: string[] = [];
@@ -49,7 +52,7 @@ async function main() {
     };
     let decision: TriageDecision;
     try {
-      const [a, b] = await Promise.all([claude.verifyAccuracy!(cand), codex.verifyAccuracy!(cand)]);
+      const [a, b] = await Promise.all([first.verifyAccuracy!(cand), second.verifyAccuracy!(cand)]);
       decision = triageDecision(a, b);
       if (decision === "reject" && rejectSamples.length < 15) {
         rejectSamples.push(`[${r.interest}/${r.difficulty}] ${r.question} → ${r.correctAnswer}`);

@@ -1,7 +1,7 @@
 import {parseTriviaQuestion} from './triviaTicket';
 
 // The exact format TriviaBot emits (server/triviaGameEngine.ts#formatQuestionMessage).
-const SAMPLE = `Here's a easy question about Technology:
+const SAMPLE = `Here's an easy question about Technology:
 
 What company makes the iPhone?
 

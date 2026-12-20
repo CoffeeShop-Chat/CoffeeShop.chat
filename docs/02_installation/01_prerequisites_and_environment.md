@@ -4,7 +4,7 @@
 
 | Requirement | Minimum | Notes |
 |---|---|---|
-| Node.js | 20.x | 20 is the target runtime; `deploy.sh` enforces Node 18 as a floor |
+| Node.js | 24.x | Use the same LTS major as CI and Docker |
 | PostgreSQL | 14+ | Development currently uses a local **PostgreSQL 17** (on port `5433`); any PostgreSQL 14+ provider works |
 | npm | 11.x | Pinned to npm 11 in CI and the Docker image (the version that authored `package-lock.json`); `npm ci` is used for reproducible installs |
 | Docker | Optional | Only needed for the containerised workflow (see [Running with Docker](../03_hosting/05_running_with_docker.md)); not required for native local development |
@@ -43,7 +43,6 @@ The server loads `.env` automatically at startup via `server/loadEnv.ts` (which 
 | `PORT` | Optional | `5000` | TCP port the HTTP server binds to. Locally `5001` is commonly used to avoid the macOS ControlCenter/AirPlay collision on `5000`. |
 | `SENTRY_DSN` | Optional | unset (disabled) | Server-side error tracking DSN. No-op if unset. Not a secret (safe to embed). Wired up via `server/instrument.ts`. |
 | `DISABLE_HTTPS_REDIRECT` | Optional | unset (redirect is on) | Set to `true` to suppress the server-side HTTPS redirect in `server/index.ts`. Only needed if your upstream proxy already handles the redirect and you want to avoid a double redirect. Has no effect in development. |
-| `VITE_GA4_MEASUREMENT_ID` | Optional | `G-XXXXXXXXXX` | Google Analytics 4 Measurement ID. Injected into `index.html` at build time by the `html-transform` Vite plugin. The value in the example files is the project's live GA4 property; replace it if you fork the project. |
 | `LOG_LEVEL` | Optional | `info` | Winston log level. Accepted values: `error`, `warn`, `info`, `debug`. |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | Optional | `<path/to/serviceAccountKey.json>` | Path to a Firebase service-account JSON file. Used for push notification delivery. Preferred for development. |
 | `FIREBASE_PROJECT_ID` | Optional | `<FIREBASE_PROJECT_ID>` | Firebase project ID. Used when Application Default Credentials are available (preferred for production deployments with workload identity). |
@@ -61,4 +60,3 @@ The server loads `.env` automatically at startup via `server/loadEnv.ts` (which 
 
 - `DATABASE_URL`, `EMAIL_PASS`, and the Firebase credentials are secrets. Store them in your hosting platform's secret/env-var manager, not in committed files.
 - `.env` and `.env.production` are (and should remain) in `.gitignore`.
-- `VITE_GA4_MEASUREMENT_ID` is embedded at build time into the client bundle; treat it as public.

@@ -1,7 +1,7 @@
 import { storage } from './storage';
 import { INTERESTS } from '@shared/schema';
 import { generateAvatarFromUser } from '@shared/avatarUtils';
-import { seedSupportFaqsIfEmpty } from './seedSupportFaqs';
+import { seedSupportFaqs } from './seedSupportFaqs';
 
 const SUPPORTBOT_USERNAME = 'SupportBot';
 
@@ -32,7 +32,7 @@ export async function initializeSupportbot(): Promise<void> {
 
       // Seed FAQ entries if none exist (safe to call every startup)
       try {
-        await seedSupportFaqsIfEmpty();
+        await seedSupportFaqs();
       } catch (error) {
         console.error('Error seeding FAQ entries:', error);
       }
@@ -90,7 +90,7 @@ export async function initializeSupportbot(): Promise<void> {
 
   // Seed FAQ entries if none exist (safe to call every startup)
   try {
-    await seedSupportFaqsIfEmpty();
+    await seedSupportFaqs();
   } catch (error) {
     console.error('Error seeding FAQ entries:', error);
     // Don't throw - bot can still exist even if FAQs fail to seed

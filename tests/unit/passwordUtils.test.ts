@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateSecurePassword } from "../../server/passwordUtils";
+import { generateSecurePassword, validateEmail } from "../../server/passwordUtils";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -23,5 +23,18 @@ describe("generateSecurePassword", () => {
       pwds.add(p);
     }
     expect(pwds.size).toBe(50);
+  });
+});
+
+describe("validateEmail", () => {
+  it("accepts addresses with aliases and subdomains", () => {
+    expect(validateEmail("alex+chat@team.example.org")).toBe(true);
+  });
+
+  it("rejects invalid domains, whitespace, non-strings and oversized input", () => {
+    for (const value of [null, {}, "a@@b.org", "a@b", "@b.org", "a@.org", "a@b.", "a@b..com",
+      "a@b.org\n", "a b@c.org", "a".repeat(255) + "@b.org"]) {
+      expect(validateEmail(value)).toBe(false);
+    }
   });
 });
