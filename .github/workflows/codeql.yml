@@ -83,12 +83,14 @@ jobs:
         if: matrix.language == 'swift'
         working-directory: mobile/ios
         run: |
+          # The tracing shell can report a different host architecture under Rosetta.
+          # Use the same simulator architecture for the app and its libraries.
           cat > "$RUNNER_TEMP/compile-ios.sh" <<'BUILD'
           set -euo pipefail
           xcodebuild "$@" -scheme CoffeeShopMobile \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/coffee-derived" -jobs 3 \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
             COMPILER_INDEX_STORE_ENABLE=NO build -quiet
           BUILD
           bash "$RUNNER_TEMP/compile-ios.sh" -workspace CoffeeShopMobile.xcworkspace
