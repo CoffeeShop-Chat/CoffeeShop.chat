@@ -60,7 +60,23 @@ jobs:
         working-directory: mobile/ios
         run: |
           gem install cocoapods -v 1.17.0 --no-document
-          pod install --deployment
+          # React Native generates local podspecs for the current Xcode toolchain.
+          # Verify the locked versions and every external registry checksum.
+          cp Podfile.lock "$RUNNER_TEMP/Podfile.lock"
+          pod install
+          ruby -ryaml - "$RUNNER_TEMP/Podfile.lock" <<'RUBY'
+          previous, installed = [ARGV.fetch(0), "Podfile.lock"].map do |file|
+            YAML.safe_load_file(file, permitted_classes: [Symbol])
+          end
+          local = previous.fetch("EXTERNAL SOURCES").filter_map do |name, spec|
+            source = spec[:path] || spec[:podspec]
+            name if source&.start_with?("../node_modules/", "build/generated/")
+          end
+          [previous, installed].each do |lock|
+            local.each { |name| lock.fetch("SPEC CHECKSUMS").delete(name) }
+          end
+          abort "Unexpected change to the locked dependencies" unless previous == installed
+          RUBY
           # The simulator compile needs a bundle resource. CI never launches the app.
           plutil -create xml1 CoffeeShopMobile/GoogleService-Info.plist
       - uses: github/codeql-action/init@v4
