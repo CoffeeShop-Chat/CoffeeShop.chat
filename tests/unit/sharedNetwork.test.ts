@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-import { createUserLimiter, signupClientLimiter, userLoginLimit, userMagicLinkLimit, userResetLimit } from "../../server/security";
+import { duelProofLimiter, loginBurstLimiter, verificationBurstLimiter, resetBurstLimiter, createUserLimiter, signupClientLimiter, userLoginLimit, userMagicLinkLimit, userResetLimit } from "../../server/security";
 
 describe("carrier-shared addresses", () => {
   it("gives different signup clients their own five attempts, including failed attempts", async () => {
@@ -33,5 +33,31 @@ describe("carrier-shared addresses", () => {
     await send(" alex@EXAMPLE.com ").expect(429);
     for (let i = max + 1; i < max * 10; i++) await send(`other${i}@example.com`).expect(200);
     await send("last@example.com").expect(429);
+  });
+});
+
+describe("short request windows", () => {
+  it("keeps login, verification and reset budgets independent", async () => {
+    const app = express();
+    for (const [route, limit] of [["/login", loginBurstLimiter], ["/verify", verificationBurstLimiter],
+      ["/reset", resetBurstLimiter]] as const) {
+      app.get(route, limit, (_req, res) => res.sendStatus(204));
+      for (let i = 0; i < 40; i++) await request(app).get(route).expect(204);
+      await request(app).get(route).expect(429);
+    }
+  });
+
+  it("shares a duel proof budget across actions but separates accounts", async () => {
+    const app = express();
+    app.use((req, _res, next) => {
+      Object.assign(req, { user: { id: req.header("x-fixture-user") } });
+      next();
+    });
+    app.use(duelProofLimiter, (_req, res) => res.sendStatus(204));
+    for (let i = 0; i < 60; i++) {
+      await request(app).get(i % 2 ? "/next" : "/answer").set("x-fixture-user", "a").expect(204);
+    }
+    await request(app).get("/next").set("x-fixture-user", "a").expect(429);
+    await request(app).get("/next").set("x-fixture-user", "b").expect(204);
   });
 });

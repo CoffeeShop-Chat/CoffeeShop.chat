@@ -127,7 +127,11 @@ export function generateSecurePassword(length: number = 16): string {
  * @param email - Email address to validate
  * @returns true if email is valid format, false otherwise
  */
-export function validateEmail(email: string): boolean {
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  return emailRegex.test(email);
+export function validateEmail(email: unknown): email is string {
+  if (typeof email !== "string" || email.length > 254 || /\s/.test(email)) return false;
+  const at = email.indexOf("@");
+  if (at < 1 || at !== email.lastIndexOf("@")) return false;
+  const domain = email.slice(at + 1);
+  return domain.includes(".") && !domain.startsWith(".") && !domain.endsWith(".")
+    && !domain.includes("..");
 }

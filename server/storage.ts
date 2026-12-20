@@ -1,3 +1,4 @@
+import { safeDbError } from "./logger";
 import {
   users,
   beanTransactions,
@@ -2062,7 +2063,7 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return action;
     } catch (error) {
-      console.error(`Admin audit write failed (action=${insertAction.action}, target=${insertAction.targetId}):`, error);
+      console.error("Admin audit write failed", safeDbError(error));
       return null;
     }
   }

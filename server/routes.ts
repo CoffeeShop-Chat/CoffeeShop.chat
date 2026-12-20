@@ -57,6 +57,10 @@ import {
 } from "./newAccount";
 import {
   apiLimiter,
+  landingLimiter,
+  loginBurstLimiter,
+  verificationBurstLimiter,
+  resetBurstLimiter,
   createUserLimiter,
   signupClientLimiter,
   messageLimiter,
@@ -448,7 +452,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   if (process.env.NODE_ENV === 'production') monitorCapacity(app, httpServer, admission);
   if (admission.limit) {
     console.log(`Pausing new signups at ${admission.limit} active accounts`);
-    app.get(['/', '/index.html'], (req, res, next) => {
+    app.get(['/', '/index.html'], landingLimiter, (req, res, next) => {
       // A cookie is only a hint for displaying the sign-in screen. Every
       // actual signup still needs a reservation, regardless of cookies.
       if (req.cookies?.sessionToken || req.query.returning === '1' || !admission.snapshot().full) {
@@ -2292,7 +2296,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Verify email
-  app.get('/api/users/verify-email/:token', apiLimiter, async (req, res) => {
+  app.get('/api/users/verify-email/:token', verificationBurstLimiter, apiLimiter, async (req, res) => {
     try {
       const { token } = req.params;
       // Do NOT log any part of the verification token (audit B13).
@@ -2339,7 +2343,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Email + Password login
-  app.post('/api/auth/login', userLoginLimit, async (req, res) => {
+  app.post('/api/auth/login', loginBurstLimiter, userLoginLimit, async (req, res) => {
     try {
       const { email, password } = req.body;
 
@@ -2591,7 +2595,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Reset password with token
-  app.post('/api/auth/password-reset/:token', apiLimiter, async (req, res) => {
+  app.post('/api/auth/password-reset/:token', resetBurstLimiter, apiLimiter, async (req, res) => {
     try {
       const { token } = req.params;
       const { newPassword } = req.body;

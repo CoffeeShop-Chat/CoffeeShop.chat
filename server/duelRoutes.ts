@@ -6,7 +6,7 @@ import { createDuel, revealNextQuestion, submitAnswer, finalizeDuelIfReady, getD
 import { findMatch } from "./duelMatchmaking";
 import { getDuelBotId, playBotTurn } from "./initializeDuelBot";
 import { createDuelRequestSchema, submitAnswerRequestSchema } from "@shared/schema";
-import { duelLimiter } from "./security";
+import { duelLimiter, duelProofLimiter, duelProofNetworkLimiter } from "./security";
 import { sendNotificationToUser } from "./notificationService";
 
 // A non-uuid :id would reach a parameterized query and throw a Postgres 22P02
@@ -138,7 +138,7 @@ export function registerDuelRoutes(
     }
   });
 
-  app.get("/api/duels/:id/next", authenticateSession, async (req, res) => {
+  app.get("/api/duels/:id/next", authenticateSession, duelProofLimiter, duelProofNetworkLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
       if (!isUuid(req.params.id)) return res.status(404).json({ message: "Duel not found" });
@@ -157,7 +157,7 @@ export function registerDuelRoutes(
     }
   });
 
-  app.post("/api/duels/:id/answer", authenticateSession, csrfProtection, duelLimiter, async (req, res) => {
+  app.post("/api/duels/:id/answer", authenticateSession, csrfProtection, duelProofLimiter, duelProofNetworkLimiter, duelLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
       if (!isUuid(req.params.id)) return res.status(404).json({ message: "Duel not found" });

@@ -58,6 +58,25 @@ export function perAccountLimiter(opts: { windowMs: number; max: number; message
   };
 }
 
+// Separate short windows for the waiting page and costly authentication
+// requests. An overloaded landing page must not consume the login budget.
+const burstWindow = { windowMs: 60_000, standardHeaders: true, legacyHeaders: false } as const;
+export const landingLimiter = rateLimit({ ...burstWindow, max: 300 });
+export const loginBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+export const verificationBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+export const resetBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+
+// Bound the combined volume of authenticated question reveals and answers.
+// Answers also retain their existing per-account action limit.
+export const duelProofLimiter = rateLimit({
+  ...burstWindow, max: 60, keyGenerator: accountOrIpKey,
+  message: 'Too many duel requests, please slow down.',
+});
+export const duelProofNetworkLimiter = rateLimit({
+  ...burstWindow, max: 60 * SHARED_NETWORK_FACTOR,
+  message: 'Too many duel requests, please slow down.',
+});
+
 // General API endpoints: 400 per 15 minutes per account.
 export const apiLimiter = perAccountLimiter({
   windowMs: 15 * 60 * 1000,
