@@ -1,0 +1,117 @@
+name: CodeQL
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.language == 'swift' && 90 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: actions, runner: ubuntu-latest, build: none }
+          - { language: javascript-typescript, runner: ubuntu-latest, build: none }
+          - { language: python, runner: ubuntu-latest, build: none }
+          - { language: ruby, runner: ubuntu-latest, build: none }
+          - { language: java-kotlin, runner: ubuntu-latest, build: manual }
+          - { language: swift, runner: macos-15, build: manual }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: matrix.build == 'manual'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install React Native dependencies
+        if: matrix.build == 'manual'
+        working-directory: mobile
+        run: npm ci --ignore-scripts --no-audit
+      - if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.language == 'swift'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Prepare the iOS simulator workspace
+        if: matrix.language == 'swift'
+        working-directory: mobile/ios
+        run: |
+          gem install cocoapods -v 1.17.0 --no-document
+          # React Native generates local podspecs for the current Xcode toolchain.
+          # Verify the locked versions and every external registry checksum.
+          cp Podfile.lock "$RUNNER_TEMP/Podfile.lock"
+          pod install
+          ruby -ryaml - "$RUNNER_TEMP/Podfile.lock" <<'RUBY'
+          previous, installed = [ARGV.fetch(0), "Podfile.lock"].map do |file|
+            YAML.safe_load_file(file, permitted_classes: [Symbol])
+          end
+          local = previous.fetch("EXTERNAL SOURCES").filter_map do |name, spec|
+            source = spec[:path] || spec[:podspec]
+            name if source&.start_with?("../node_modules/", "build/generated/")
+          end
+          [previous, installed].each do |lock|
+            local.each { |name| lock.fetch("SPEC CHECKSUMS").delete(name) }
+          end
+          abort "Unexpected change to the locked dependencies" unless previous == installed
+          RUBY
+          # The simulator compile needs a bundle resource. CI never launches the app.
+          plutil -create xml1 CoffeeShopMobile/GoogleService-Info.plist
+      - name: Build simulator dependencies before tracing the app
+        if: matrix.language == 'swift'
+        working-directory: mobile/ios
+        run: |
+          # The tracing shell can report a different host architecture under Rosetta.
+          # Use the same simulator architecture for the app and its libraries.
+          cat > "$RUNNER_TEMP/compile-ios.sh" <<'BUILD'
+          set -euo pipefail
+          xcodebuild "$@" -scheme CoffeeShopMobile \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/coffee-derived" -jobs 3 \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            COMPILER_INDEX_STORE_ENABLE=NO build -quiet
+          BUILD
+          bash "$RUNNER_TEMP/compile-ios.sh" -workspace CoffeeShopMobile.xcworkspace
+          # Rebuild the entire first-party target under CodeQL. Keep compiled Pods.
+          mv "$RUNNER_TEMP/coffee-derived/Build/Intermediates.noindex/CoffeeShopMobile.build" "$RUNNER_TEMP/untraced-intermediates"
+          mv "$RUNNER_TEMP/coffee-derived/Build/Products/Debug-iphonesimulator/CoffeeShopMobile.app" "$RUNNER_TEMP/untraced.app"
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build }}
+      - name: Compile Android debug sources
+        if: matrix.language == 'java-kotlin'
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon --no-build-cache --max-workers=2 -PreactNativeArchitectures=x86_64 :app:compileDebugKotlin
+      - name: Compile Swift for the iOS simulator
+        if: matrix.language == 'swift'
+        working-directory: mobile/ios
+        run: |
+          # Opening the project keeps Pods out of the second build graph.
+          bash "$RUNNER_TEMP/compile-ios.sh" -project CoffeeShopMobile.xcodeproj
+          test -n "$(find "$RUNNER_TEMP/coffee-derived/Build/Intermediates.noindex/CoffeeShopMobile.build" -name '*.swiftmodule' -print -quit)"
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
