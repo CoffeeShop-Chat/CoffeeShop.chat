@@ -12,6 +12,7 @@ import { apiRequest } from '@/lib/queryClient';
 interface UserReportDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  onBlocked?: () => void;
   reportedUserId: string;
   reportedUserName: string;
   reporterUserId: string;
@@ -67,6 +68,7 @@ const reportCategories: ReportCategory[] = [
       'Sharing private conversations without consent',
       'Stalking or unwanted contact',
       'Inappropriate contact with minors',
+      'Suspected underage account',
       'Location tracking or surveillance'
     ]
   },
@@ -92,14 +94,15 @@ const reportCategories: ReportCategory[] = [
 export function UserReportDialog({
   isOpen,
   onClose,
+  onBlocked,
   reportedUserId,
   reportedUserName,
-  reporterUserId,
   context
 }: UserReportDialogProps) {
   const [expandedCategories, setExpandedCategories] = useState<string[]>([]);
   const [selectedReasons, setSelectedReasons] = useState<string[]>([]);
   const [customReason, setCustomReason] = useState('');
+  const [blockUser, setBlockUser] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -143,7 +146,8 @@ export function UserReportDialog({
     setIsSubmitting(true);
 
     try {
-      await apiRequest('POST', '/api/users/report', {
+      const response = await apiRequest('POST', '/api/users/report', {
+        blockUser,
         reportedUserId,
         reasons: selectedReasons,
         customReason: customReason.trim() || null,
@@ -151,22 +155,28 @@ export function UserReportDialog({
         contextType: context ?? 'profile',
       });
 
+      const blocked = (await response.json()).blockApplied === true;
       toast({
-        title: "User reported",
-        description: `${reportedUserName} has been reported. They will no longer be able to message you.`,
-        variant: "default"
+        title: blocked ? "Reported and blocked" : "Report submitted",
+        description: blocked
+          ? `${reportedUserName} can no longer message you.`
+          : blockUser
+            ? "Your report was filed. Use Ignore to block this user."
+            : "Your report was sent for review. Reporting alone does not block messages.",
       });
-
-      // Invalidate cache to refresh user lists and remove reported user
-      queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      if (blocked) {
+        for (const key of ['/api/users/active', '/api/users/ignored', '/api/conversations', 'friends', 'friend-requests']) {
+          queryClient.invalidateQueries({ queryKey: [key] });
+        }
+      }
 
       // Reset form and close
+      setBlockUser(false);
       setSelectedReasons([]);
       setCustomReason('');
       setExpandedCategories([]);
       onClose();
-
+      if (blocked) onBlocked?.();
     } catch (error) {
       console.error('Error submitting report:', error);
       toast({
@@ -181,6 +191,7 @@ export function UserReportDialog({
 
   const handleClose = () => {
     if (!isSubmitting) {
+      setBlockUser(false);
       setSelectedReasons([]);
       setCustomReason('');
       setExpandedCategories([]);
@@ -197,7 +208,8 @@ export function UserReportDialog({
             Report {reportedUserName}
           </DialogTitle>
           <DialogDescription className="text-muted-foreground dark:text-muted-foreground">
-            Please select the reason(s) for reporting this user. This will help us maintain a safe community.
+            Choose up to 10 reasons for review.
+            {context === 'conversation' && ' We attach up to 20 recent messages from both of you. Audio is excluded.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -232,6 +244,7 @@ export function UserReportDialog({
                     <Button
                       variant={selectedReasons.includes(reason) ? "default" : "outline"}
                       size="sm"
+                      disabled={!selectedReasons.includes(reason) && selectedReasons.length >= 10}
                       onClick={() => toggleReason(reason)}
                       className="justify-start text-left h-auto p-2 whitespace-normal w-full"
                       data-testid={`reason-${reason.replace(/\s+/g, '-').toLowerCase()}`}
@@ -286,6 +299,11 @@ export function UserReportDialog({
             </div>
           )}
 
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={blockUser} disabled={isSubmitting}
+              onChange={event => setBlockUser(event.target.checked)} />
+            <span>Also block {reportedUserName}. This stops their messages and removes any friendship.</span>
+          </label>
           <div className="flex gap-2 pt-4">
             <Button
               variant="outline"
@@ -302,7 +320,7 @@ export function UserReportDialog({
               className="flex-1 bg-destructive hover:bg-destructive text-white dark:hover:bg-destructive"
               data-testid="button-submit-report"
             >
-              {isSubmitting ? 'Submitting...' : 'Submit Report'}
+              {isSubmitting ? 'Submitting...' : blockUser ? 'Report and block' : 'Submit Report'}
             </Button>
           </div>
         </div>

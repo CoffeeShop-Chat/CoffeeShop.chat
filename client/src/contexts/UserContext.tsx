@@ -1,6 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useRef } from 'react';
 import type { UserWithInterests } from '@shared/schema';
-import { trackUserCreated, setUserProperties } from '@/lib/analytics';
 import { queryClient } from '@/lib/queryClient';
 import { disableWebPush } from "@/lib/webPush";
 import { checkCurrentSession } from '@/lib/currentSession';
@@ -10,6 +9,8 @@ interface UserContextType {
   sessionToken: string | null;
   csrfToken: string | null;
   authReady: boolean;
+  underReview: boolean;
+  banned: boolean;
   setUser: (user: UserWithInterests | null) => void;
   setSessionToken: (token: string | null) => void;
   setCsrfToken: (token: string | null) => void;
@@ -43,9 +44,21 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
 
   // Track whether we've validated the session on mount
+  const [underReview, setUnderReview] = useState(false);
+  const [banned,setBanned] = useState(false);
+  const restricted = underReview || banned;
+  useEffect(()=>{
+    const block=()=>{ setBanned(true); setUser(null); };
+    window.addEventListener("account-banned",block);
+    return ()=>window.removeEventListener("account-banned",block);
+  },[]);
+  useEffect(() => {
+    const pause = () => setUnderReview(true);
+    window.addEventListener("account-safety-review", pause);
+    return () => window.removeEventListener("account-safety-review", pause);
+  }, []);
   const [authReady, setAuthReady] = useState(false);
 
-  const hasTrackedUser = useRef(false);
   const csrfRefreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const csrfRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const csrfLongRetryIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -58,6 +71,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       if (result.status === 'authenticated') {
         setUser(result.user);
+      } else if (result.status === 'banned') {
+        setUser(null);
+        setBanned(true);
+      } else if (result.status === 'underReview') {
+        setUnderReview(true);
       } else if (result.status === 'unauthenticated') {
         // The cookie is absent or expired, so any cached user is stale.
         setUser(null);
@@ -80,35 +98,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
     }
   }, [user]);
 
-  // Track user creation and properties in GA4
-  useEffect(() => {
-    if (user && !hasTrackedUser.current) {
-      hasTrackedUser.current = true;
-
-      // Track user creation event
-      trackUserCreated(user.id.toString(), {
-        interests: user.interests?.join(', '),
-        // Coarse country only — never send precise coordinates (or city) to GA;
-        // for an anonymous app that de-anonymizes home location. (audit A1)
-        location: user.country || undefined,
-        age_range: user.ageRange || undefined,
-        gender: user.gender || undefined,
-        user_type: 'anonymous',
-      });
-    } else if (user) {
-      // Update user properties if user data changes
-      setUserProperties({
-        interests: user.interests?.join(', '),
-        // Coarse country only — never send precise coordinates (or city) to GA;
-        // for an anonymous app that de-anonymizes home location. (audit A1)
-        location: user.country || undefined,
-        age_range: user.ageRange || undefined,
-        gender: user.gender || undefined,
-        user_type: 'anonymous',
-      });
-    }
-  }, [user]);
-
   // Fetch CSRF token when user logs in with retry logic
   useEffect(() => {
     // Clear any pending retries when user changes
@@ -121,8 +110,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
       csrfLongRetryIntervalRef.current = null;
     }
 
-    // Only fetch CSRF token after auth is ready and user exists
-    if (!authReady || !user) {
+    // A returning user under review has a cookie but no loaded profile.
+    if (!authReady || (!user && !restricted)) {
       if (!user) {
         setCsrfToken(null);
       }
@@ -188,11 +177,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
         csrfLongRetryIntervalRef.current = null;
       }
     };
-  }, [authReady, user]);
+  }, [authReady, user, restricted]);
 
   // Refresh CSRF token function
   const refreshCsrfToken = async () => {
-    if (!user) return;
+    if (!user && !restricted) return;
 
     try {
       const response = await fetch('/api/csrf-token', {
@@ -214,7 +203,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   // Auto-refresh CSRF token every 30 minutes to prevent expiration
   useEffect(() => {
-    if (user && csrfToken) {
+    if ((user || restricted) && csrfToken) {
       const refreshInterval = 30 * 60 * 1000; // 30 minutes
       csrfRefreshIntervalRef.current = setInterval(refreshCsrfToken, refreshInterval);
       
@@ -224,7 +213,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         }
       };
     }
-  }, [user, csrfToken]);
+  }, [user, csrfToken, restricted]);
 
   const logout = async () => {
     // Clear all timers
@@ -258,6 +247,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
       queryClient.clear();
       
       // Clear client-side state regardless of API success
+      setUnderReview(false);
+      setBanned(false);
       setUser(null);
       setSessionToken(null);
       setCsrfToken(null);
@@ -271,6 +262,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     sessionToken, // Backward compatibility only - WebSocket now uses cookies
     csrfToken,
     authReady,
+    underReview, banned,
     setUser,
     setSessionToken,
     setCsrfToken,

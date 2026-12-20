@@ -5,6 +5,7 @@ import { createApp } from "../../server/app";
 import { resetDb, db } from "../helpers/testDb";
 import { users, friendships } from "@shared/schema";
 import { storage } from "../../server/storage";
+import { ANON_FRIENDS_CAP } from "../../server/friendRoutes";
 import { randomUUID } from "crypto";
 
 let app: Express;
@@ -28,13 +29,14 @@ async function send(token: string, addresseeId: string) {
 }
 
 describe("POST /api/friends/requests", () => {
-  it("403 when the sender is not registered", async () => {
+  // Everyone joins anonymous, so registered-only friends meant nobody could
+  // add a friend until they linked an email (5-user test, 2026-12-16).
+  // Anonymous users may have friends, up to ANON_FRIENDS_CAP.
+  it("an anonymous user can send a request, and receive one", async () => {
     const a = await seedUser("snd_anon", false); const b = await seedUser("snd_b");
-    expect((await send(a.sessionToken, b.user.id)).status).toBe(403);
-  });
-  it("403 when the addressee is not registered", async () => {
-    const a = await seedUser("snd2_a"); const b = await seedUser("snd2_b", false);
-    expect((await send(a.sessionToken, b.user.id)).status).toBe(403);
+    expect((await send(a.sessionToken, b.user.id)).body.status).toBe("pending");
+    const c = await seedUser("snd2_c"); const d = await seedUser("snd2_d", false);
+    expect((await send(c.sessionToken, d.user.id)).body.status).toBe("pending");
   });
   it("400 on self-request", async () => {
     const a = await seedUser("self_a");
@@ -163,5 +165,52 @@ describe("friends cap", () => {
     const r = await send(a.sessionToken, b.user.id);
     expect(r.status).toBe(403);
     expect(await storage.countFriends(a.user.id)).toBe(500);
+  });
+});
+
+describe("anonymous friends cap", () => {
+  async function fill(ownerId: string, n: number, prefix: string) {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const [u] = await db.insert(users).values({ username: `${prefix}_${i}`, isRegistered: true }).returning();
+      ids.push(u.id);
+    }
+    await db.insert(friendships).values(ids.map(fid => ({ requesterId: ownerId, addresseeId: fid, status: "accepted" as const })));
+  }
+
+  it("is small", () => {
+    expect(ANON_FRIENDS_CAP).toBe(20);
+  });
+
+  it("an anonymous sender at the cap is refused, with a hint to register", async () => {
+    const a = await seedUser("acap_a", false); const b = await seedUser("acap_b");
+    await fill(a.user.id, ANON_FRIENDS_CAP, "acap_fill");
+    const r = await send(a.sessionToken, b.user.id);
+    expect(r.status).toBe(403);
+    expect(r.body.message).toMatch(/register/i);
+  });
+
+  it("an anonymous user at the cap cannot accept another request", async () => {
+    const a = await seedUser("acc_a", false); const b = await seedUser("acc_b");
+    await send(b.sessionToken, a.user.id);
+    await fill(a.user.id, ANON_FRIENDS_CAP, "acc_fill");
+    const r = await request(app).post(`/api/friends/requests/${b.user.id}/accept`)
+      .set("Cookie", `sessionToken=${a.sessionToken}`).set("x-csrf-token", await csrf(a.sessionToken));
+    expect(r.status).toBe(403);
+    expect(await storage.countFriends(a.user.id)).toBe(ANON_FRIENDS_CAP);
+  });
+
+  it("a registered user is not held to the anonymous cap", async () => {
+    const a = await seedUser("reg_a"); const b = await seedUser("reg_b");
+    await fill(a.user.id, ANON_FRIENDS_CAP, "reg_fill");
+    expect((await send(a.sessionToken, b.user.id)).body.status).toBe("pending");
+  });
+
+  it("anonymous users can list their friends and requests", async () => {
+    const a = await seedUser("lst_a", false);
+    const friends = await request(app).get("/api/friends").set("Cookie", `sessionToken=${a.sessionToken}`);
+    const requests = await request(app).get("/api/friends/requests").set("Cookie", `sessionToken=${a.sessionToken}`);
+    expect(friends.status).toBe(200);
+    expect(requests.status).toBe(200);
   });
 });

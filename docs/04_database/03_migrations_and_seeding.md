@@ -57,6 +57,7 @@ TypeScript migrations that **run automatically at server startup** (invoked from
 |---|---|
 | `renameUserRatingsConstraints.ts` | Renames the two `user_ratings` composite unique constraints in place (avoids a drop-then-add that would drop the uniqueness guard and prompt for truncation) |
 | `addModerationSchema.ts` | Adds the moderation human-loop schema: `user_reports.context_type`, the FK-less `report_evidence` snapshot table, and the `moderation_actions` ladder table (with `report_id`/`created_by` `ON DELETE SET NULL`, `user_id` `ON DELETE CASCADE`) |
+| `addGeographyIndexes.ts` | (advisory key `8472013007`) GiST indexes `posts_location_geog_gist_idx` and `users_location_geog_gist_idx` on `(ST_Point(longitude, latitude)::geography)` — the exact expression the local feed and match candidates pass to `ST_DWithin`, so those queries stop reading every row. Not in `shared/schema.ts`: `db:push` drops them on every deploy and this puts them back at boot. Lifts `statement_timeout` for its own transaction; no-op without PostGIS. |
 
 A fresh database (including the test DB) gets these tables/columns directly from `db:push` against `shared/schema.ts`, so on a clean DB these startup migrations simply find everything already present and no-op.
 
@@ -69,7 +70,7 @@ Seed scripts populate reference data. They are run with `tsx` directly against `
 ### Trivia Questions
 
 ```bash
-# Seed a small set of hand-curated sample questions (from server/seedTriviaQuestions.ts)
+# Seed the 225 hand-curated sample questions, 15 per interest (from server/seedTriviaQuestions.ts)
 npm run seed:trivia
 
 # Fetch questions from the Open Trivia DB API (moderate fetch)

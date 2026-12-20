@@ -3,7 +3,7 @@
 # target depth (default 300 questions = 100 per difficulty cell), importing
 # after every pass so dedup + coverage counts stay current.
 #
-# Local/dev only: drives the live `claude` + `codex` subscription CLIs. Long-
+# Local/dev only: drives the live `claude` subscription CLI. Long-
 # running (hours). Stops on completion, saturation (models stop producing new
 # unique questions), or MAX_PASSES. Safe to re-run / resume — it reads live DB
 # counts each pass, so it just continues from wherever the pool is.
@@ -18,17 +18,18 @@ set -a; source .env; set +a
 # Per-cell target (× 3 difficulties = per-category total). Override per run, e.g.
 # TRIVIA_MIN_PER_CELL=67 → ~200/category; default 100 → ~300/category.
 export TRIVIA_MIN_PER_CELL=${TRIVIA_MIN_PER_CELL:-100}
-# Candidates requested per cell per provider per pass (×2 providers, minus
-# dedup/structural/consensus drops). Bumped from the default 10 to cut passes.
+# Candidates requested per cell per pass (minus dedup/structural/validation
+# drops). Bumped from the default 10 to cut passes.
 export AI_BATCH_PER_CELL=${AI_BATCH_PER_CELL:-20}
-# Per-provider concurrent CLI caps. LESSON (2026-06-01): 8 Claude concurrent
-# sustained over a multi-pass run EXHAUSTED the hourly Claude subscription
-# balance — Claude calls then rate-limited/backed off and throughput collapsed
-# (one ~25-min pass became hours). Keep Claude modest for sustained runs; raise
-# only if your plan's hourly limit allows. A single short pass tolerates more.
-export AI_CLAUDE_CONCURRENCY=${AI_CLAUDE_CONCURRENCY:-3}
-export AI_CODEX_CONCURRENCY=${AI_CODEX_CONCURRENCY:-4}
-export AI_CONCURRENCY=${AI_CONCURRENCY:-8}
+# Claude only (the project stopped using Codex on 2026-12-16): Sonnet authors,
+# Opus validates every candidate (source=ai:opus-validated). Both roles use the
+# Claude subscription, so the two caps add up — keep them small (1 + 2).
+# Set AI_TOPOLOGY=cross or gen-validate to bring Codex back.
+export AI_TOPOLOGY=${AI_TOPOLOGY:-claude-dual}
+export AI_GEN_MODEL=${AI_GEN_MODEL:-sonnet} AI_VALIDATE_MODEL=${AI_VALIDATE_MODEL:-opus}
+export AI_GEN_CONCURRENCY=${AI_GEN_CONCURRENCY:-1} AI_VALIDATE_CONCURRENCY=${AI_VALIDATE_CONCURRENCY:-2}
+# LESSON (2026-06-01): 8 Claude calls in flight, sustained over a multi-pass run,
+# exhausted the hourly Claude balance and throughput collapsed. Keep caps modest.
 
 # Categories to fill: positional args, else the 7 default floor categories.
 if [ "$#" -gt 0 ]; then INTERESTS=("$@"); else INTERESTS=(Technology Art Gaming Fitness Anime Politics Photography); fi

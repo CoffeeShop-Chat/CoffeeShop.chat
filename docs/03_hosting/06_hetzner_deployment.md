@@ -42,6 +42,16 @@ Four things that have burned deployments before — read before starting:
    the one that adds `server_settings`, or add the table by SQL first:
    `CREATE TABLE IF NOT EXISTS server_settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamp NOT NULL DEFAULT now(), updated_by uuid); ALTER TABLE users ADD COLUMN IF NOT EXISTS joined_via varchar(10);`
 
+5. **Postgres tuning and log caps live in `docker-compose.prod.yml`** (2026-12-16).
+   The `db` service starts Postgres with `shared_buffers=2GB`, `effective_cache_size=5GB`,
+   `work_mem=16MB`, `maintenance_work_mem=256MB`, `max_connections=100` and `shm_size: 1g`,
+   sized for a 4 vCPU / 8 GB box. **On a smaller box lower them** (about 25% of RAM for
+   `shared_buffers`, 60% for `effective_cache_size`) or Postgres will not start. Every
+   service's Docker log is capped at 5 × 20 MB. The app's pool (`DB_POOL_MAX`, default 30)
+   must stay well under `max_connections`. The first deploy that carries these settings
+   **recreates the `db` container** — a few seconds of database restart — so do it at a
+   quiet time.
+
 ---
 
 ## Runbook
@@ -316,6 +326,12 @@ docker compose -f docker-compose.prod.yml --env-file .env.production up -d --bui
 
 The one-shot `migrate` service runs first; then the `app` container restarts on the
 new image. Smoke-test once now to confirm the update path is clean.
+
+`db:push` in the `migrate` step drops the two geography GiST indexes
+(`posts_location_geog_gist_idx`, `users_location_geog_gist_idx`) because drizzle-kit does
+not know them; the app recreates them at boot (`server/migrations/addGeographyIndexes.ts`).
+On today's data that takes milliseconds. On a very large `posts` table the rebuild briefly
+blocks writes to it during startup.
 
 **Rolling back:**
 

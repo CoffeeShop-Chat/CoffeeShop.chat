@@ -24,21 +24,22 @@ interface BanUserDialogProps {
     id: string;
     username: string;
   };
-  onBan: (userId: string, reason: string, duration: number | null) => void;
+  onBan: (userId: string, reason: string, duration: number | null, appealPolicy: string) => void;
   onClose: () => void;
 }
 
 export default function BanUserDialog({ user, onBan, onClose }: BanUserDialogProps) {
+  const [policy,setPolicy] = useState('');
   const [reason, setReason] = useState('');
   const [duration, setDuration] = useState<string>('permanent');
 
   function handleBan() {
-    if (!reason.trim()) {
+    if (!reason.trim() || !policy) {
       return;
     }
 
     const durationHours = duration === 'permanent' ? null : parseInt(duration);
-    onBan(user.id, reason, durationHours);
+    onBan(user.id, reason, durationHours,policy);
   }
 
   return (
@@ -69,6 +70,13 @@ export default function BanUserDialog({ user, onBan, onClose }: BanUserDialogPro
           </div>
 
           <div className="space-y-2">
+            <Label htmlFor="policy">Ban category *</Label>
+            <select id="policy" className="w-full rounded-md border bg-background p-2" value={policy} onChange={e=>setPolicy(e.target.value)}>
+              <option value="">Select a category</option>
+              <option value="standard">General violation · appeal allowed</option>
+              <option value="age">Underage account · safety review</option>
+              <option value="child_safety">Confirmed child safety violation · no appeal</option>
+            </select>
             <Label htmlFor="reason">Reason *</Label>
             <Textarea
               id="reason"
@@ -79,7 +87,7 @@ export default function BanUserDialog({ user, onBan, onClose }: BanUserDialogPro
               required
             />
             <p className="text-xs text-muted-foreground">
-              This reason will be shown to the user and logged for record-keeping.
+              Staff can review this reason during an appeal. Leave out private messages and reporter details.
             </p>
           </div>
         </div>
@@ -88,7 +96,7 @@ export default function BanUserDialog({ user, onBan, onClose }: BanUserDialogPro
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={handleBan}
-            disabled={!reason.trim()}
+            disabled={!reason.trim() || !policy}
             className="bg-destructive hover:bg-destructive/90"
           >
             Ban User

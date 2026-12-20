@@ -1,11 +1,26 @@
-import type { Express } from "express";
+import { registerBanAppeals, bannedResponse } from "./banAppeals";
+import { GpsConsistency } from "./gpsConsistency";
+import { CityCapacity, cityKey } from "./cityCapacity";
+import { registerCitySettings } from "./citySettings";
+import type { Express, Response, RequestHandler } from "express";
+import { getAgeCheck, startAgeCheck, refreshAgeCheck, expireAgeSessions } from "./ageVerification";
+import { contactPaused, getSessionAccess, hasSafetyHold, heldResponse, checkBeforePublish } from "./safetyReview";
+import { assessAge, requiresHold } from "./ageAssessment";
+import { normalizeForScan } from "./contentFlagger";
+import type { FlaggedKind } from "./contentFlagReports";
+import { dmRefusal, getDmPrivacy, setDmPrivacy, recipientMessages, dismissPrompt } from "./chatSafety";
+import { requestAlertCheck } from "./moderationAlerts";
+import { unlessPaused } from "./incident";
+import { sessionCache } from "./sessionCache";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
-import { storage } from "./storage";
+import { storage, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
+import { monitorCapacity } from "./capacityMetrics";
+import { Admission, admissionLimit } from "./admission";
 import { isUniqueViolation, describeDbError } from "./pgErrors";
 import { eq, sql } from "drizzle-orm";
-import { userCredentials, messages, users, ruleUsesCode } from "@shared/schema";
+import { userCredentials, users, ruleUsesCode } from "@shared/schema";
 import { hashWebSocketIp, hashIpAddress as hashIpShared } from "./ipPseudonymization";
 import { TriviaGameEngine } from "./triviaGameEngine";
 import { isLateAnswerToExpiredRound, expiredRoundReply } from "./triviaBotSession";
@@ -29,19 +44,33 @@ import {
 import { generateAvatarFromUser } from "@shared/avatarUtils";
 import { z } from "zod";
 import { randomUUID, randomInt } from "crypto";
-import { scoreAndRankMatches, calculateInterestMatchPercentage } from "./matchService";
+import { scoreAndRankMatches, interestMatchFor } from "./matchService";
+import { queueContentFlag, queueMessageFlag } from "./contentFlagReports";
+import {
+  isNewAccount,
+  containsLink,
+  isLocationChange,
+  newAccountMaxNewContactsPerDay,
+  LINKS_NOT_YET_MESSAGE,
+  NEW_ACCOUNT_POSTS_PER_15_MIN,
+  LOCATION_CHANGES_PER_HOUR,
+} from "./newAccount";
 import {
   apiLimiter,
   createUserLimiter,
+  signupClientLimiter,
   messageLimiter,
   postLimiter,
+  commentLimiter,
+  likeLimiter,
+  feedPageSize,
   reportLimiter,
   friendRequestLimiter,
   ratingLimiter,
-  passwordResetLimiter,
+  userResetLimit,
   linkEmailLimiter,
-  magicLinkLimiter,
-  loginLimiter,
+  userMagicLinkLimit,
+  userLoginLimit,
   inviteValidateLimiter,
   inviteRequestLimiter,
   joinCheckLimiter,
@@ -75,11 +104,27 @@ import { isPro, effectiveSelfEntitlement, hasProAccess, hasVoiceAccess } from ".
 import { InsufficientBeansError } from "./beanLedger";
 import { handleVoiceNoteWsMessage, resolveOffer, type VoiceNoteDeps } from "./voiceNoteWebSocket";
 import { parseIceServers } from "./voiceNoteIce";
-import { initModerationNotices } from "./moderationNotices";
+import { checkSignupForEvasion, expireSignupMarkers } from "./banEvasion";
+import { initModerationNotices, sendModerationNotice } from "./moderationNotices";
 import { VOICE_NOTE_WS } from "@shared/voiceNote";
 
 // WebSocket connections map
 const wsConnections = new Map<string, WebSocket>();
+
+// The live WebSocket server, so a graceful shutdown can close its sockets.
+// An open upgraded socket keeps httpServer.close() waiting, which used to make
+// every restart sit out the full 10 s force-exit timer.
+let activeWss: WebSocketServer | null = null;
+
+export function closeAllWebSockets(): number {
+  if (!activeWss) return 0;
+  let closed = 0;
+  activeWss.clients.forEach((client) => {
+    // 1001 "going away": clients treat it as a normal reconnect, not an error.
+    try { client.close(1001, 'Server restarting'); closed++; } catch { /* already gone */ }
+  });
+  return closed;
+}
 
 export function sendToUser(userId: string, payload: unknown): boolean {
   const ws = wsConnections.get(userId);
@@ -103,6 +148,86 @@ export function disconnectUser(userId: string): void {
   wsConnections.delete(userId);
 }
 
+export function closeForReview(userId: string, ws = wsConnections.get(userId), clientId?: string, receiverId?: string) {
+  if (ws?.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type:"error", ...heldResponse, clientId, receiverId }));
+    ws.close(1008, "Safety review");
+  }
+  if (wsConnections.get(userId) === ws) wsConnections.delete(userId);
+}
+
+async function refuseUnsafeText(res: Response, userId: string, kind: FlaggedKind, text: string, receiverId?: string) {
+  const refusal = await checkBeforePublish(userId, kind, text, receiverId);
+  if (!refusal) return false;
+  if (refusal.code === "SAFETY_REVIEW") closeForReview(userId);
+  res.status(refusal.code === "SAFETY_REVIEW" ? 403 : 503).json(refusal);
+  return true;
+}
+
+const CONVERSATION_LIMIT_MESSAGE = "You're sending messages too quickly to this person. Please slow down.";
+
+/** Shown for every refused sign-up that must not say why (e.g. a network ban). */
+const SIGNUP_REFUSED_MESSAGE = "We can't create an account right now. Please try again later.";
+
+/**
+ * First-day rules for direct messages (server/newAccount.ts): a new account
+ * may start at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY conversations with
+ * people it has never talked to, and may not put a link in them. Messages in
+ * a conversation that already exists (either side wrote before) are never
+ * limited here. Returns the refusal, or null to go ahead. Callers run it after
+ * the bot branch, so bots are exempt.
+ */
+async function checkNewAccountDm(
+  sender: User,
+  receiverId: string,
+  content: string | null | undefined,
+): Promise<{ status: number; message: string } | null> {
+  if (!isNewAccount(sender)) return null;
+  const known = await storage.hasEverMessaged(sender.id, receiverId)
+    || await storage.hasEverMessaged(receiverId, sender.id);
+  if (known) return null;
+  if (containsLink(content)) {
+    return { status: 400, message: LINKS_NOT_YET_MESSAGE };
+  }
+  const max = newAccountMaxNewContactsPerDay();
+  const started = await storage.countNewContactsSince(sender.id, new Date(Date.now() - 24 * 60 * 60 * 1000));
+  if (started >= max) {
+    return {
+      status: 429,
+      message: `New accounts can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
+    };
+  }
+  return null;
+}
+
+const LOCATION_LIMIT_MESSAGE = "You've changed your location a lot in the last hour. Please try again later.";
+
+/**
+ * At most LOCATION_CHANGES_PER_HOUR real location changes an hour per account,
+ * across every route that sets coordinates, so one account cannot sweep
+ * discovery around the world. Only real changes count (server/newAccount.ts
+ * isLocationChange): re-sending the same place or GPS jitter is free.
+ * Returns false when the change must be refused.
+ */
+async function allowLocationChange(
+  user: User,
+  next: { latitude: number | null | undefined; longitude: number | null | undefined },
+): Promise<boolean> {
+  if (!isLocationChange({ latitude: user.latitude, longitude: user.longitude }, next)) return true;
+  return storage.checkRateLimit(`location:${user.id}`, LOCATION_CHANGES_PER_HOUR, 60 * 60 * 1000);
+}
+
+/** Shown when a restricted account tries to post, comment or send a friend request. */
+export const RESTRICTED_MESSAGE = "Your account is restricted right now. You can still reply to people who messaged you.";
+
+/**
+ * Per-recipient cap shared by the WebSocket and HTTP message paths: 15 a
+ * minute to any one person, well above normal chat (audit B4).
+ */
+async function withinConversationLimit(senderId: string, receiverId: string): Promise<boolean> {
+  return storage.checkRateLimit(`convo:${senderId}:${receiverId}`, 15, 60 * 1000);
+}
+
 /**
  * Moderation restriction (spec §4.2): a restricted user may only DM users who
  * have previously messaged them — kills spam/grooming reach without silencing
@@ -118,7 +243,8 @@ async function canSendUnderRestriction(senderId: string, receiverId: string): Pr
 const voiceNoteDeps: VoiceNoteDeps = {
   send: sendToUser,
   isOnline: isUserOnline,
-  isIgnored: (subjectId, targetId) => storage.isUserIgnored(subjectId, targetId),
+  isIgnored: async (subjectId, targetId) =>
+    !!(await dmRefusal(targetId, subjectId)) || !(await canSendUnderRestriction(targetId, subjectId)),
   createMarker: (m) => storage.createMessage(m as any),
   getSender: async (id) => {
     const u = await storage.getUser(id);
@@ -154,7 +280,7 @@ function roundCoordinate(coord: number): number {
 
 // Sanitize user data - remove sensitive fields before sending to client
 // Used for OTHER users' data (e.g., in active users list, chat participants)
-function sanitizeUserData(user: User): Partial<User> & { isPro: boolean } {
+function sanitizeUserData(user: ProfileSummary): Partial<User> & { isPro: boolean } {
   return {
     id: user.id,
     username: user.username,
@@ -195,11 +321,7 @@ const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 // content (discovery, feeds, post details, comments). Content authored by a
 // hidden user must 404 — never 403, which would confirm it exists.
 async function getHiddenUserIds(viewerId: string): Promise<Set<string>> {
-  const [usersIgnoringMe, usersIIgnored] = await Promise.all([
-    storage.getUsersIgnoringMe(viewerId),
-    storage.getIgnoredUsers(viewerId),
-  ]);
-  return new Set([...usersIgnoringMe, ...usersIIgnored]);
+  return storage.getHiddenUserIds(viewerId);
 }
 
 // Sanitize a post before sending it to a client. The `posts` table carries its
@@ -272,6 +394,75 @@ async function hashIpAddress(ipAddress: string): Promise<string> {
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
   
+  const admission = new Admission(admissionLimit(), wsConnections);
+  const visits = new CityCapacity(wsConnections);
+  const gps = new GpsConsistency();
+  await registerCitySettings(app, visits);
+  function cityDenied(res: Response, reason: 'busy' | 'full') {
+    const full = reason === 'full';
+    return res.status(full ? 429 : 409).set('Retry-After', full ? '60' : '1').json({
+      code: full ? 'CITY_FULL' : 'LOCATION_CHANGING',
+      message: full ? 'This city is full. Try again later, select another city or choose Anywhere.'
+        : 'Your location is changing. Try again shortly.',
+    });
+  }
+  async function saveLocation(res: Response, finish: ((id?: string) => void) | undefined, id: string,
+    changes: Parameters<typeof storage.updateUser>[1]) {
+    try {
+      if (finish) {
+        // The city reservation serializes location writes. Re-read the profile
+        // inside that reservation instead of comparing with a stale session.
+        const current = await storage.getUser(id);
+        if (!current) return undefined;
+        const retry = gps.retrySeconds(id, current, changes);
+        if (retry) {
+          res.set('Retry-After', String(retry)).status(429).json({
+            code: 'LOCATION_RETRY',
+            message: 'Your device location changed unexpectedly. Wait a minute and try again, or choose a city or Anywhere.',
+          });
+          return undefined;
+        }
+        // Rejected readings must not exhaust the hourly allowance for changing location.
+        if (!(await allowLocationChange(current, {
+          latitude: changes.latitude, longitude: changes.longitude,
+        }))) {
+          res.status(429).json({ message: LOCATION_LIMIT_MESSAGE });
+          return undefined;
+        }
+      }
+      const updated = await storage.updateUser(id, changes);
+      if (updated && finish) {
+        gps.record(id, updated);
+        finish(updated.id);
+      }
+      return updated;
+    } finally {
+      finish?.();
+    }
+  }
+  const localAccess: RequestHandler = (req, res, next) => {
+    const state = visits.visit((req as any).user);
+    if (state !== 'ok') { cityDenied(res, state); return; }
+    next();
+  };
+  if (process.env.NODE_ENV === 'production') monitorCapacity(app, httpServer, admission);
+  if (admission.limit) {
+    console.log(`Pausing new signups at ${admission.limit} active accounts`);
+    app.get(['/', '/index.html'], (req, res, next) => {
+      // A cookie is only a hint for displaying the sign-in screen. Every
+      // actual signup still needs a reservation, regardless of cookies.
+      if (req.cookies?.sessionToken || req.query.returning === '1' || !admission.snapshot().full) {
+        return next();
+      }
+      res.status(503).set({ 'Retry-After': '60', 'Cache-Control': 'no-store' })
+        .sendFile('waiting.html', { root: 'client/public' });
+    });
+  }
+
+  app.get('/api/admin/capacity', requireAdmin, apiLimiter, (_req, res) => {
+    res.set('Cache-Control', 'no-store').json(admission.snapshot());
+  });
+
   // WebSocket server setup
   // maxPayload bounds a single frame at the protocol layer (ws default is 100 MiB).
   // Without it, an oversized frame is fully buffered before the app-level 1.5 MB
@@ -279,6 +470,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // just above the app cap so legitimate ~1.5 MB voice frames still reach the
   // graceful in-app error. (audit A2)
   const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 2_000_000 });
+  activeWss = wss;
 
   wss.on('connection', async (ws: WebSocket, req) => {
     // Hash IP for security logging (WebSocket bypasses Express middleware)
@@ -359,25 +551,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
 
     // Security: Check if user is banned
-    const ban = await storage.getActiveBan(authenticatedUser.id);
+    const { ban, held } = await getSessionAccess(authenticatedUser.id);
     if (ban) {
-      let banMessage = 'Your account has been banned';
-      if (ban.reason) {
-        banMessage += `: ${ban.reason}`;
-      }
-      if (ban.expiresAt) {
-        banMessage += `. Ban expires: ${new Date(ban.expiresAt).toLocaleString()}`;
-      } else {
-        banMessage += '. This is a permanent ban.';
-      }
-
       logSecurityEvent({
         event: SecurityEvent.AUTH_FAILURE,
         ipAddress: hashedIp,
         additionalData: { method: 'websocket', reason: 'user_banned', userId: authenticatedUser.id }
       });
-      ws.send(JSON.stringify({ type: 'error', message: banMessage }));
+      ws.send(JSON.stringify({ type: 'error', ...bannedResponse }));
       ws.close(1008, 'Account banned');
+      return;
+    }
+
+    if (held) {
+      closeForReview(authenticatedUser.id, ws);
       return;
     }
 
@@ -389,8 +576,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (priorWs && priorWs !== ws) {
       try { priorWs.close(1000, 'Replaced by a newer connection'); } catch { /* already closing */ }
     }
+    // A returning visitor may chat even while local discovery is full.
+    visits.visit(authenticatedUser);
     wsConnections.set(authenticatedUser.id, ws);
-    await storage.updateUserLastActive(authenticatedUser.id);
+    await storage.updateUserLastActive(authenticatedUser.id, authenticatedUser.lastActive);
     ws.send(JSON.stringify({ type: 'authenticated', userId: authenticatedUser.id }));
 
     // Debug logging - development only
@@ -422,6 +611,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
             additionalData: { method: 'websocket_frame' },
           });
           ws.send(JSON.stringify({ type: 'error', message: 'Rate limit exceeded. Please slow down.' }));
+          return;
+        }
+
+        if (await hasSafetyHold(authenticatedUser.id)) {
+          closeForReview(authenticatedUser.id, ws, message.clientId, message.receiverId);
           return;
         }
 
@@ -461,6 +655,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         if (message.type === 'sendMessage') {
           const { receiverId, content, messageType, audioData, audioDuration } = message;
+          const clientId = typeof message.clientId === "string" ? message.clientId.slice(0, 80) : undefined;
 
           // Handle audio messages
           const isAudioMessage = messageType === 'audio';
@@ -520,7 +715,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Per-recipient cap on top of the frame-level throttle (audit B2): stops
           // one user notification-bombing a single victim, since each offline DM
           // spawns a push. 15/min to any one recipient is well above normal chat. (audit B4)
-          const convoOk = await storage.checkRateLimit(`convo:${user.id}:${receiverId}`, 15, 60 * 1000);
+          const convoOk = await withinConversationLimit(user.id, receiverId);
           if (!convoOk) {
             logSecurityEvent({
               event: SecurityEvent.RATE_LIMIT_EXCEEDED,
@@ -528,8 +723,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
               ipAddress: hashedIp,
               additionalData: { method: 'websocket_conversation' }
             });
-            ws.send(JSON.stringify({ type: 'error', message: "You're sending messages too quickly to this person. Please slow down." }));
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: CONVERSATION_LIMIT_MESSAGE }));
             return;
+          }
+
+          if (!isAudioMessage) {
+            const refusal = await checkBeforePublish(user.id, "text", sanitizeText(content, 5000), receiverId);
+            if (refusal) {
+              if (refusal.code === "SAFETY_REVIEW") closeForReview(user.id, ws, clientId, receiverId);
+              else ws.send(JSON.stringify({type:"error", ...refusal, clientId, receiverId}));
+              return;
+            }
           }
 
           // Check if receiver is a bot
@@ -561,14 +765,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           // Moderation restriction — neutral error, same wording as the ignore path (don't leak which).
           if (!(await canSendUnderRestriction(user.id, receiverId))) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Unable to send message' }));
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: 'Unable to send message' }));
             return;
           }
 
-          // Check if receiver has ignored sender
-          const isIgnored = await storage.isUserIgnored(receiverId, user.id);
-          if (isIgnored) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Unable to send message' }));
+          const refusal = await dmRefusal(user.id, receiverId);
+          if (refusal) {
+            ws.send(JSON.stringify({ type: 'error', message: refusal.message, receiverId, clientId }));
+            return;
+          }
+
+          // First-day rules: new-conversation cap and no links to strangers.
+          const newAccountRefusal = await checkNewAccountDm(user, receiverId, isAudioMessage ? null : content);
+          if (newAccountRefusal) {
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: newAccountRefusal.message }));
             return;
           }
 
@@ -594,6 +804,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           const newMessage = await storage.createMessage(messageData);
+          if (!isAudioMessage) {
+            queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
+          }
 
           // Send to receiver if online
           const receiverWs = wsConnections.get(receiverId);
@@ -606,7 +819,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             receiverWs.send(JSON.stringify({
               type: 'newMessage',
               message: {
-                ...newMessage,
+                ...(await recipientMessages([newMessage], receiverId, user.id))[0],
                 sender: sanitizeUserData(user)
               }
             }));
@@ -647,6 +860,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try {
         for (const [userId, connection] of Array.from(wsConnections.entries())) {
           if (connection === ws) {
+            visits.disconnect(userId);
             wsConnections.delete(userId);
             console.log(`WebSocket disconnected for user ${userId}`);
             break;
@@ -663,6 +877,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try {
         for (const [userId, connection] of Array.from(wsConnections.entries())) {
           if (connection === ws) {
+            visits.disconnect(userId);
             wsConnections.delete(userId);
             break;
           }
@@ -1085,7 +1300,7 @@ Moving to ${newDifficulty} difficulty.`);
 💡 Examples:
 • "How do I reset my password?"
 • "report bug: Message send button is greyed out"
-• "request feature: Dark mode support"
+• "request feature: Pin favourite chats to the top"
 
 Ask me anything about the app!`;
       await sendBotMessage(ws, userId, supportBot, helpMessage);
@@ -1100,7 +1315,10 @@ Ask me anything about the app!`;
 • Creating accounts, passwords, profile settings
 
 ✨ Features
-• Location matching, interests, posts feed, TriviaBot
+• Location matching, interests, posts feed, TriviaBot, ranked duels and Beans
+
+🛡️ Safety
+• Paused conversations and reporting underage accounts
 
 🔒 Privacy
 • Privacy protection, blocking & reporting users
@@ -1210,32 +1428,8 @@ I'm always learning! Your feedback helps me improve.`;
   // Helper function to send TriviaBot welcome message on login
   async function sendTriviaBotWelcome(userId: string) {
     try {
-      const triviaBot = await storage.getBotUser('triviabot');
-      if (!triviaBot) {
-        console.log('TriviaBot not found - skipping welcome message');
-        return;
-      }
-
-      // Check if user already has an active game session
-      const existingSession = await storage.getActiveGameSession(userId);
-      if (existingSession) {
-        // User already playing, don't spam
-        return;
-      }
-
-      // Check if we've already sent welcome message recently (within 24h)
-      const recentMessages = await db
-        .select()
-        .from(messages)
-        .where(sql`${messages.senderId} = ${triviaBot.id}
-                   AND ${messages.receiverId} = ${userId}
-                   AND ${messages.createdAt} > NOW() - INTERVAL '24 hours'`)
-        .limit(1);
-
-      if (recentMessages.length > 0) {
-        // Already sent recently, don't spam
-        return;
-      }
+      const triviaBot = await storage.getWelcomeBot(userId);
+      if (!triviaBot) return;
 
       // Create welcome message
       const welcomeMessage = await storage.createMessage({
@@ -1280,31 +1474,51 @@ I'm always learning! Your feedback helps me improve.`;
       return res.status(401).json({ message: 'Invalid or expired session' });
     }
 
-    (req as any).user = user;
-    await storage.updateUserLastActive(user.id);
-
-    // Security: Check if user is banned before allowing access
-    const ban = await storage.getActiveBan(user.id);
-    if (ban) {
-      let message = 'Your account has been banned';
-      if (ban.reason) {
-        message += `: ${ban.reason}`;
-      }
-      if (ban.expiresAt) {
-        message += `. Ban expires: ${new Date(ban.expiresAt).toLocaleString()}`;
-      } else {
-        message += '. This is a permanent ban.';
-      }
-      return res.status(403).json({
-        message,
-        banned: true,
-        banReason: ban.reason,
-        expiresAt: ban.expiresAt
-      });
+    // These handlers use the current session for account recovery only.
+    // Do not update presence or expose staff notes on a restricted session.
+    const accountOnly = ["/api/logout", "/api/csrf-token", "/api/ban-appeal"].includes(req.path);
+    if (!accountOnly) {
+      const { held, ban } = await getSessionAccess(user.id);
+      if (ban) return res.status(403).json(bannedResponse);
+      const ageCheck = ["/api/age-verification", "/api/age-verification/start", "/api/age-verification/refresh"].includes(req.path);
+      if (held && !ageCheck) return res.status(403).json(heldResponse);
+      await storage.updateUserLastActive(user.id, user.lastActive);
+      admission.touch(user.id);
     }
-
+    (req as any).user = user;
     next();
   };
+
+  registerBanAppeals(app, authenticateSession);
+
+  app.get("/api/age-verification", authenticateSession, apiLimiter, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      res.json({check: await getAgeCheck((req as any).user.id)});
+    } catch {
+      res.status(503).json({message:"Age review unavailable."});
+    }
+  });
+
+  for (const operation of ["start", "refresh"]) {
+    app.post("/api/age-verification/" + operation, authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
+      res.set("Cache-Control", "no-store");
+      const userId = (req as any).user.id;
+      try {
+        if (operation === "start") {
+          if (req.body?.continueToProvider !== true) return res.status(400).json({message:"Confirm before continuing."});
+          const result = await startAgeCheck(userId);
+          if (result) return res.json(result);
+        } else {
+          const check = await refreshAgeCheck({userId});
+          if (check) return res.json({check});
+        }
+        res.status(409).json({message:"No eligible check. Refresh the account status or try again later."});
+      } catch {
+        res.status(503).json({message:"Could not reach the age check service. Your case remains open."});
+      }
+    });
+  }
 
   initModerationNotices({ send: sendToUser });
 
@@ -1343,7 +1557,7 @@ I'm always learning! Your feedback helps me improve.`;
       const user = await storage.getUserBySessionToken(token);
       if (user) {
         (req as any).user = user;
-        await storage.updateUserLastActive(user.id);
+        await storage.updateUserLastActive(user.id, user.lastActive);
         return next();
       }
     }
@@ -1400,6 +1614,7 @@ I'm always learning! Your feedback helps me improve.`;
         await storage.deleteAnonymousSession(token);
       }
       
+      visits.release(user.id);
       // Then clear the httpOnly cookie
       res.clearCookie('sessionToken', {
         httpOnly: true,
@@ -1423,9 +1638,27 @@ I'm always learning! Your feedback helps me improve.`;
     }
   });
 
+  function busy(res: import("express").Response) {
+    res.locals.signupBusy = true;
+    return res.status(503).set({ 'Retry-After': '60', 'Cache-Control': 'no-store' })
+      .json({ code: 'SIGNUP_BUSY', message: 'All tables are occupied. Please try again in a minute.' });
+  }
+
+  // Refuse busy retries before charging signup attempts. The handler
+  // reserves a place after rate limiting in case capacity changed meanwhile.
+  if (admission.limit) {
+    app.post('/api/users/anonymous', (_req, res, next) => {
+      if (admission.snapshot().full) return busy(res);
+      next();
+    });
+  }
+
   // Create anonymous user
-  app.post('/api/users/anonymous', createUserLimiter, async (req, res) => {
+  app.post('/api/users/anonymous', createUserLimiter, signupClientLimiter, unlessPaused("registrations"), async (req, res) => {
     try {
+      const release = admission.reserve();
+      if (!release) return busy(res);
+      res.locals.releaseSignup = release;
       const startTime = Date.now();
       const { username, ageRange, gender, bio, interests, latitude, longitude, country, city, inviteCode, ageAttested } = req.body;
       
@@ -1439,9 +1672,25 @@ I'm always learning! Your feedback helps me improve.`;
         console.log('User creation - Location data received: lat?', latitude != null, 'lng?', longitude != null, 'hasCity?', !!city);
       }
 
-      // 18+ attestation is mandatory at account creation (open-to-all-ages launch posture). See spec §D1.
+      // 18+ attestation is mandatory at account creation.
       if (ageAttested !== true) {
         return res.status(400).json({ message: 'You must confirm you are 18 or older to continue' });
+      }
+
+      if (ageRange != null && ageRange !== "" && !AGE_RANGES.includes(ageRange)) {
+        return res.status(400).json({ message: "Please choose a valid adult age range or leave it blank." });
+      }
+
+      // Network ban (admin "IP ban"): refuse with the same generic words as any
+      // other refusal, so the visitor cannot tell it is their network.
+      const signupIpHash: string | null = (req as any).hashedIp ?? null;
+      if (signupIpHash && await storage.getActiveIpBan(signupIpHash)) {
+        logSecurityEvent({
+          event: SecurityEvent.RATE_LIMIT_EXCEEDED,
+          ipAddress: signupIpHash,
+          additionalData: { method: 'signup_ip_ban' },
+        });
+        return res.status(403).json({ message: SIGNUP_REFUSED_MESSAGE });
       }
 
       // Validate and sanitize username
@@ -1483,7 +1732,19 @@ I'm always learning! Your feedback helps me improve.`;
       if (sanitizedBio && !validateTextLength(sanitizedBio, 0, 200)) {
         return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
       }
-      
+
+      // With no account yet, refuse a contradictory or high-risk bio before
+      // publishing a profile, issuing a session or consuming an invitation.
+      const signupFinding = sanitizedBio && assessAge(normalizeForScan(sanitizedBio).plain);
+      if (signupFinding && requiresHold(signupFinding)) {
+        return res.status(403).json({ code:"SAFETY_SIGNUP", message:"This service is for adults aged 18 or older. We cannot create this profile." });
+      }
+
+      // Every account is new at sign-up: no links in the bio yet (server/newAccount.ts).
+      if (containsLink(sanitizedBio)) {
+        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
+      }
+
       // Step 2: Create user with all related data in one optimized flow
       const userCreationStart = Date.now();
 
@@ -1496,24 +1757,24 @@ I'm always learning! Your feedback helps me improve.`;
         : [];
       const validInterests = Array.from(new Set(filteredInterests));
 
-      console.log('[BACKEND] POST /api/users/anonymous - After validation, validInterests:', validInterests);
+      if (process.env.NODE_ENV === 'development') console.log('[BACKEND] POST /api/users/anonymous - After validation, validInterests:', validInterests);
 
       // Limit number of interests to prevent abuse
       if (validInterests.length > 10) {
         return res.status(400).json({ message: 'Maximum 10 interests allowed.' });
       }
 
-      // If city is provided, use spoofed coordinates (unless BOTH GPS coords are provided)
-      let finalLatitude = latitude;
-      let finalLongitude = longitude;
-
-      if (city && (latitude === null || latitude === undefined || longitude === null || longitude === undefined)) {
-        const coords = CITY_COORDINATES[city];
-        if (coords) {
-          finalLatitude = coords.latitude;
-          finalLongitude = coords.longitude;
-        }
+      // Mobile may also send the city centre. Only the catalogue determines
+      // manual coordinates, never treat a selected city as a GPS assertion.
+      const selected = cityKey(country, city);
+      if ((country != null || city != null) && !selected) {
+        return res.status(400).json({ message: 'Select a valid city and country.' });
       }
+      if (!selected && (latitude == null) !== (longitude == null)) {
+        return res.status(400).json({ message: 'Provide latitude and longitude together.' });
+      }
+      let finalLatitude = selected ? CITY_COORDINATES[city].latitude : latitude;
+      let finalLongitude = selected ? CITY_COORDINATES[city].longitude : longitude;
 
       // Apply coordinate rounding for privacy (0.001° = ~111m precision)
       // Round each coordinate independently if it's a valid number
@@ -1545,6 +1806,9 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(403).json({ message: JOIN_DENIAL_MESSAGES[joinDecision.reason], code: joinDecision.reason });
       }
 
+      const slot = visits.reserve(selected);
+      if (typeof slot !== 'function') return cityDenied(res, slot);
+      res.locals.releaseCity = slot;
       // Use explicit null for missing coordinates (don't coerce 0 to null)
       const user = await storage.createUser({
         username: finalUsername,
@@ -1557,7 +1821,8 @@ I'm always learning! Your feedback helps me improve.`;
         city: city !== null && city !== undefined ? city : null,
         isRegistered: false,
         ageAttestedAt: new Date(),
-        joinedVia: joinDecision.via
+        joinedVia: joinDecision.via,
+        signupIpHash,
       });
 
       // Claim the code only when it is what admitted this user. On a lost race, undo the user.
@@ -1565,9 +1830,23 @@ I'm always learning! Your feedback helps me improve.`;
         const claimed = await claimInviteCode(normalizedInvite, user.id);
         if (!claimed) {
           await db.delete(users).where(eq(users.id, user.id));
+          sessionCache.invalidateUser(user.id);
           return res.status(403).json({ message: JOIN_DENIAL_MESSAGES.JOIN_CODE_REQUIRED, code: 'JOIN_CODE_REQUIRED' });
         }
       }
+
+      // Before issuing credentials, enforce any temporary contact limit atomically
+      // with its review case. An unavailable detector must not strand an admitted user.
+      try {
+        const prior = req.cookies?.sessionToken || req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
+        const match = await checkSignupForEvasion(user, res.locals.signupBudget, prior);
+        if (match === "session") await sendModerationNotice(user.id, "signup_review", "");
+      } catch (error) {
+        console.error("[banEvasion] Signup check unavailable", describeDbError(error));
+      }
+
+      if (signupFinding && user.bio) await checkBeforePublish(user.id, "bio", user.bio);
+      if (user.bio) queueContentFlag({ userId: user.id, kind: 'bio', itemId: user.id, text: user.bio });
 
       // Privacy-safe logging: Only log boolean flags, never actual coordinates or city names
       const hasGPS = user.latitude !== null && user.latitude !== undefined &&
@@ -1605,30 +1884,11 @@ I'm always learning! Your feedback helps me improve.`;
         ...user,
         interests: validInterests
       });
-      console.log('[AVATAR] Generated avatar URL for new user', user.id);
 
-      // Create session token
       const sessionToken = randomUUID();
       const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-      
-      // Batch the remaining operations
-      if (process.env.NODE_ENV === 'development') {
-        console.log('[BACKEND] POST /api/users/anonymous - About to save interests for user:', user.id, 'Interests:', validInterests);
-      }
-      const [_, __, session] = await Promise.all([
-        // Set interests if any
-        validInterests.length > 0 ? storage.setUserInterests(user.id, validInterests) : Promise.resolve(),
-        // Update avatar URL
-        storage.updateUser(user.id, { avatarUrl }),
-        // Create session
-        storage.createAnonymousSession({
-          userId: user.id,
-          sessionToken,
-          expiresAt
-        })
-      ]);
-      console.log('[BACKEND] POST /api/users/anonymous - Interests saved successfully');
-      
+      await storage.finishAnonymousSignup(user.id, avatarUrl, validInterests, sessionToken, expiresAt);
+
       // Security logging: Session created
       logSecurityEvent({
         event: SecurityEvent.SESSION_CREATED,
@@ -1641,6 +1901,13 @@ I'm always learning! Your feedback helps me improve.`;
         console.log(`Total user creation took: ${Date.now() - startTime}ms`);
       }
       
+      // Convert the reservation to activity before the client connects.
+      // The welcome message can still be running after the response.
+      release();
+      slot(user.id);
+      gps.record(user.id, user);
+      admission.touch(user.id);
+
       // Set httpOnly cookie for XSS protection (primary authentication method)
       res.cookie('sessionToken', sessionToken, {
         httpOnly: true,  // Cannot be accessed via JavaScript (XSS protection)
@@ -1674,6 +1941,9 @@ I'm always learning! Your feedback helps me improve.`;
       }
 
       res.status(500).json({ message: 'Failed to create user' });
+    } finally {
+      res.locals.releaseCity?.();
+      res.locals.releaseSignup?.();
     }
   });
 
@@ -1726,6 +1996,10 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
       }
 
+      if (isNewAccount(user) && containsLink(sanitizedBio)) {
+        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
+      }
+
       // Add other fields to update — validate demographics against the canonical
       // enums (mirrors PATCH /api/users/me). A truthy non-enum value is rejected;
       // an explicit null/empty still clears the field (`x || null`), as before.
@@ -1748,9 +2022,11 @@ I'm always learning! Your feedback helps me improve.`;
       const ageRangeChanged = ageRange !== undefined && ageRange !== user.ageRange;
       const shouldRegenerateAvatar = genderChanged || ageRangeChanged;
 
+      if (sanitizedBio && await refuseUnsafeText(res,user.id,"bio",sanitizedBio)) return;
       console.log('[PROFILE UPDATE] About to update user', user.id);
       const updatedUser = await storage.updateUser(user.id, updateData);
       console.log('[PROFILE UPDATE] User updated successfully');
+      if (sanitizedBio) queueContentFlag({ userId: user.id, kind: 'bio', itemId: user.id, text: sanitizedBio });
 
       if (interests && Array.isArray(interests)) {
         // Validate interests, then de-duplicate (case-preserving) before the cap
@@ -1842,12 +2118,15 @@ I'm always learning! Your feedback helps me improve.`;
       const roundedLatitude = roundCoordinate(latitude);
       const roundedLongitude = roundCoordinate(longitude);
 
-      const updatedUser = await storage.updateUser(user.id, {
-        latitude: roundedLatitude,
-        longitude: roundedLongitude
+      const slot = visits.reserve(null, user.id);
+      if (typeof slot !== 'function') return cityDenied(res, slot);
+      const updatedUser = await saveLocation(res, slot, user.id, {
+        latitude: roundedLatitude, longitude: roundedLongitude,
+        country: null, city: null, district: null,
       });
 
       if (!updatedUser) {
+        if (res.headersSent) return;
         return res.status(500).json({ message: 'Failed to update location' });
       }
 
@@ -1884,7 +2163,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Link email to anonymous account
-  app.post('/api/users/link-email', authenticateSession, linkEmailLimiter, csrfProtection, async (req, res) => {
+  app.post('/api/users/link-email', authenticateSession, linkEmailLimiter, csrfProtection, unlessPaused("registrations"), async (req, res) => {
     try {
       const user = (req as any).user;
       const { email, password, authMethod } = req.body;
@@ -2060,7 +2339,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Email + Password login
-  app.post('/api/auth/login', loginLimiter, async (req, res) => {
+  app.post('/api/auth/login', userLoginLimit, async (req, res) => {
     try {
       const { email, password } = req.body;
 
@@ -2121,16 +2400,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(404).json({ message: 'User not found.' });
       }
 
-      // Check if banned
-      const ban = await storage.getActiveBan(user.id);
-      if (ban) {
-        let banMessage = 'Your account has been banned';
-        if (ban.reason) banMessage += `: ${ban.reason}`;
-        if (ban.expiresAt) {
-          banMessage += `. Ban expires: ${new Date(ban.expiresAt).toLocaleString()}`;
-        }
-        return res.status(403).json({ message: banMessage });
-      }
+      const { ban, held } = await getSessionAccess(user.id);
+      if (!ban && held && !await getAgeCheck(user.id)) return res.status(403).json(heldResponse);
 
       // Create session (SESSION_TTL_MS expiry)
       const sessionToken = randomBytes(32).toString('hex');
@@ -2151,6 +2422,9 @@ I'm always learning! Your feedback helps me improve.`;
         path: '/',
       });
 
+      // Returning users can resume an assigned check without receiving profile data.
+      if (ban) return res.status(403).json({...bannedResponse, reviewSession:true});
+      if (held) return res.status(403).json({...heldResponse, reviewSession:true});
       // Get interests
       const interests = await storage.getUserInterests(user.id);
 
@@ -2171,7 +2445,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Request magic link
-  app.post('/api/auth/magic-link', magicLinkLimiter, async (req, res) => {
+  app.post('/api/auth/magic-link', userMagicLinkLimit, async (req, res) => {
     try {
       const { email } = req.body;
 
@@ -2233,16 +2507,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(404).json({ message: 'User not found.' });
       }
 
-      // Check if banned
-      const ban = await storage.getActiveBan(user.id);
-      if (ban) {
-        let banMessage = 'Your account has been banned';
-        if (ban.reason) banMessage += `: ${ban.reason}`;
-        if (ban.expiresAt) {
-          banMessage += `. Ban expires: ${new Date(ban.expiresAt).toLocaleString()}`;
-        }
-        return res.status(403).json({ message: banMessage });
-      }
+      const { ban, held } = await getSessionAccess(user.id);
+      if (!ban && held && !await getAgeCheck(user.id)) return res.status(403).json(heldResponse);
 
       // Create session (SESSION_TTL_MS expiry)
       const sessionToken = randomBytes(32).toString('hex');
@@ -2263,6 +2529,9 @@ I'm always learning! Your feedback helps me improve.`;
         path: '/',
       });
 
+      // Returning users can resume an assigned check without receiving profile data.
+      if (ban) return res.status(403).json({...bannedResponse, reviewSession:true});
+      if (held) return res.status(403).json({...heldResponse, reviewSession:true});
       // Get interests
       const interests = await storage.getUserInterests(user.id);
 
@@ -2283,7 +2552,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Request password reset
-  app.post('/api/auth/password-reset', passwordResetLimiter, async (req, res) => {
+  app.post('/api/auth/password-reset', userResetLimit, async (req, res) => {
     try {
       const { email } = req.body;
 
@@ -2386,9 +2655,10 @@ I'm always learning! Your feedback helps me improve.`;
       // A banned user must not be able to keep editing profile content (a
       // harassment vector) — authenticateUser doesn't enforce bans. GDPR export
       // and account deletion (the other authenticateUser routes) stay allowed. (audit B1)
+      if (await hasSafetyHold(user.id)) return res.status(403).json(heldResponse);
       const editBan = await storage.getActiveBan(user.id);
       if (editBan) {
-        return res.status(403).json({ message: 'Your account has been banned', banned: true });
+        return res.status(403).json(bannedResponse);
       }
 
       // Reject Antarctica placeholder coordinates (legacy sentinel values not allowed)
@@ -2412,47 +2682,24 @@ I'm always learning! Your feedback helps me improve.`;
         }
         updateData.district = req.body.district;
       }
-      // New country and city support
-      if (req.body.country !== undefined) {
-        updateData.country = req.body.country;
-      }
-      if (req.body.city !== undefined) {
-        updateData.city = req.body.city;
-        // If city is set, use spoofed coordinates (unless BOTH GPS coords are being provided)
-        const hasLatitude = req.body.latitude !== null && req.body.latitude !== undefined;
-        const hasLongitude = req.body.longitude !== null && req.body.longitude !== undefined;
-        if (!hasLatitude || !hasLongitude) {
-          const coords = CITY_COORDINATES[req.body.city];
-          if (coords) {
-            // Apply coordinate rounding for privacy
-            updateData.latitude = roundCoordinate(coords.latitude);
-            updateData.longitude = roundCoordinate(coords.longitude);
-          }
+      const { city, country, latitude, longitude } = req.body;
+      const changing = [city, country, latitude, longitude].some(value => value !== undefined);
+      const destination = cityKey(country, city);
+      if (changing) {
+        if ((country != null || city != null) && !destination) {
+          return res.status(400).json({ message: 'Select a valid city and country.' });
         }
-      }
-      if (req.body.latitude !== undefined) {
-        // Validate latitude independently
-        if (req.body.latitude !== null && (typeof req.body.latitude !== 'number' || req.body.latitude < -90 || req.body.latitude > 90)) {
-          return res.status(400).json({ message: 'Invalid latitude. Must be a number between -90 and 90.' });
+        const valid = (n: unknown, max: number) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= max;
+        if (!destination && (latitude != null || longitude != null) &&
+            (!valid(latitude, 90) || !valid(longitude, 180))) {
+          return res.status(400).json({ message: 'Provide a valid latitude and longitude together.' });
         }
-        // Apply coordinate rounding for privacy
-        if (typeof req.body.latitude === 'number') {
-          updateData.latitude = roundCoordinate(req.body.latitude);
-        } else {
-          updateData.latitude = req.body.latitude; // null
-        }
-      }
-      if (req.body.longitude !== undefined) {
-        // Validate longitude independently
-        if (req.body.longitude !== null && (typeof req.body.longitude !== 'number' || req.body.longitude < -180 || req.body.longitude > 180)) {
-          return res.status(400).json({ message: 'Invalid longitude. Must be a number between -180 and 180.' });
-        }
-        // Apply coordinate rounding for privacy
-        if (typeof req.body.longitude === 'number') {
-          updateData.longitude = roundCoordinate(req.body.longitude);
-        } else {
-          updateData.longitude = req.body.longitude; // null
-        }
+        const point = destination ? CITY_COORDINATES[city] : { latitude, longitude };
+        Object.assign(updateData, {
+          country: country ?? null, city: city ?? null, district: null,
+          latitude: point.latitude == null ? null : roundCoordinate(point.latitude),
+          longitude: point.longitude == null ? null : roundCoordinate(point.longitude),
+        });
       }
       if (req.body.ageRange !== undefined) {
         if (req.body.ageRange !== null && !AGE_RANGES.includes(req.body.ageRange as any)) {
@@ -2471,6 +2718,9 @@ I'm always learning! Your feedback helps me improve.`;
         if (!validateTextLength(sanitizedBio, 0, 200)) {
           return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
         }
+        if (isNewAccount(user) && containsLink(sanitizedBio)) {
+          return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
+        }
         updateData.bio = sanitizedBio;
       }
       
@@ -2478,13 +2728,21 @@ I'm always learning! Your feedback helps me improve.`;
       if (Object.keys(updateData).length === 0) {
         return res.json(sanitizeCurrentUser(user));
       }
-      
-      const updatedUser = await storage.updateUser(user.id, updateData);
-      
+
+      if (typeof updateData.bio === "string" && updateData.bio &&
+          await refuseUnsafeText(res,user.id,"bio",updateData.bio)) return;
+      const slot = changing ? visits.reserve(destination, user.id) : undefined;
+      if (typeof slot === 'string') return cityDenied(res, slot);
+      const updatedUser = await saveLocation(res, slot, user.id, updateData);
+      if (res.headersSent) return;
+
       if (!updatedUser) {
         return res.status(500).json({ message: 'Failed to update user' });
       }
-      
+      if (typeof updateData.bio === 'string' && updateData.bio) {
+        queueContentFlag({ userId: user.id, kind: 'bio', itemId: user.id, text: updateData.bio });
+      }
+
       res.json(sanitizeCurrentUser(updatedUser));
     } catch (error) {
       console.error('Update user error:', error);
@@ -2500,6 +2758,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
       await storage.deleteUserCompletely(user.id);
+      gps.forget(user.id);
+      visits.release(user.id);
       res.clearCookie('sessionToken');
       res.json({ message: 'Account and all associated data permanently deleted.' });
     } catch (error) {
@@ -2524,10 +2784,36 @@ I'm always learning! Your feedback helps me improve.`;
     }
   });
 
+  // Private settings are not part of public profiles.
+  app.get('/api/users/me/dm-privacy', authenticateSession, apiLimiter, async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store").json(await getDmPrivacy((req as any).user.id));
+    } catch (error) { next(error); }
+  });
+
+  app.put('/api/users/me/dm-privacy', authenticateSession, csrfProtection, apiLimiter, async (req, res, next) => {
+    try {
+      const input = z.object({ allowNewDms: z.boolean() }).strict().safeParse(req.body);
+      if (!input.success) return res.status(400).json({ message: 'Expected allowNewDms to be a boolean' });
+      res.json(await setDmPrivacy((req as any).user.id, input.data.allowNewDms));
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/messages/:messageId/dismiss-prompt', authenticateSession, csrfProtection, apiLimiter, async (req, res, next) => {
+    try {
+      const id = z.string().uuid().safeParse(req.params.messageId);
+      if (!id.success || !(await dismissPrompt((req as any).user.id, id.data))) {
+        return res.status(404).json({ message: 'No active check-in for this message' });
+      }
+      res.json({ dismissed: true });
+    } catch (error) { next(error); }
+  });
+
   // Get current authenticated user with interests (for session validation on page load)
   app.get('/api/users/me', authenticateSession, apiLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
+      visits.visit(user); // Best effort, never reject session restoration.
       const userInterests = await storage.getUserInterests(user.id);
       res.json({ ...sanitizeCurrentUser(user), interests: userInterests });
     } catch (error) {
@@ -2573,7 +2859,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Get active users
-  app.get('/api/users/active', authenticateSession, apiLimiter, async (req, res) => {
+  app.get('/api/users/active', authenticateSession, apiLimiter, localAccess, async (req, res) => {
     try {
       const user = (req as any).user;
       const { interests, page: pageParam, limit: limitParam } = req.query;
@@ -2583,189 +2869,61 @@ I'm always learning! Your feedback helps me improve.`;
       const page = Math.max(1, parseInt(pageParam as string) || 1);
       const limit = Math.min(100, Math.max(1, parseInt(limitParam as string) || 50));
 
-      // Update user's last active time
-      await storage.updateUserLastActive(user.id);
-      
-      if (process.env.NODE_ENV === 'development') {
-        console.log(`Getting active users for ${user.username} (${user.id}) at location: ${user.latitude}, ${user.longitude}, city: ${user.city}, country: ${user.country}`);
-      }
-      
-      let users: any[] = [];
-      
-      // Priority: city > district > GPS > global
-      // If user has city: show BOTH GPS users within 50km AND city users from same city
-      if (user.country && user.city) {
-        // Get all active users from the same city (regardless of GPS status)
-        const cityUsers = await storage.getUsersByCity(user.country, user.city);
-        if (process.env.NODE_ENV === 'development') {
-          console.log(`Found ${cityUsers.length} city-based users from ${user.city}, ${user.country}`);
-        }
-        
-        // If user also has GPS location, get GPS users within 50km
-        if (user.latitude !== null && user.latitude !== undefined && user.longitude !== null && user.longitude !== undefined) {
-          const gpsUsers = await storage.getUsersWithinRadius(
-            user.latitude, 
-            user.longitude, 
-            FIXED_RADIUS_KM
-          );
-          console.log(`Found ${gpsUsers.length} GPS-based users within 50km`);
-          
-          // Combine both groups, removing duplicates by user ID
-          const userMap = new Map();
-          [...cityUsers, ...gpsUsers].forEach(u => userMap.set(u.id, u));
-          users = Array.from(userMap.values());
-          console.log(`Total combined users: ${users.length}`);
-        } else {
-          // User only has city, no GPS
-          users = cityUsers;
-        }
-      } else if (user.district) {
-        // Legacy district support: show BOTH GPS users within 50km AND district users from same district
-        const districtUsers = await storage.getUsersByDistrict(user.district);
-        if (process.env.NODE_ENV === 'development') {
-          console.log(`Found ${districtUsers.length} district-based users from ${user.district}`);
-        }
-        
-        if (user.latitude !== null && user.latitude !== undefined && user.longitude !== null && user.longitude !== undefined) {
-          const gpsUsers = await storage.getUsersWithinRadius(
-            user.latitude, 
-            user.longitude, 
-            FIXED_RADIUS_KM
-          );
-          console.log(`Found ${gpsUsers.length} GPS-based users within 50km`);
-          
-          const userMap = new Map();
-          [...districtUsers, ...gpsUsers].forEach(u => userMap.set(u.id, u));
-          users = Array.from(userMap.values());
-          console.log(`Total combined users: ${users.length}`);
-        } else {
-          users = districtUsers;
-        }
-      } else if (user.latitude !== null && user.latitude !== undefined && user.longitude !== null && user.longitude !== undefined) {
-        // User only has GPS location
-        users = await storage.getUsersWithinRadius(
-          user.latitude, 
-          user.longitude, 
-          FIXED_RADIUS_KM
-        );
-      } else {
-        // User has neither city/district nor GPS - show global users
-        users = await storage.getUsersWithinRadius(null, null, 999999);
-      }
-      
-      console.log(`Found ${users.length} users within radius before filtering`);
-      
-      // Filter out: current user, users who ignored me, and users I have ignored (mutual invisibility)
-      const hiddenUserIds = await getHiddenUserIds(user.id);
-      users = users.filter((u: any) => u.id !== user.id && !hiddenUserIds.has(u.id));
+      // authenticateSession already refreshes last activity.
+      const candidates = await storage.getDiscoveryCandidates(user, FIXED_RADIUS_KM);
+      const hidden = await getHiddenUserIds(user.id);
+      const mine = new Set(await storage.getUserInterests(user.id));
+      const wanted = typeof interests === 'string' && interests ? new Set(interests.split(',')) : null;
+      const ranked = candidates
+        .filter(u => u.id !== user.id && !hidden.has(u.id) && (!wanted || u.interests.some(i => wanted.has(i))))
+        .map(u => ({ ...u, matchPercentage: interestMatchFor(mine, u.interests) }));
 
-      console.log(`After filtering self and ignored (both directions): ${users.length} users`);
-      
-      // Calculate interest match percentage
-      const currentUserInterests = await storage.getUserInterests(user.id);
-      users = users.map((u: any) => {
-        return {
-          ...u,
-          matchPercentage: calculateInterestMatchPercentage(u.interests, currentUserInterests)
-        };
-      });
-      
-      // Filter by interests if specified
-      if (interests && typeof interests === 'string') {
-        const targetInterests = interests.split(',');
-        users = users.filter((u: any) => 
-          u.interests.some((i: string) => targetInterests.includes(i))
-        );
-      }
-      
-      // Badge holders first (active badges only), then match %, then distance.
-      // getBadgesForUsers is fail-soft: on error it returns an empty map and the
-      // list degrades to the old ordering rather than 500ing.
-      const badgeMap = await getBadgesForUsers(users.map((u: any) => u.id));
-      users.sort((a, b) => {
-        const aBadge = badgeMap.has(a.id) ? 1 : 0;
-        const bBadge = badgeMap.has(b.id) ? 1 : 0;
-        if (bBadge !== aBadge) return bBadge - aBadge;
-        if (b.matchPercentage !== a.matchPercentage) {
-          return b.matchPercentage - a.matchPercentage;
-        }
-        return (a.distance || 0) - (b.distance || 0);
-      });
+      // Only registered profiles can display badges. Keep badge lookup
+      // fail-soft and apply it before pagination, just as on the profile API.
+      const badgeMap = await getBadgesForUsers(ranked.filter(u => u.isRegistered).map(u => u.id));
+      ranked.sort((a, b) =>
+        Number(badgeMap.has(b.id)) - Number(badgeMap.has(a.id)) ||
+        b.matchPercentage - a.matchPercentage ||
+        a.distance - b.distance ||
+        a.id.localeCompare(b.id)
+      );
 
-      // Inject bots at the beginning
-      // Note: currentUserInterests already fetched above at line 2227
-
-      // Inject TriviaBot at position 0
-      const triviaBot = await storage.getBotUser('triviabot');
-      if (triviaBot) {
-        const botInterests = await storage.getUserInterests(triviaBot.id);
-
-        // Calculate match percentage for bot (both-empty keeps the original
-        // "always match with the bot" fallback of 100, rather than the shared
-        // helper's 0-for-empty-union default).
-        const matchPercentage = botInterests.length === 0 && currentUserInterests.length === 0
-          ? 100
-          : calculateInterestMatchPercentage(botInterests, currentUserInterests);
-
-        const botWithData = {
-          ...triviaBot,
-          interests: botInterests,
-          matchPercentage,
-          distance: 0 // Bot is always "local"
-        };
-
-        // Remove bot if already in list (shouldn't happen but just in case)
-        users = users.filter((u: any) => u.id !== triviaBot.id);
-
-        // Insert bot at the beginning
-        users.unshift(botWithData);
-      }
-
-      // Inject SupportBot at position 1
-      const supportBot = await storage.getBotUser('supportbot');
-      if (supportBot) {
-        const botInterests = await storage.getUserInterests(supportBot.id);
-
-        // Calculate match percentage for bot (both-empty keeps the original
-        // "always match with the bot" fallback of 100, rather than the shared
-        // helper's 0-for-empty-union default).
-        const matchPercentage = botInterests.length === 0 && currentUserInterests.length === 0
-          ? 100
-          : calculateInterestMatchPercentage(botInterests, currentUserInterests);
-
-        const botWithData = {
-          ...supportBot,
-          interests: botInterests,
-          matchPercentage,
-          distance: 0 // Bot is always "local"
-        };
-
-        // Remove bot if already in list (shouldn't happen but just in case)
-        users = users.filter((u: any) => u.id !== supportBot.id);
-
-        // Insert bot at position 1 (after TriviaBot)
-        users.splice(1, 0, botWithData);
+      // Keep the two pinned bots even when an interest filter is active.
+      const bots = new Map<string, User>();
+      const pinned = await storage.getDiscoveryBots();
+      for (const [position, type] of ['triviabot', 'supportbot'].entries()) {
+        const entry = pinned.find(b => b.type === type);
+        if (!entry) continue;
+        const { bot, interests: botInterests } = entry;
+        bots.set(bot.id, bot);
+        const index = ranked.findIndex(u => u.id === bot.id);
+        if (index >= 0) ranked.splice(index, 1);
+        ranked.splice(position, 0, {
+          id: bot.id, interests: botInterests, isRegistered: !!bot.isRegistered, distance: 0,
+          matchPercentage: !botInterests.length && !mine.size
+            ? 100 : interestMatchFor(mine, botInterests),
+        });
       }
 
       // Calculate pagination metadata
-      const total = users.length;
+      const total = ranked.length;
       const totalPages = Math.ceil(total / limit);
       const offset = (page - 1) * limit;
-
-      // Apply pagination
-      const paginatedUsers = users.slice(offset, offset + limit);
-
-      // Sanitize user data before sending
-      const sanitizedUsers = paginatedUsers.map(u => {
+      const slice = ranked.slice(offset, offset + limit);
+      const profiles = await storage.getDiscoveryProfiles(slice.map(u => u.id).filter(id => !bots.has(id)));
+      const byId = new Map(profiles.map(profile => [profile.id, profile]));
+      const sanitizedUsers = slice.flatMap(u => {
+        const profile = bots.get(u.id) ?? byId.get(u.id);
+        if (!profile) return []; // Deleted or went into ghost mode during this request.
         const badges = badgeMap.get(u.id);
-        return {
-          ...sanitizeUserData(u),
+        return [{
+          ...sanitizeUserData(profile),
           matchPercentage: u.matchPercentage,
           distance: u.distance,
           interests: u.interests,
           primaryBadge: badges?.primaryBadge ?? null,
           badgeCount: badges?.badgeCount ?? 0,
-        };
+        }];
       });
 
       res.json({
@@ -2786,14 +2944,14 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Get smart matches based on interest scoring (50km radius)
-  app.get('/api/matches', authenticateSession, apiLimiter, async (req, res) => {
+  app.get('/api/matches', authenticateSession, apiLimiter, localAccess, async (req, res) => {
     try {
       const user = (req as any).user;
       const { limit = 50 } = req.query;
       const FIXED_RADIUS_KM = 50; // Fixed 50km radius for all location-based matching
       
       // Update user's last active time
-      await storage.updateUserLastActive(user.id);
+      await storage.updateUserLastActive(user.id, user.lastActive);
       
       // Check if user has location
       if (user.latitude === null || user.latitude === undefined || user.longitude === null || user.longitude === undefined) {
@@ -2903,7 +3061,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Create post
-  app.post('/api/posts', authenticateSession, csrfProtection, postLimiter, async (req, res) => {
+  app.post('/api/posts', authenticateSession, csrfProtection, postLimiter, unlessPaused("posts"), localAccess, async (req, res) => {
     try {
       const { content } = req.body;
       const user = (req as any).user;
@@ -2917,6 +3075,11 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Content is required' });
       }
 
+      // A restricted account cannot reach strangers, and a post reaches everyone nearby.
+      if (await storage.getActiveRestriction(user.id)) {
+        return res.status(403).json({ message: RESTRICTED_MESSAGE });
+      }
+
       // Sanitize content
       const sanitizedContent = sanitizeText(content, 200);
 
@@ -2924,6 +3087,17 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Content must be between 1 and 200 characters' });
       }
 
+      // First-day rules: no links, and a lower post cap than postLimiter's 10.
+      if (isNewAccount(user)) {
+        if (containsLink(sanitizedContent)) {
+          return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
+        }
+        if (!(await storage.checkRateLimit(`newpost:${user.id}`, NEW_ACCOUNT_POSTS_PER_15_MIN, 15 * 60 * 1000))) {
+          return res.status(429).json({ message: 'New accounts can post a few times every 15 minutes. Please try again soon.' });
+        }
+      }
+
+      if (await refuseUnsafeText(res,user.id,"post",sanitizedContent)) return;
       const post = await storage.createPost({
         userId: user.id,
         content: sanitizedContent,
@@ -2932,6 +3106,7 @@ I'm always learning! Your feedback helps me improve.`;
         city: user.city,
         country: user.country
       });
+      queueContentFlag({ userId: user.id, kind: 'post', itemId: post.id, text: post.content, createdAt: post.createdAt ?? undefined });
 
       // Strip the post's own latitude/longitude before it goes back to the client
       // (sanitizePostData also sanitizes the embedded author). Clients only ever
@@ -2944,10 +3119,10 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Get local posts (fixed 50km radius - GPS or spoofed coordinates)
-  app.get('/api/posts/local', authenticateSession, apiLimiter, async (req, res) => {
+  app.get('/api/posts/local', authenticateSession, apiLimiter, localAccess, async (req, res) => {
     try {
       const user = (req as any).user;
-      const { limit = 100 } = req.query;
+      const limit = feedPageSize(req.query.limit);
 
       // Privacy-safe logging: Only log boolean flags, never usernames with location
       const hasGPS = user.latitude !== null && user.latitude !== undefined &&
@@ -3077,11 +3252,15 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Create a comment on a post
-  app.post('/api/posts/:postId/comments', authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/posts/:postId/comments', authenticateSession, csrfProtection, commentLimiter, unlessPaused("comments"), async (req, res) => {
     try {
       const user = (req as any).user;
       const { postId } = req.params;
       const { content } = req.body;
+
+      if (await storage.getActiveRestriction(user.id)) {
+        return res.status(403).json({ message: RESTRICTED_MESSAGE });
+      }
 
       // Validate content
       if (!content || typeof content !== 'string') {
@@ -3095,6 +3274,10 @@ I'm always learning! Your feedback helps me improve.`;
 
       if (trimmedContent.length > 500) {
         return res.status(400).json({ message: 'Comment content cannot exceed 500 characters' });
+      }
+
+      if (isNewAccount(user) && containsLink(trimmedContent)) {
+        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
       }
 
       // Same visibility gate as the read path: a non-uuid id can't name a post
@@ -3119,11 +3302,13 @@ I'm always learning! Your feedback helps me improve.`;
 
       const sanitizedContent = sanitizeText(trimmedContent, 500);
 
+      if (await refuseUnsafeText(res,user.id,"comment",sanitizedContent)) return;
       const newComment = await storage.createPostComment({
         postId,
         userId: user.id,
         content: sanitizedContent
       });
+      queueContentFlag({ userId: user.id, kind: 'comment', itemId: newComment.id, text: newComment.content, createdAt: newComment.createdAt ?? undefined });
 
       // Fetch the comment with author data
       const comments = await storage.getPostComments(postId);
@@ -3166,7 +3351,7 @@ I'm always learning! Your feedback helps me improve.`;
   app.get('/api/posts/global', authenticateSession, apiLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
-      const { limit = 100 } = req.query;
+      const limit = feedPageSize(req.query.limit);
       
       // Only return posts from users WITHOUT location access
       const allPosts = await storage.getGlobalPosts(Number(limit), true);
@@ -3259,7 +3444,7 @@ I'm always learning! Your feedback helps me improve.`;
 
   // Like a post (idempotent toggle-on — the mobile heart's POST).
   // Anonymous sessions may like, exactly as they may post and comment.
-  app.post('/api/posts/:id/like', authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/posts/:id/like', authenticateSession, csrfProtection, likeLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const user = (req as any).user;
@@ -3308,7 +3493,7 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Unlike a post (idempotent toggle-off). Never notifies.
-  app.delete('/api/posts/:id/like', authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/posts/:id/like', authenticateSession, csrfProtection, likeLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const user = (req as any).user;
@@ -3327,6 +3512,17 @@ I'm always learning! Your feedback helps me improve.`;
     }
   });
 
+  // Only show the pause indicator to someone the other account has contacted.
+  app.get("/api/messages/:userId/contact", authenticateSession, apiLimiter, async (req, res, next) => {
+    try {
+      const peer = req.params.userId;
+      const me = (req as any).user.id;
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(peer)) return res.sendStatus(404);
+      const paused = await storage.hasEverMessaged(peer, me) && await contactPaused(peer);
+      res.set("Cache-Control", "no-store").json({ paused });
+    } catch (error) { next(error); }
+  });
+
   // Get conversation with user
   app.get('/api/messages/:userId', authenticateSession, apiLimiter, async (req, res) => {
     try {
@@ -3338,7 +3534,7 @@ I'm always learning! Your feedback helps me improve.`;
       // Mark messages as read
       await storage.markMessagesAsRead(userId, currentUser.id);
       
-      res.json(messages);
+      res.set('Cache-Control', 'no-store').json(await recipientMessages(messages, currentUser.id, userId));
     } catch (error) {
       console.error('Get conversation error:', error);
       res.status(500).json({ message: 'Failed to get conversation' });
@@ -3381,11 +3577,13 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(404).json({ message: 'Receiver not found' });
       }
 
+      const checkedContent = sanitizeText(content, 5000);
+      if (await refuseUnsafeText(res,user.id,"text",checkedContent,receiverId)) return;
+
       // Check if receiver is a bot - handle bot messages specially
       const isBotMessage = await storage.isBotUser(receiverId);
       if (isBotMessage) {
-        // Sanitize content
-        const sanitizedContent = sanitizeText(content, 5000);
+        const sanitizedContent = checkedContent;
 
         // Save user's message to the bot first
         const userMessage = await storage.createMessage({
@@ -3409,19 +3607,33 @@ I'm always learning! Your feedback helps me improve.`;
         return res.json(userMessage);
       }
 
+      // Same per-recipient cap as the WebSocket path (audit B4): without it the
+      // HTTP route allowed 30/min to one person, each a push when offline.
+      if (!(await withinConversationLimit(user.id, receiverId))) {
+        logSecurityEvent({
+          event: SecurityEvent.RATE_LIMIT_EXCEEDED,
+          userId: user.id,
+          ipAddress: (req as any).hashedIp,
+          additionalData: { method: 'http_conversation' }
+        });
+        return res.status(429).json({ message: CONVERSATION_LIMIT_MESSAGE });
+      }
+
       // Moderation restriction — neutral error, same wording as the ignore path (don't leak which).
       if (!(await canSendUnderRestriction(user.id, receiverId))) {
         return res.status(403).json({ message: 'Unable to send message to this user' });
       }
 
-      // Check if receiver has ignored sender
-      const isIgnored = await storage.isUserIgnored(receiverId, user.id);
-      if (isIgnored) {
-        return res.status(403).json({ message: 'Unable to send message to this user' });
+      const refusal = await dmRefusal(user.id, receiverId);
+      if (refusal) return res.status(refusal.status).json({ message: refusal.message });
+
+      // First-day rules: new-conversation cap and no links to strangers.
+      const newAccountRefusal = await checkNewAccountDm(user, receiverId, content);
+      if (newAccountRefusal) {
+        return res.status(newAccountRefusal.status).json({ message: newAccountRefusal.message });
       }
 
-      // Sanitize content
-      const sanitizedContent = sanitizeText(content, 5000);
+      const sanitizedContent = checkedContent;
 
       // Create the message
       const newMessage = await storage.createMessage({
@@ -3429,6 +3641,7 @@ I'm always learning! Your feedback helps me improve.`;
         receiverId,
         content: sanitizedContent
       });
+      queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
 
       // Send to receiver via WebSocket if online
       const receiverWs = wsConnections.get(receiverId);
@@ -3436,7 +3649,7 @@ I'm always learning! Your feedback helps me improve.`;
         receiverWs.send(JSON.stringify({
           type: 'newMessage',
           message: {
-            ...newMessage,
+            ...(await recipientMessages([newMessage], receiverId, user.id))[0],
             sender: sanitizeUserData(user)
           }
         }));
@@ -3698,18 +3911,20 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Recipient ID is required' });
       }
       
-      // Check if user is ignored
-      const isIgnored = await storage.isUserIgnored(recipientId, userId);
-      if (isIgnored) {
-        return res.status(403).json({ message: 'Cannot start conversation with this user' });
+      if (!z.string().uuid().safeParse(recipientId).success) {
+        return res.status(400).json({ message: "Invalid recipient ID" });
+      }
+      if (!(await storage.isBotUser(recipientId))) {
+        const refusal = await dmRefusal(userId, recipientId);
+        if (refusal) return res.status(refusal.status).json({ message: refusal.message });
       }
       
       // Check if conversation already exists
-      const existingMessages = await storage.getConversation(userId, recipientId);
-      
-      res.json({ 
+      const exists = await storage.hasConversation(userId, recipientId);
+
+      res.json({
         id: recipientId,
-        exists: existingMessages.length > 0 
+        exists,
       });
     } catch (error) {
       console.error('Create conversation error:', error);
@@ -3858,7 +4073,7 @@ I'm always learning! Your feedback helps me improve.`;
   app.post('/api/users/report', authenticateSession, csrfProtection, reportLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
-      const { reportedUserId, reasons, customReason, timestamp, contextType } = req.body;
+      const { reportedUserId, reasons, customReason, contextType, blockUser = false } = req.body;
 
       // Explicit authorization validation - defense in depth
       if (!user || !user.id) {
@@ -3901,6 +4116,9 @@ I'm always learning! Your feedback helps me improve.`;
       }
 
       // Sanitize custom reason if provided
+      if (customReason != null && typeof customReason !== 'string') {
+        return res.status(400).json({ error: 'customReason must be a string' });
+      }
       let sanitizedCustomReason = customReason;
       if (customReason && typeof customReason === 'string') {
         sanitizedCustomReason = sanitizeText(customReason, 500);
@@ -3915,15 +4133,22 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(404).json({ error: 'Reported user not found' });
       }
       
+      if (typeof blockUser !== 'boolean') {
+        return res.status(400).json({ error: 'blockUser must be a boolean' });
+      }
+
       // Create the detailed report
       const report = await storage.reportUserDetailed(
         user.id,
         reportedUserId,
         sanitizedReasons,
         sanitizedCustomReason,
-        timestamp,
-        reportContext
+        undefined, // server timestamps reports, including those from older clients
+        reportContext,
+        blockUser
       );
+
+      requestAlertCheck();
 
       // Conversation reports carry an immutable server-captured evidence snapshot
       // (last 20 messages both directions; audioData never copied). Best-effort:
@@ -3932,7 +4157,7 @@ I'm always learning! Your feedback helps me improve.`;
         try {
           await storage.captureReportEvidence(report.id, user.id, reportedUserId);
         } catch (evidenceError) {
-          console.error('Report evidence capture failed (report still filed):', evidenceError);
+          console.error('Report evidence capture failed (report still filed):', describeDbError(evidenceError));
           logSecurityEvent({
             event: SecurityEvent.USER_REPORTED,
             userId: user.id,
@@ -3958,10 +4183,11 @@ I'm always learning! Your feedback helps me improve.`;
       res.json({
         success: true,
         message: 'User reported successfully',
-        report: report
+        blockApplied: blockUser,
+        report
       });
     } catch (error) {
-      console.error('Error reporting user:', error);
+      console.error('Error reporting user:', describeDbError(error));
       res.status(500).json({ error: 'Failed to report user' });
     }
   });
@@ -3996,6 +4222,7 @@ I'm always learning! Your feedback helps me improve.`;
         // Harassment & Abuse
         'Bullying or harassment',
         'Threats of violence or harm',
+        'Child abuse or exploitation',
         'Hate speech or discrimination',
         'Targeted harassment',
         // Inappropriate Content
@@ -4032,6 +4259,9 @@ I'm always learning! Your feedback helps me improve.`;
       }
 
       // Sanitize custom reason if provided
+      if (customReason != null && typeof customReason !== 'string') {
+        return res.status(400).json({ error: 'customReason must be a string' });
+      }
       let sanitizedCustomReason = customReason;
       if (customReason && typeof customReason === 'string') {
         sanitizedCustomReason = sanitizeText(customReason, 500);
@@ -4061,6 +4291,8 @@ I'm always learning! Your feedback helps me improve.`;
         sanitizedCustomReason
       );
 
+      requestAlertCheck();
+
       // Security logging: Post reported
       logSecurityEvent({
         event: SecurityEvent.USER_REPORTED, // Using USER_REPORTED for now, can add POST_REPORTED later
@@ -4081,6 +4313,7 @@ I'm always learning! Your feedback helps me improve.`;
         report: report
       });
     } catch (error: any) {
+      if (error instanceof PostUnavailableError) return res.status(404).json({ error: 'Post not found' });
       console.error('Error reporting post:', describeDbError(error));
 
       // Check for duplicate report error (unique constraint violation)
@@ -4374,6 +4607,8 @@ I'm always learning! Your feedback helps me improve.`;
   setInterval(async () => {
     try {
       await storage.deleteExpiredAnonymousSessions();
+      await expireAgeSessions();
+      await expireSignupMarkers();
     } catch (error) {
       console.error('Session cleanup error:', error);
     }

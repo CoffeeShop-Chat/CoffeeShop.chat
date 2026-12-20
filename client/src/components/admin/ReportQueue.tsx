@@ -1,3 +1,12 @@
+import { CaseControls, canDecide, useCaseWork } from "./CaseControls";
+import { ReportGuidance } from "./ReportGuidance";
+import { guidanceKey, needsOverride, type Guidance, type EnforcementAction } from "@shared/enforcement";
+import type { CaseWork } from "@shared/moderation";
+import { usePilotFields } from "./PilotPanel";
+import { useObservationFields } from "./ObservationPanel";
+import { ContactReviewPanel, EvidenceTranscript, type EvidenceMessage } from "./ContactReviewPanel";
+import { isContactCase, isHoldCase, isAgeConcern, isEvasionCase, type EvasionReview, type AgeCheckStatus } from "@shared/moderation";
+import type { FlagAssessment } from '@shared/moderation';
 import { useState, useEffect } from 'react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -19,19 +28,26 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog';
 import { useToast } from '../ui/use-toast';
-import { AlertTriangle, UserX, X, ChevronLeft, ChevronRight, Shield } from 'lucide-react';
+import { AlertTriangle, UserX, X, ChevronLeft, ChevronRight, Shield, Share2 } from 'lucide-react';
+import { RiskTimeline } from "./RiskTimeline";
+import SameNetworkPanel from './SameNetworkPanel';
 import { apiRequest } from '@/lib/queryClient';
 import { StampAvatar } from '@/components/ui/StampAvatar';
 
 interface Report {
+  guidance?: Guidance;
   id: string;
   reporterId: string;
   reportedUserId: string;
   reasons: string[];
   customReason?: string;
   status: string;
+  work?: CaseWork;
   reportTimestamp: string;
   contextType: string;
+  ageCheck?: AgeCheckStatus;
+  evasion?: EvasionReview;
+  canRequestAgeCheck?: boolean;
   reporter: {
     username: string;
   };
@@ -41,16 +57,14 @@ interface Report {
   };
 }
 
-interface EvidenceMessage {
-  id: string;
-  senderId: string;
-  content: string;
-  messageCreatedAt: string;
-}
-
-type ActionType = 'dismiss' | 'warn_user' | 'restrict_user' | 'ban_user';
+type ActionType = 'escalate' | 'dismiss' | EnforcementAction;
 
 const actionDialogCopy: Record<ActionType, { title: string; description: string; confirmLabel: string }> = {
+  escalate: {
+    title: 'Request a second review',
+    description: 'A different moderator will need to assess the case involving',
+    confirmLabel: 'Request review',
+  },
   dismiss: {
     title: 'Dismiss Report',
     description: 'This will mark the report against',
@@ -66,6 +80,11 @@ const actionDialogCopy: Record<ActionType, { title: string; description: string;
     description: 'This will restrict messaging for 72 hours for',
     confirmLabel: 'Restrict 72h',
   },
+  suspend_user: {
+    title: 'Suspend for 7 days',
+    description: 'This will disconnect and suspend account access for 7 days for',
+    confirmLabel: 'Suspend 7 days',
+  },
   ban_user: {
     title: 'Ban User',
     description: 'This will permanently ban',
@@ -73,28 +92,39 @@ const actionDialogCopy: Record<ActionType, { title: string; description: string;
   },
 };
 
-export default function ReportQueue() {
+export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { reportId?: string; onResolved?: () => void; onWorkChanged?: () => void } = {}) {
   const [reports, setReports] = useState<Report[]>([]);
+  const workStale = useCaseWork("user",reports,setReports);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('pending');
   const [page, setPage] = useState(0);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [actionType, setActionType] = useState<ActionType | null>(null);
+  const [networkUser, setNetworkUser] = useState<{ id: string; username: string } | null>(null);
+  const [assessment, setAssessment] = useState<FlagAssessment | ''>('');
   const [adminNotes, setAdminNotes] = useState('');
   const [evidence, setEvidence] = useState<Record<string, EvidenceMessage[]>>({});
+  const pilot = selectedReport?.contextType === "pilot";
+  const override = needsOverride(selectedReport?.guidance, actionType);
+  const confirmingEvasion = !!selectedReport && isEvasionCase(selectedReport) && actionType === "ban_user";
+  const opened = !!selectedReport && !!evidence[selectedReport.id]?.length;
+  const comparison = useObservationFields(!pilot && opened);
+  const classification = usePilotFields(actionType !== "dismiss");
   const { toast } = useToast();
 
   const pageSize = 20;
 
   useEffect(() => {
     loadReports();
-  }, [statusFilter, page]);
+  }, [statusFilter, page, reportId]);
 
   async function loadReports() {
     try {
       setLoading(true);
+      setLoadFailed(false);
       const response = await fetch(
-        `/api/admin/reports?status=${statusFilter}&limit=${pageSize}&offset=${page * pageSize}`,
+        `/api/admin/reports?status=${statusFilter}&limit=${pageSize}&offset=${page * pageSize}${reportId ? "&id=" + encodeURIComponent(reportId) : ""}`,
         { credentials: 'include' }
       );
 
@@ -103,6 +133,7 @@ export default function ReportQueue() {
       const data = await response.json();
       setReports(data);
     } catch (error) {
+      setLoadFailed(true);
       console.error('Error loading reports:', error);
       toast({
         title: 'Error',
@@ -114,17 +145,38 @@ export default function ReportQueue() {
     }
   }
 
+  async function ageAction(report: Report, action: "request" | "refresh") {
+    if (action === "request" && !window.confirm(
+      "Have you reviewed the evidence and found credible signs this account holder is under 18? " +
+      "This pauses access pending review. A report alone is insufficient."
+    )) return;
+    try {
+      await apiRequest("POST", "/api/admin/reports/" + report.id + "/age-verification", {
+        action, reviewedAgeEvidence: action === "request",
+      });
+      await loadReports();
+    } catch (error) {
+      toast({title: "Age check unavailable", description: error instanceof Error ? error.message : "Refresh the case and try again.", variant: "destructive"});
+    }
+  }
+
   async function handleAction(report: Report, action: ActionType) {
     try {
       await apiRequest('PATCH', `/api/admin/reports/${report.id}/action`, {
         action,
+        expectedGuidance: !pilot && action !== "dismiss" ? guidanceKey(report.guidance) : undefined,
         adminNotes: adminNotes || undefined,
+        feedback: pilot && action !== "escalate" ? classification.feedback : undefined,
+        ...(comparison.observation && {observation: comparison.observation}),
+        flagAssessment: report.contextType === 'auto' && assessment ? assessment : undefined,
       });
 
       const actionDescriptions: Record<typeof action, string> = {
+        escalate: 'Second review requested',
         dismiss: 'Report dismissed',
         warn_user: 'User warned successfully',
         restrict_user: 'User restricted successfully',
+        suspend_user: 'Account suspended for 7 days',
         ban_user: 'User banned successfully',
       };
 
@@ -133,15 +185,19 @@ export default function ReportQueue() {
         description: actionDescriptions[action],
       });
 
+      comparison.reset();
       setSelectedReport(null);
       setActionType(null);
       setAdminNotes('');
-      loadReports();
+      if (onResolved) onResolved();
+      else loadReports();
     } catch (error) {
       console.error('Error performing action:', error);
+      if (error instanceof Error && error.message.startsWith("409:")) void loadReports();
       toast({
         title: 'Error',
-        description: 'Failed to perform action',
+        description: error instanceof Error && (/^(400|409):/.test(error.message) || report.contextType === "pilot" || isEvasionCase(report))
+          ? error.message.replace(/^\d+: /, "") : 'Failed to perform action',
         variant: 'destructive',
       });
     }
@@ -184,10 +240,16 @@ export default function ReportQueue() {
     }
   }
 
+  const decisionBlocked = !!selectedReport && !reports.some(row =>
+    row.id === selectedReport.id && row.status === "pending" && canDecide(row.work) &&
+    (actionType === "dismiss" || guidanceKey(row.guidance) === guidanceKey(selectedReport.guidance)));
+  if (loadFailed) return <Button variant="outline" onClick={loadReports}>Retry loading reports</Button>;
+  if (reportId && !loading && !reports.length) return <p>This report is no longer pending.</p>;
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-end justify-between gap-4">
+      {!reportId && <div className="flex items-end justify-between gap-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-eyebrow text-crema-text">—— inbox ——</div>
           <h2 className="font-display text-2xl font-medium leading-none text-foreground">
@@ -204,7 +266,7 @@ export default function ReportQueue() {
             <SelectItem value="dismissed">Dismissed</SelectItem>
           </SelectContent>
         </Select>
-      </div>
+      </div>}
 
       {/* Reports List */}
       {loading ? (
@@ -226,7 +288,7 @@ export default function ReportQueue() {
               key={report.id}
               className="space-y-4 rounded-xl border border-border bg-card p-5"
             >
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <StampAvatar seed={report.reportedUser.username} />
                   <div className="space-y-1">
@@ -246,10 +308,25 @@ export default function ReportQueue() {
                       <StampAvatar seed={report.reporter.username} size="sm" className="!h-4 !w-4 !rounded text-[9px]" />
                       reported by {report.reporter.username} · {formatDate(report.reportTimestamp)}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setNetworkUser({ id: report.reportedUserId, username: report.reportedUser.username })}
+                      className="inline-flex items-center gap-1 font-mono text-[11px] uppercase tracking-cap text-crema-text underline-offset-2 hover:underline"
+                    >
+                      <Share2 className="h-3 w-3" aria-hidden="true" />
+                      Same network
+                    </button>
+                    {report.contextType !== "pilot" && <div><RiskTimeline userId={report.reportedUserId} username={report.reportedUser.username} currentCase={report.id}/></div>}
                   </div>
                 </div>
-                {report.status === 'pending' && (
-                  <div className="flex flex-none gap-2">
+                {report.status === 'pending' && canDecide(report.work) && (
+                  <div className="flex flex-wrap gap-2">
+                    {report.contextType === "pilot" && report.reasons[0] !== "Second review requested" && (
+                      <Button size="sm" variant="outline" onClick={() => {
+                        setSelectedReport(report);
+                        setActionType("escalate");
+                      }}>Second review</Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -259,8 +336,9 @@ export default function ReportQueue() {
                       }}
                     >
                       <X className="w-4 h-4 mr-1" />
-                      Dismiss
+                      {isHoldCase(report) || report.ageCheck || report.evasion?.limitUntil ? "Dismiss and release" : "Dismiss"}
                     </Button>
+                    {!isHoldCase(report) && !isAgeConcern(report) && !isEvasionCase(report) && <>
                     <Button
                       size="sm"
                       variant="secondary"
@@ -283,9 +361,15 @@ export default function ReportQueue() {
                       <Shield className="w-4 h-4 mr-1" />
                       Restrict 72h
                     </Button>
+                    {report.guidance && <Button size="sm" variant="outline" onClick={() => {
+                      setSelectedReport(report);
+                      setActionType("suspend_user");
+                    }}>Suspend 7 days</Button>}
+                    </>}
                     <Button
                       size="sm"
                       variant="destructive"
+                      disabled={isEvasionCase(report) && !report.evasion}
                       onClick={() => {
                         setSelectedReport(report);
                         setActionType('ban_user');
@@ -298,6 +382,15 @@ export default function ReportQueue() {
                 )}
               </div>
 
+              {workStale && report.status === "pending" && <p role="status" className="text-sm text-warn-text">Ownership may be out of date. Refresh the case before acting.</p>}
+              {report.status === "closed" && <p role="status">This case is no longer pending.</p>}
+              {report.status === "pending" && <ReportGuidance report={report}/>}
+              <CaseControls kind="user" id={report.id} work={report.work}
+                pilot={report.contextType === "pilot"} refresh={() => {void loadReports(); onWorkChanged?.();}}
+                onChange={work => {
+                  setReports(rows=>rows.map(row=>row.id===report.id ? {...row,work} : row));
+                  onWorkChanged?.();
+                }} />
               <div className="space-y-2">
                 <p className="font-mono text-[10px] uppercase tracking-cap text-muted-foreground">Reasons</p>
                 <div className="flex flex-wrap gap-1.5">
@@ -310,6 +403,43 @@ export default function ReportQueue() {
                     </span>
                   ))}
                 </div>
+                {isEvasionCase(report) && report.status === "pending" && (
+                  <div className="space-y-2 rounded-md border border-amber-400/50 bg-amber-500/10 p-3 text-sm">
+                    {report.evasion ? <>
+                      <p>Possible link to <strong>{report.evasion.username}</strong>, banned {formatDate(report.evasion.bannedAt)}.</p>
+                      <p>{report.evasion.limitUntil
+                        ? "New contact and public posting limited until " + formatDate(report.evasion.limitUntil) + ". Dismiss to release early."
+                        : "No active restriction from this report."}</p>
+                      <p>Devices and networks can be shared, and bios can be copied. Check independent evidence before confirming evasion.</p>
+                    </> : <p>The original ban is no longer active. Dismiss this report.</p>}
+                  </div>
+                )}
+                {isHoldCase(report) && report.status === "pending" && (
+                  <p className="rounded-md border border-amber-400/50 bg-amber-500/10 p-3 text-sm">
+                    {report.reasons[0] === "safety: age_disclosure"
+                      ? "Access paused pending an age review."
+                      : "A 24-hour safety hold started when this case opened."}
+                    {" "}The submission was withheld. Review the evidence before releasing this hold or confirming a permanent ban.
+                  </p>
+                )}
+                {report.status === "pending" && canDecide(report.work) && isAgeConcern(report) && (
+                  <div className="space-y-2 rounded-md border p-3 text-sm">
+                    <p className="font-semibold">Age review</p>
+                    {report.ageCheck ? <>
+                      <p>Access paused. {report.ageCheck.state === "verified"
+                        ? "Veriff confirmed 18+. Review the evidence before releasing this case."
+                        : report.ageCheck.canRefresh ? "Awaiting a decision from Veriff."
+                        : report.ageCheck.canStart ? "Waiting for the account holder to start verification."
+                        : report.ageCheck.state === "starting" ? "Preparing a verification session."
+                        : "Age unconfirmed. Review manually. An incomplete or failed check does not establish age."}</p>
+                      {report.ageCheck.canRefresh && <Button variant="outline" size="sm"
+                        onClick={() => ageAction(report, "refresh")}>Check Veriff result</Button>}
+                    </> : report.canRequestAgeCheck ? <>
+                      <p>Only request proof after reviewing credible evidence about this account holder. Never ask for documents in chat or email.</p>
+                      <Button variant="outline" size="sm" onClick={() => ageAction(report, "request")}>Request 18+ verification</Button>
+                    </> : <p>Online age checks are off. Review manually. Never request ID by chat or email.</p>}
+                  </div>
+                )}
                 {report.customReason && (
                   <blockquote className="mt-2 border-l-2 border-border pl-3 font-mono text-[12px] text-muted-foreground">
                     “{report.customReason}”
@@ -317,35 +447,21 @@ export default function ReportQueue() {
                 )}
               </div>
 
-              {report.contextType === 'conversation' && (
+              {!isEvasionCase(report) && (report.contextType === 'conversation' || report.contextType === 'auto' || report.contextType === 'pilot') && (
                 <div className="mt-3">
                   <Button variant="outline" size="sm" onClick={() => loadEvidence(report.id)}>
                     {evidence[report.id] ? 'Hide' : 'View'} conversation evidence
                   </Button>
-                  {evidence[report.id] && (
-                    <div className="mt-2 max-h-64 overflow-y-auto rounded border p-2 space-y-1">
-                      {evidence[report.id].length === 0 ? (
-                        <p className="font-mono text-[11px] text-muted-foreground">
-                          No evidence captured — the snapshot may have failed at filing time.
-                        </p>
-                      ) : (
-                        evidence[report.id].map((m) => (
-                          <div
-                            key={m.id}
-                            className={m.senderId === report.reportedUserId ? 'text-destructive' : 'text-muted-foreground'}
-                          >
-                            <span className="font-mono text-[10px] mr-2">
-                              {new Date(m.messageCreatedAt).toLocaleString()}
-                            </span>
-                            <span className="font-semibold mr-1">
-                              {m.senderId === report.reportedUserId ? report.reportedUser.username : report.reporter.username}:
-                            </span>
-                            {m.content}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
+                  {evidence[report.id] && <>
+                    <EvidenceTranscript messages={evidence[report.id]}
+                      subject={{id:report.reportedUserId,username:report.reportedUser.username}}
+                      peer={report.contextType === "auto" || report.contextType === "pilot" ? "Other participant" : report.reporter.username} />
+                    {report.status === "pending" && canDecide(report.work) && isContactCase(report) &&
+                      evidence[report.id].some(m => m.senderId === report.reportedUserId) &&
+                      (report.contextType === "conversation" || evidence[report.id].some(m => m.senderId !== report.reportedUserId)) &&
+                      <ContactReviewPanel reportId={report.id}
+                        subject={{id:report.reportedUserId,username:report.reportedUser.username}} />}
+                  </>}
                 </div>
               )}
             </div>
@@ -354,7 +470,7 @@ export default function ReportQueue() {
       )}
 
       {/* Pagination */}
-      {reports.length > 0 && (
+      {!reportId && reports.length > 0 && (
         <div className="flex items-center justify-between pt-2">
           <Button
             variant="outline"
@@ -382,11 +498,14 @@ export default function ReportQueue() {
 
       {/* Action Confirmation Dialog */}
       <AlertDialog open={!!selectedReport && !!actionType} onOpenChange={() => {
+        comparison.reset();
+        classification.reset();
         setSelectedReport(null);
         setActionType(null);
+        setAssessment('');
         setAdminNotes('');
       }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {actionType && actionDialogCopy[actionType].title}
@@ -396,22 +515,44 @@ export default function ReportQueue() {
                 {actionType && actionDialogCopy[actionType].description}{' '}
                 <strong>{selectedReport?.reportedUser.username}</strong>.
               </span>
+              {selectedReport && (isHoldCase(selectedReport) || selectedReport.ageCheck || selectedReport.evasion?.limitUntil) && actionType === "dismiss" &&
+                " This will release this case’s hold. Other restrictions remain in effect."}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {selectedReport && actionType !== "dismiss" && <ReportGuidance report={selectedReport}/>}
+          {pilot && !opened && <p role="alert" className="text-sm">Open the conversation evidence before selecting an action.</p>}
+          {pilot && opened && actionType !== "escalate" && classification.fields}
+          {comparison.fields}
 
-          <div className="space-y-2">
-            <label className="font-mono text-[10px] uppercase tracking-cap text-muted-foreground">Admin Notes (optional)</label>
+          {selectedReport?.contextType === 'auto' && (
+            <label className="grid gap-2 text-sm">
+              {confirmingEvasion ? "Did independent evidence confirm ban evasion?" : "Did the automatic flag identify a real issue? (optional)"}
+              <select className="rounded-md border bg-background p-2" value={assessment}
+                onChange={event => setAssessment(event.target.value as FlagAssessment | '')}>
+                <option value="">Uncertain or insufficient evidence</option>
+                <option value="confirmed">{confirmingEvasion ? "Yes, I confirmed evasion" : "Yes, at least one match was valid"}</option>
+                {actionType === 'dismiss' && <option value="false_positive">No, all matches were false positives</option>}
+              </select>
+            </label>
+          )}
+          {actionType !== "escalate" && <div className="space-y-2">
+            <label htmlFor="report-decision-notes" className="font-mono text-[10px] uppercase tracking-cap text-muted-foreground">{override ? "Why choose a different action? (required)" : confirmingEvasion ? "Document independent evidence (required)" : "Admin Notes (optional)"}</label>
             <Textarea
+              id="report-decision-notes"
+              maxLength={500}
               placeholder="Add notes about your decision..."
               value={adminNotes}
               onChange={(e) => setAdminNotes(e.target.value)}
               rows={3}
             />
-          </div>
+          </div>}
 
+          {decisionBlocked && <p role="alert">The case status, guidance or reviewer changed. Cancel and check the case before acting.</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              disabled={decisionBlocked || (override && !/[\p{L}\p{N}]/u.test(adminNotes)) || (pilot && (!opened || (actionType !== "escalate" && !classification.valid))) ||
+                (confirmingEvasion && (assessment !== "confirmed" || !adminNotes.trim()))}
               onClick={() => selectedReport && actionType && handleAction(selectedReport, actionType)}
               className={actionType === 'ban_user' ? 'bg-destructive hover:bg-destructive/90' : ''}
             >
@@ -420,6 +561,9 @@ export default function ReportQueue() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {networkUser && (
+        <SameNetworkPanel user={networkUser} onClose={() => setNetworkUser(null)} onChanged={loadReports} />
+      )}
     </div>
   );
 }

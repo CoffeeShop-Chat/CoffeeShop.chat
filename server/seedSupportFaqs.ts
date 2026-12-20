@@ -5,8 +5,15 @@ import type { InsertSupportFaqEntry } from '@shared/schema';
  * Seed the database with initial FAQ entries for SupportBot
  */
 
-const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
-  // ACCOUNT CATEGORY (4 FAQs)
+export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
+  // ACCOUNT CATEGORY
+  {
+    question: 'How do I delete my account or download my data?',
+    answer: 'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. Want to keep a copy? Export first.',
+    category: 'account',
+    keywords: ['delete', 'remove', 'erase', 'close', 'deactivate', 'export', 'download', 'my data', 'gdpr', 'privacy'],
+    isActive: true
+  },
   {
     question: 'How do I create an account?',
     answer: 'Creating an account is easy! When you first visit, you\'ll create an anonymous account by choosing your username, age range, gender, bio, and interests (select 2-5 interests). Optionally enable location to find nearby people. You can later link an email address in Settings to enable cross-device login using either password or magic link authentication.',
@@ -75,6 +82,20 @@ const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
     isActive: true
   },
   {
+    question: 'What should I do if someone is underage or a conversation is paused?',
+    answer: 'Stop chatting and use Report on their profile or in the chat. Choose “Suspected underage account” or email safety@coffeeshop.chat. Do not contact them elsewhere or request ID. A pause is a safety measure while a moderator reviews the situation. If your own account was paused in error, email safety@coffeeshop.chat.',
+    category: 'safety',
+    keywords: ['underage', 'minor', 'under 18', 'paused', 'child safety'],
+    isActive: true
+  },
+  {
+    question: 'How do ranked trivia duels and Beans work?',
+    answer: 'Both players must choose ranked in the official mobile app and pass verification throughout the duel. Otherwise the match is casual with no Beans or rating change. Answer on your own without AI, lookups or outside help. Correct answers earn a small speed bonus. You get the full bonus for the first few seconds.',
+    category: 'features',
+    keywords: ['ranked', 'trivia', 'duel', 'beans', 'rating', 'casual'],
+    isActive: true
+  },
+  {
     question: 'How do I ignore or report a user?',
     answer: 'If someone is bothering you or violating community guidelines, go to their profile and select "Ignore" or "Report". Ignoring prevents them from messaging you and hides their posts from your feed. You can also report users or posts - reports are sent to our moderation team for review. All reports are confidential and taken seriously.',
     category: 'privacy',
@@ -108,23 +129,23 @@ const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   }
 ];
 
-export async function seedSupportFaqsIfEmpty(): Promise<void> {
+/**
+ * Add every seed entry whose question isn't in the table yet. Runs on every
+ * boot, so a new answer added here reaches an existing database (the old
+ * "only if empty" seeder never did). Admins can only edit entries, not delete
+ * them, so an entry switched off stays off; rewording a question here adds a
+ * new entry rather than changing the old one.
+ */
+export async function seedSupportFaqs(): Promise<void> {
   try {
-    // Check if FAQs already exist
-    const existingFaqs = await storage.getAllFaqEntries();
-
-    if (existingFaqs.length > 0) {
-      console.log(`FAQ entries already seeded (${existingFaqs.length} entries found). Skipping...`);
-      return;
-    }
-
-    console.log('Seeding SupportBot FAQ entries...');
-
-    for (const faq of FAQ_ENTRIES) {
+    const existing = new Set((await storage.getAllFaqEntries()).map((f) => f.question));
+    const missing = FAQ_ENTRIES.filter((f) => !existing.has(f.question));
+    for (const faq of missing) {
       await storage.createFaqEntry(faq);
     }
-
-    console.log(`✓ Successfully seeded ${FAQ_ENTRIES.length} FAQ entries`);
+    if (missing.length > 0) {
+      console.log(`✓ Added ${missing.length} SupportBot FAQ entr${missing.length === 1 ? 'y' : 'ies'}`);
+    }
   } catch (error) {
     console.error('Error seeding FAQ entries:', error);
     throw error;
@@ -137,7 +158,7 @@ const isMainModule = !process.env.GEOWHISPER_EMBEDDED && import.meta.url === `fi
 const isBundled = !import.meta.url.includes('/server/');
 
 if (isMainModule && !isBundled) {
-  seedSupportFaqsIfEmpty()
+  seedSupportFaqs()
     .then(() => {
       console.log('Seeding complete!');
       process.exit(0);

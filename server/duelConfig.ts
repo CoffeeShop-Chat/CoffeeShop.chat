@@ -4,14 +4,15 @@
 
 import { intEnv } from './envConfig';
 
-export const DUEL_QUESTION_COUNT = intEnv('DUEL_QUESTION_COUNT', 5);
+export const DUEL_QUESTION_COUNT = intEnv('DUEL_QUESTION_COUNT', 7);
 export const DUEL_QUESTION_TIMER_MS = intEnv('DUEL_QUESTION_TIMER_SECONDS', 15) * 1000;
 export const DUEL_TURN_WINDOW_MS = intEnv('DUEL_TURN_WINDOW_HOURS', 24) * 60 * 60 * 1000;
 
 // Scoring: a correct answer earns BASE plus up to SPEED_BONUS scaled by how much
 // of the timer remained when answered. Wrong/timeout = 0.
 export const DUEL_BASE_POINTS = intEnv('DUEL_BASE_POINTS', 100);
-export const DUEL_SPEED_BONUS = intEnv('DUEL_SPEED_BONUS', 100);
+export const DUEL_SPEED_BONUS = intEnv('DUEL_SPEED_BONUS', 25);
+export const DUEL_FULL_BONUS_MS = Math.max(0, intEnv('DUEL_FULL_BONUS_MS', 3000));
 
 // Glicko-2 seed values for a brand-new player (spec §4.5).
 export const GLICKO_DEFAULT_RATING = intEnv('GLICKO_DEFAULT_RATING', 1500);

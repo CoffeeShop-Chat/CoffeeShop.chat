@@ -1,6 +1,8 @@
+import { isAttestationConfigured } from "./attestation";
+import { contactPaused } from "./safetyReview";
 import { storage } from "./storage";
-import { DUEL_QUESTION_COUNT, DUEL_TURN_WINDOW_MS, DUEL_QUESTION_TIMER_MS, DUEL_MAX_OPEN_PER_OPPONENT } from "./duelConfig";
-import { computeAnswerBreakdown } from "./duelScoring";
+import { DUEL_QUESTION_COUNT, DUEL_TURN_WINDOW_MS, DUEL_MAX_OPEN_PER_OPPONENT } from "./duelConfig";
+import { computeAnswerBreakdown, currentRules, legacyRules } from "./duelScoring";
 import { settleDuelRatings, type RatingState } from "./glickoRating";
 import { creditDuelEarnings } from "./beanEarning";
 import { groupCategoryDeltas, type CategoryStatDelta } from "./badges";
@@ -17,7 +19,30 @@ export interface CreateDuelInput {
   isBotOpponent: boolean;
 }
 
+/** A human challenge refused because one side blocked the other. Same words as an unknown id, so a block is not revealed. */
+export class DuelOpponentUnavailableError extends Error {
+  constructor() { super("Opponent not found"); this.name = "DuelOpponentUnavailableError"; }
+}
+
+/** A restricted account may only play the DuelBot until the restriction ends. */
+export class DuelRestrictedError extends Error {
+  constructor() { super("Your account is restricted right now, so you can only play DuelBot."); this.name = "DuelRestrictedError"; }
+}
+
 export async function createDuel(input: CreateDuelInput): Promise<Duel> {
+  // A challenge to a person must respect blocks in both directions and the
+  // challenger's moderation restriction (every challenge pushes a notification
+  // that carries the challenger's username).
+  if (input.opponentId && !input.isBotOpponent) {
+    if (await storage.getActiveRestriction(input.challengerId)) {
+      throw new DuelRestrictedError();
+    }
+    if (await contactPaused(input.opponentId)
+      || await storage.isUserIgnored(input.opponentId, input.challengerId)
+      || await storage.isUserIgnored(input.challengerId, input.opponentId)) {
+      throw new DuelOpponentUnavailableError();
+    }
+  }
   // Anti-spam: cap how many open (non-terminal) duels one challenger can stack
   // against the same human opponent. Bot/practice duels are exempt.
   if (input.opponentId && !input.isBotOpponent) {
@@ -31,7 +56,7 @@ export async function createDuel(input: CreateDuelInput): Promise<Duel> {
   // An explicitly requested category is strict: never backfill off-category. An
   // interest-derived set keeps the global backfill so thin-interest users can
   // still start a duel.
-  const questionIds = await storage.pickDuelQuestionIds(categories, DUEL_QUESTION_COUNT, input.challengerId, { strictCategory: !!input.category });
+  const questionIds = await storage.pickDuelQuestionIds(categories, DUEL_QUESTION_COUNT, input.challengerId, { strictCategory: !!input.category, opponentId: input.isBotOpponent ? null : input.opponentId });
   if (questionIds.length < DUEL_QUESTION_COUNT) {
     throw new Error(input.category
       ? "Not enough trivia questions in this category to start a duel"
@@ -54,11 +79,12 @@ export async function createDuel(input: CreateDuelInput): Promise<Duel> {
       opponentId: input.opponentId,
       category: input.category,
       questionIds,
+      scoringRules: currentRules,
       status: "pending",
       isBotOpponent: input.isBotOpponent,
       winnerId: null,
       expiresAt: new Date(Date.now() + DUEL_TURN_WINDOW_MS),
-    } as any,
+    },
     participants,
   });
   for (const qid of questionIds) { await storage.recordQuestionSeen(input.challengerId, qid); }
@@ -69,9 +95,10 @@ export interface RevealedQuestion {
   index: number; total: number; questionId: string;
   question: string; options: string[]; timerMs: number;
   difficulty: string; interest: string;
+  remainingMs: number;
 }
 
-export async function revealNextQuestion(duelId: string, userId: string): Promise<RevealedQuestion | null> {
+export async function revealNextQuestion(duelId: string, userId: string, verified = false): Promise<RevealedQuestion | null> {
   const duel = await storage.getDuel(duelId);
   if (!duel) throw new Error("Duel not found");
   // A terminal duel has no next question — don't reveal (or create reveal rows /
@@ -90,18 +117,31 @@ export async function revealNextQuestion(duelId: string, userId: string): Promis
   if (!q) throw new Error("Frozen duel question missing");
   const now = new Date();
   const existing = seen.get(questionId);
-  if (!existing) {
-    await storage.recordDuelAnswer({
+  let revealedAt = existing?.serverRevealedAt ?? now;
+  // A re-open from an unverified client also makes this run casual.
+  if (!existing || !verified) {
+    const inserted = await storage.recordDuelAnswer({
       duelId, userId, questionId,
       selectedAnswer: "", isCorrect: false,
       serverRevealedAt: now, answeredAt: null, pointsAwarded: 0,
-    });
+    }, { first: targetIndex === 0, verified });
+    if (!inserted && !existing) {
+      // A concurrent reveal established the authoritative start time.
+      const original = (await storage.getDuelAnswers(duelId, userId)).find(a => a.questionId === questionId);
+      if (original) revealedAt = original.serverRevealedAt;
+    }
+    if (inserted && !duel.isBotOpponent && userId === duel.opponentId) {
+      await storage.recordQuestionSeen(userId, questionId);
+    }
   }
   const options = shuffle([q.correctAnswer, ...((q.wrongAnswers as string[]) ?? [])]);
-  return { index: targetIndex, total: duel.questionIds.length, questionId, question: q.question, options, timerMs: DUEL_QUESTION_TIMER_MS, difficulty: q.difficulty, interest: q.interest };
+  const { timerMs } = duel.scoringRules ?? legacyRules;
+  const remainingMs = Math.max(0, timerMs - Math.max(0, Date.now() - revealedAt.getTime()));
+  return { index: targetIndex, total: duel.questionIds.length, questionId, question: q.question, options, timerMs, remainingMs, difficulty: q.difficulty, interest: q.interest };
 }
 
 export interface SubmitResult {
+  duplicate?: boolean; timedOut?: boolean;
   accepted: boolean; isCorrect: boolean; pointsAwarded: number; runComplete: boolean;
   // Breakdown of pointsAwarded so the client can show "{base} base + {bonus}
   // speed bonus · {secondsLeft}s left". All zero on a wrong/timeout/rejected submit.
@@ -117,9 +157,11 @@ const rejected: SubmitResult = {
   basePoints: 0, speedBonus: 0, secondsLeft: 0, correctAnswer: "",
 };
 
-export async function submitAnswer(duelId: string, userId: string, questionId: string, selectedAnswer: string): Promise<SubmitResult> {
+export async function submitAnswer(duelId: string, userId: string, questionId: string, selectedAnswer: string, verified = false): Promise<SubmitResult> {
   const duel = await storage.getDuel(duelId);
   if (!duel) return rejected;
+  const rules = duel.scoringRules ?? legacyRules;
+  const { timerMs } = rules;
   const answers = await storage.getDuelAnswers(duelId, userId);
   const revealRow = answers.find(a => a.questionId === questionId);
   if (revealRow && revealRow.answeredAt != null) {
@@ -128,13 +170,13 @@ export async function submitAnswer(duelId: string, userId: string, questionId: s
     // status guard below so a retry of the LAST question after auto-finalize
     // still reconciles instead of falling into the generic rejected shape.
     const msElapsed = revealRow.answeredAt.getTime() - revealRow.serverRevealedAt.getTime();
-    const { points, basePoints, speedBonus } = computeAnswerBreakdown(revealRow.isCorrect, msElapsed, DUEL_QUESTION_TIMER_MS);
-    const secondsLeft = points > 0 ? Math.max(0, Math.round((DUEL_QUESTION_TIMER_MS - Math.max(0, msElapsed)) / 1000)) : 0;
+    const { points, basePoints, speedBonus } = computeAnswerBreakdown(revealRow.isCorrect, msElapsed, timerMs, rules);
+    const secondsLeft = points > 0 ? Math.max(0, Math.round((timerMs - Math.max(0, msElapsed)) / 1000)) : 0;
     const answeredCount = answers.filter(a => a.answeredAt != null).length;
     const runComplete = answeredCount >= duel.questionIds.length;
     const dupQ = await storage.getTriviaQuestion(questionId);
     return {
-      accepted: true, isCorrect: revealRow.isCorrect, pointsAwarded: revealRow.pointsAwarded || 0,
+      accepted: true, duplicate: true, timedOut: msElapsed > timerMs || revealRow.selectedAnswer === "__timeout__", isCorrect: revealRow.isCorrect, pointsAwarded: revealRow.pointsAwarded || 0,
       runComplete, basePoints, speedBonus, secondsLeft, correctAnswer: dupQ?.correctAnswer ?? "",
     };
   }
@@ -144,13 +186,14 @@ export async function submitAnswer(duelId: string, userId: string, questionId: s
   if (!q) return rejected;
   const now = new Date();
   const msElapsed = now.getTime() - revealRow.serverRevealedAt.getTime();
-  const isCorrect = selectedAnswer.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
-  const { points, basePoints, speedBonus } = computeAnswerBreakdown(isCorrect, msElapsed, DUEL_QUESTION_TIMER_MS);
+  const timedOut = msElapsed > timerMs || selectedAnswer === "__timeout__";
+  const isCorrect = !timedOut && selectedAnswer.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
+  const { points, basePoints, speedBonus } = computeAnswerBreakdown(isCorrect, msElapsed, timerMs, rules);
   // Whole seconds left on the timer when the answer landed (only meaningful for a scoring answer).
-  const secondsLeft = points > 0 ? Math.max(0, Math.round((DUEL_QUESTION_TIMER_MS - Math.max(0, msElapsed)) / 1000)) : 0;
+  const secondsLeft = points > 0 ? Math.max(0, Math.round((timerMs - Math.max(0, msElapsed)) / 1000)) : 0;
   const finalized = await storage.finalizeDuelAnswer(duelId, userId, questionId, {
     selectedAnswer: selectedAnswer.slice(0, 500), isCorrect, answeredAt: now, pointsAwarded: points,
-  });
+  }, verified);
   if (!finalized) return rejected;
   const all = await storage.getDuelAnswers(duelId, userId);
   const total = all.reduce((s, a) => s + (a.pointsAwarded || 0), 0);
@@ -158,7 +201,7 @@ export async function submitAnswer(duelId: string, userId: string, questionId: s
   const runComplete = answeredCount >= duel.questionIds.length;
   await storage.updateDuelParticipant(duelId, userId, { score: total, finishedAt: runComplete ? now : null });
   if (runComplete) { await finalizeDuelIfReady(duelId); }
-  return { accepted: true, isCorrect, pointsAwarded: points, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer: q.correctAnswer };
+  return { accepted: true, timedOut, isCorrect, pointsAwarded: points, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer: q.correctAnswer };
 }
 
 export interface FinalizeResult { finalized: boolean; winnerId: string | null; }
@@ -193,12 +236,15 @@ export async function finalizeDuelIfReady(duelId: string): Promise<FinalizeResul
   // claimed it, bail without settling so ratings are applied exactly once.
   const claimed = await storage.claimDuelCompletion(duelId, winnerId);
   if (!claimed) return { finalized: true, winnerId };
-  if (!duel.isBotOpponent) {
+  if (duel.scoringRules && !duel.isBotOpponent && challenger.earnAttested && opponent.earnAttested) {
     // Category stats ride the same transaction as the rating settlement so a
     // completed duel can never persist ratings without its badge aggregates.
     const categoryStats = groupCategoryDeltas(await storage.getDuelAnswerInterestRows(duelId));
     await settleAndPersistRatings(duelId, duel.challengerId, duel.opponentId, aScore, bScore, categoryStats);
     await creditDuelEarnings(duelId, winnerId);
+  } else if (!duel.isBotOpponent) {
+    // Category badges track human play independently of competitive rating.
+    await storage.upsertUserCategoryStats(groupCategoryDeltas(await storage.getDuelAnswerInterestRows(duelId)));
   }
   return { finalized: true, winnerId };
 }
@@ -376,6 +422,7 @@ export interface EnrichedDuel {
   uiStatus: "your-turn" | "waiting" | "won" | "lost" | "draw" | "expired";
   meta: string;                    // e.g. "rated · +18", "practice", "your run is in", "they played"
   createdAt: Date | null;
+  expiresAt: Date | null;          // the server's window (DUEL_TURN_WINDOW_HOURS); clients show the time left
 }
 
 /**
@@ -423,7 +470,7 @@ export async function listDuelsForUserEnriched(userId: string): Promise<Enriched
         const delta = you.ratingAfter - you.ratingBefore;
         meta = `rated · ${delta >= 0 ? "+" : ""}${delta}`;
       } else {
-        meta = "rated";
+        meta = d.status === "completed" && d.scoringRules && you.earnAttested && opp?.earnAttested ? "rated" : "casual";
       }
     } else if (uiStatus === "waiting") meta = "your run is in";
     else if (uiStatus === "your-turn") meta = "they're waiting";
@@ -438,6 +485,7 @@ export async function listDuelsForUserEnriched(userId: string): Promise<Enriched
       uiStatus,
       meta,
       createdAt: d.createdAt ?? null,
+      expiresAt: d.expiresAt ?? null,
     });
   }
   return out;
@@ -445,6 +493,7 @@ export async function listDuelsForUserEnriched(userId: string): Promise<Enriched
 
 export interface DuelDetail {
   id: string; status: string; isBotOpponent: boolean;
+  playMode: "choose" | "verified" | "casual";
   you: { rating: number; finished: boolean };
   opponent: { username: string | null; isBot: boolean; rating: number; finished: boolean } | null;
 }
@@ -456,6 +505,12 @@ export async function getDuelDetail(duelId: string, viewerId: string): Promise<D
   const you = parts.find(p => p.userId === viewerId);
   const opp = opponentId ? parts.find(p => p.userId === opponentId) : undefined;
   const yourStats = await storage.getOrCreateUserGameStats(viewerId);
+  let playMode: DuelDetail["playMode"] = "casual";
+  if (duel.scoringRules && isAttestationConfigured() && !duel.isBotOpponent && !you?.finishedAt && opp &&
+      (!opp.finishedAt || opp.earnAttested) && duel.status !== "expired") {
+    if (you?.earnAttested) playMode = "verified";
+    else if (!(await storage.getDuelAnswers(duelId, viewerId)).length) playMode = "choose";
+  }
   let opponent: DuelDetail["opponent"] = null;
   if (opponentId) {
     const u = await storage.getUser(opponentId);
@@ -469,6 +524,7 @@ export async function getDuelDetail(duelId: string, viewerId: string): Promise<D
   }
   return {
     id: duel.id, status: duel.status, isBotOpponent: duel.isBotOpponent,
+    playMode,
     you: { rating: yourStats.glickoRating, finished: !!you?.finishedAt },
     opponent,
   };

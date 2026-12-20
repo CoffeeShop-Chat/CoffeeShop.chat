@@ -3,9 +3,9 @@
 # Image-size optimization (slim runtime, omit dev) is a Tier-2 refinement.
 #
 # Base image pinned by digest for reproducible builds (audit #9). To bump: pull
-# node:20-bookworm-slim, `docker inspect --format '{{index .RepoDigests 0}}'`, and
+# node:24-bookworm-slim, `docker inspect --format '{{index .RepoDigests 0}}'`, and
 # replace the digest below deliberately.
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 WORKDIR /app
 
@@ -17,22 +17,12 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
   && rm -rf /var/lib/apt/lists/*
 
-# Match the npm that authored package-lock.json (lockfileVersion 3). The npm
-# bundled with node:20-bookworm-slim (10.x) rejects this lock as out-of-sync
-# (optional/peer-optional entries like bufferutil, @opentelemetry/api); npm 11
-# resolves it cleanly without mutating the lock file.
-RUN npm install -g npm@11.6.2
-
+# The pinned Node 24 image includes npm 11.21.3.
 COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
 
-# Client-side build-time vars are baked into the bundle here. They must be present
-# at `npm run build` time (compose passes them as build args from .env.production).
-# Empty is safe: analytics/web-push stay OFF when unset. (audit F-M08)
-ARG VITE_GA4_MEASUREMENT_ID=""
-ENV VITE_GA4_MEASUREMENT_ID=$VITE_GA4_MEASUREMENT_ID
 RUN npm run build
 
 ENV NODE_ENV=production

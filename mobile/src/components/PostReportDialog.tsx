@@ -38,6 +38,7 @@ const reportCategories: ReportCategory[] = [
     reasons: [
       'Bullying or harassment',
       'Threats of violence or harm',
+      'Child abuse or exploitation',
       'Hate speech or discrimination',
       'Targeted harassment',
     ],

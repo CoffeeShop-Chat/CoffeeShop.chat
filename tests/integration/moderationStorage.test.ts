@@ -3,7 +3,7 @@ import { createApp } from "../../server/app";
 import { resetDb, db } from "../helpers/testDb";
 import { storage } from "../../server/storage";
 import { createAuthedUser } from "../helpers/auth";
-import { userReports, reportEvidence } from "@shared/schema";
+import { messages, userReports } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
 
 beforeAll(async () => { await createApp(); });
@@ -11,7 +11,9 @@ beforeEach(async () => { await resetDb(); });
 
 async function seedConversation(a: string, b: string, count: number) {
   for (let i = 0; i < count; i++) {
-    await storage.createMessage({ senderId: i % 2 === 0 ? a : b, receiverId: i % 2 === 0 ? b : a, content: `msg ${i}` });
+    // Explicit times keep the boundary deterministic on a fast database.
+    await db.insert(messages).values({ senderId: i % 2 === 0 ? a : b, receiverId: i % 2 === 0 ? b : a,
+      content: `msg ${i}`, createdAt: new Date(1700000000000 + i) });
   }
 }
 
@@ -28,6 +30,8 @@ describe("report evidence", () => {
     expect(rows[0].content).toBe("msg 5"); // oldest of the last 20 of 25
     expect(rows[19].content).toBe("msg 24");
     expect(rows.every(r => !("audioData" in r))).toBe(true);
+    expect(await storage.captureReportEvidence(report.id, reporter.id, reported.id)).toBe(0);
+    expect(await storage.getReportEvidence(report.id)).toHaveLength(20);
   });
 
   it("purges evidence only for terminal reports older than the window", async () => {

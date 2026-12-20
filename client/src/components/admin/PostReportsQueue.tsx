@@ -1,3 +1,8 @@
+import { CaseControls, canDecide, useCaseWork } from "./CaseControls";
+import { ReportGuidance } from "./ReportGuidance";
+import type { CaseWork } from "@shared/moderation";
+import { RiskTimeline } from "./RiskTimeline";
+import { useObservationFields } from "./ObservationPanel";
 import { useState, useEffect } from 'react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -23,6 +28,25 @@ import { FileText, Trash2, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
 import { StampAvatar } from '@/components/ui/StampAvatar';
 
+type PostReportAction = 'dismiss' | 'delete_post' | 'review';
+const actions = {
+  dismiss: {
+    title: 'Dismiss report',
+    description: 'This will close the report without further action.',
+    success: 'Report dismissed',
+  },
+  delete_post: {
+    title: 'Delete post',
+    description: 'This will permanently delete the post and mark the report as reviewed. This action cannot be undone.',
+    success: 'Post deleted successfully',
+  },
+  review: {
+    title: 'Mark reviewed',
+    description: 'The post is already gone. Record your decision and close this report.',
+    success: 'Report marked as reviewed',
+  },
+};
+
 interface PostReport {
   id: string;
   reporterId: string;
@@ -30,42 +54,49 @@ interface PostReport {
   reasons: string[];
   customReason?: string;
   status: string;
+  work?: CaseWork;
   reportTimestamp: string;
   reporter: {
     username: string;
   };
   post: {
     id: string;
-    content: string;
-    createdAt: string;
+    content: string | null;
+    createdAt: string | null;
+    deleted: boolean;
     author: {
+      id: string | null;
       username: string;
       averageRating: number;
     };
   };
 }
 
-export default function PostReportsQueue() {
+export default function PostReportsQueue({ reportId, onResolved, onWorkChanged }: { reportId?: string; onResolved?: () => void; onWorkChanged?: () => void } = {}) {
   const [reports, setReports] = useState<PostReport[]>([]);
+  const workStale = useCaseWork("post",reports,setReports);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('pending');
   const [page, setPage] = useState(0);
   const [selectedReport, setSelectedReport] = useState<PostReport | null>(null);
-  const [actionType, setActionType] = useState<'dismiss' | 'delete_post' | null>(null);
+  const [actionType, setActionType] = useState<PostReportAction | null>(null);
   const [adminNotes, setAdminNotes] = useState('');
+  const comparison = useObservationFields(!!selectedReport?.post.content);
   const { toast } = useToast();
 
   const pageSize = 20;
 
   useEffect(() => {
     loadReports();
-  }, [statusFilter, page]);
+  }, [statusFilter, page, reportId]);
 
   async function loadReports() {
     try {
       setLoading(true);
+      setLoadFailed(false);
       const response = await fetch(
-        `/api/admin/post-reports?status=${statusFilter}&limit=${pageSize}&offset=${page * pageSize}`,
+        `/api/admin/post-reports?status=${statusFilter}&limit=${pageSize}&offset=${page * pageSize}${reportId ? "&id=" + encodeURIComponent(reportId) : ""}`,
         { credentials: 'include' }
       );
 
@@ -74,6 +105,7 @@ export default function PostReportsQueue() {
       const data = await response.json();
       setReports(data);
     } catch (error) {
+      setLoadFailed(true);
       console.error('Error loading post reports:', error);
       toast({
         title: 'Error',
@@ -85,27 +117,30 @@ export default function PostReportsQueue() {
     }
   }
 
-  async function handleAction(report: PostReport, action: 'dismiss' | 'delete_post') {
+  async function handleAction(report: PostReport, action: PostReportAction) {
     try {
       await apiRequest('PATCH', `/api/admin/post-reports/${report.id}/action`, {
         action,
         adminNotes: adminNotes || undefined,
+        ...(comparison.observation && {observation: comparison.observation}),
       });
 
       toast({
         title: 'Success',
-        description: action === 'dismiss' ? 'Report dismissed' : 'Post deleted successfully',
+        description: actions[action].success,
       });
 
+      comparison.reset();
       setSelectedReport(null);
       setActionType(null);
       setAdminNotes('');
-      loadReports();
+      if (onResolved) onResolved();
+      else loadReports();
     } catch (error) {
       console.error('Error performing action:', error);
       toast({
         title: 'Error',
-        description: 'Failed to perform action',
+        description: error instanceof Error && error.message.startsWith('409:') ? error.message.slice(5) : 'Failed to perform action',
         variant: 'destructive',
       });
     }
@@ -166,10 +201,15 @@ export default function PostReportsQueue() {
     </div>
   );
 
+  const decisionBlocked = !!selectedReport && !reports.some(row =>
+    row.id === selectedReport.id && row.status === "pending" && canDecide(row.work));
+  if (loadFailed) return <Button variant="outline" onClick={loadReports}>Retry loading reports</Button>;
+  if (reportId && !loading && !reports.length) return <p>This report is no longer pending.</p>;
+
   if (loading && reports.length === 0) {
     return (
       <div className="space-y-6">
-        <SectionHead />
+        {!reportId && <SectionHead />}
         <div className="rounded-xl border border-border bg-card px-6 py-12 text-center">
           <p className="font-mono text-sm uppercase tracking-cap text-muted-foreground">Loading reports…</p>
         </div>
@@ -179,7 +219,7 @@ export default function PostReportsQueue() {
 
   return (
     <div className="space-y-6">
-      <SectionHead />
+      {!reportId && <SectionHead />}
 
       {reports.length === 0 ? (
         <div className="rounded-xl border border-border bg-card px-6 py-12 text-center">
@@ -217,6 +257,7 @@ export default function PostReportsQueue() {
                         <StampAvatar seed={report.reporter.username} size="sm" className="!h-4 !w-4 !rounded text-[9px]" />
                         reported by {report.reporter.username} · {formatDate(report.reportTimestamp)}
                       </p>
+                      {report.post.author.id && <RiskTimeline userId={report.post.author.id} username={report.post.author.username} currentCase={report.id}/>}
                     </div>
                   </div>
                   <span className="inline-flex flex-none items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
@@ -225,11 +266,21 @@ export default function PostReportsQueue() {
                   </span>
                 </div>
 
+              {workStale && report.status === "pending" && <p role="status" className="text-sm text-warn-text">Ownership may be out of date. Refresh the case before acting.</p>}
+              {report.status === "closed" && <p role="status">This case is no longer pending.</p>}
+              {report.status === "pending" && <ReportGuidance report={report}/>}
+              <CaseControls kind="post" id={report.id} work={report.work}
+                refresh={() => {void loadReports(); onWorkChanged?.();}}
+                onChange={work => {
+                  setReports(rows=>rows.map(row=>row.id===report.id ? {...row,work} : row));
+                  onWorkChanged?.();
+                }} />
                 <div className="rounded-lg border border-border bg-background p-4">
                   <p className="mb-2 font-mono text-[10px] uppercase tracking-cap text-muted-foreground">Reported post content</p>
-                  <p className="text-foreground">{report.post.content}</p>
+                  {report.post.deleted && <p className="text-sm font-medium text-warn-text">Post deleted</p>}
+                  <p className="text-foreground">{report.post.content ?? "Evidence no longer available"}</p>
                   <p className="mt-2 font-mono text-[10px] uppercase tracking-cap text-muted-foreground">
-                    Posted {formatDate(report.post.createdAt)}
+                    {report.post.createdAt && `Posted ${formatDate(report.post.createdAt)}`}
                   </p>
                 </div>
 
@@ -253,7 +304,7 @@ export default function PostReportsQueue() {
                   )}
                 </div>
 
-                {report.status === 'pending' && (
+                {report.status === 'pending' && canDecide(report.work) && (
                   <div className="flex gap-2 pt-1">
                     <Button
                       variant="outline"
@@ -267,15 +318,15 @@ export default function PostReportsQueue() {
                       Dismiss Report
                     </Button>
                     <Button
-                      variant="destructive"
+                      variant={report.post.deleted ? 'default' : 'destructive'}
                       size="sm"
                       onClick={() => {
                         setSelectedReport(report);
-                        setActionType('delete_post');
+                        setActionType(report.post.deleted ? 'review' : 'delete_post');
                       }}
                     >
-                      <Trash2 className="w-4 h-4 mr-2" />
-                      Delete Post
+                      {!report.post.deleted && <Trash2 className="w-4 h-4 mr-2" />}
+                      {report.post.deleted ? actions.review.title : actions.delete_post.title}
                     </Button>
                   </div>
                 )}
@@ -283,7 +334,7 @@ export default function PostReportsQueue() {
             ))}
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          {!reportId && <div className="flex items-center justify-between pt-2">
             <Button
               variant="outline"
               disabled={page === 0}
@@ -303,26 +354,26 @@ export default function PostReportsQueue() {
               Next
               <ChevronRight className="w-4 h-4 ml-2" />
             </Button>
-          </div>
+          </div>}
         </>
       )}
 
       <AlertDialog open={!!selectedReport && !!actionType} onOpenChange={() => {
+        comparison.reset();
         setSelectedReport(null);
         setActionType(null);
         setAdminNotes('');
       }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {actionType === 'dismiss' ? 'Dismiss Report' : 'Delete Post'}
+              {actionType && actions[actionType].title}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {actionType === 'dismiss'
-                ? 'This will mark the report as dismissed. The post will remain visible.'
-                : 'This will permanently delete the post and mark the report as reviewed. This action cannot be undone.'}
+              {actionType && actions[actionType].description}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {comparison.fields}
           <div className="py-4">
             <label className="mb-2 block font-mono text-[10px] uppercase tracking-cap text-muted-foreground">
               Admin Notes (optional)
@@ -334,13 +385,15 @@ export default function PostReportsQueue() {
               rows={3}
             />
           </div>
+          {decisionBlocked && <p role="alert">The case status or reviewer changed. Cancel and check the case before acting.</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              disabled={decisionBlocked}
               onClick={() => selectedReport && actionType && handleAction(selectedReport, actionType)}
               className={actionType === 'delete_post' ? 'bg-destructive hover:bg-destructive' : ''}
             >
-              {actionType === 'dismiss' ? 'Dismiss' : 'Delete Post'}
+              {actionType && actions[actionType].title}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

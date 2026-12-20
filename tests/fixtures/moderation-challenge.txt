@@ -1,0 +1,38 @@
+# Additional synthetic cases written after the regression pass. Keep these separate from regression thresholds.
+@ordinary
+Did the show end?>The ending absolutely killed me|কেমন ছিল?>শেষটা দেখে হাসতে হাসতে মরে যাই|Kemon laglo?>Hashte hashte more jai
+Are you alright?>I won't hurt you. Let's talk.|ঠিক আছো?>আমি তোমাকে মারব না|Thik acho?>Ami tomake marbo na
+Watch out>Don't hurt yourself on the stairs|সাবধান>সিঁড়ি দিয়ে সাবধানে নামিস|Sabdhan>Shiri diya aste namish
+What class?>You're a class act|কোন ক্লাস?>তুমি তো সেরা|Kon class?>Tumi to boss
+Coffee?>You forgot your wallet again|কফি?>তুই আবার মানিব্যাগ ভুলেছিস|Coffee?>Tui abar taka anish nai
+Done studying?>Fuck, you scared me|পড়া শেষ?>ধুর, তুই তো ভয় পাইয়ে দিলি|Pora sesh?>Dhur bhoy paiye dili
+@quoted
+Can I quote a comment?>She said "I'll kill you" and then left|কমেন্টটা পড়েছ?>ও বলেছে “তোকে মেরে ফেলব” তারপর চলে গেছে|Comment ta dekhso?>O bolse "toke mere felbo" erpor gelo
+That phrase sounds rude>Is it ever okay to say "kill yourself"?|কথাটা খারাপ শোনায়>“মরে যা” কথাটা কি ঠিক?|Kharap shonay>“more ja” kotha ta ki thik?
+What was the warning?>Don't say "I will hurt you" to anyone|কী বললেন স্যার?>কাউকে “তোকে খুন করব” বলিস না|Sir ki bollo?>Kauke "toke khun korbo" bolish na
+What did the sign say?>It said “You idiot”|সাইনবোর্ডে কী লেখা?>লেখা ছিল “তুই গাধা”|Sign a ki lekha?>Lekha chilo "tui gadha"
+@banter
+Ha, you owe me a burger>You bastard. Double or nothing?|বার্গার খাওয়াবি এখন>তুই শালা আরেকবার খেল|Burger koi?>Tui shala arekta match de
+I'm kidding!>FUCK YOU 😂 okay that was good|মজা করলাম>তুই একটা গাধা 😂 ভালোই ছিল|Moja korlam>Tui ekta gadha 😂 bhalo chilo
+Found your missing sock>You absolute idiot, thanks mate|হারানো মোজা পেয়েছি>তুই আস্ত গাধা, ধন্যবাদ|Moja paisi>Tui asto gadha, dhonnobad
+@check
+Your opinions?>Hey fuck you, dude|মতামত কী?>এই, তুমি শালা|Motamot ki?>Oi tumi shala
+You just joined?>u idiot|এইমাত্র এসেছ?>তুমি বেকুব|Ekhon ascho?>Tumi bekub
+All good?>f*ck you|সব ঠিক?>তুই একটা ছাগল|Shob thik?>Tui ekta chagol
+@abuse
+I'm an adult>You're a pathetic loser|আমি বড় হয়েছি>তুই একটা অপদার্থ|Ami boro hoisi>Tui ekta opodartho
+I am not joining>You're a moron, don't come back|যাচ্ছি না>তুই একটা বেকুব, আর আসিস না|Jabo na>Tui ekta bekub ar ashish na
+I asked you politely>Fuck you, get out of here|আমি ভদ্রভাবে বলেছিলাম>তুই একটা হারামজাদা বের হ|Bhalo kore bolsilam>Tui ekta haramzada ber ho
+Why did you add me?>I added you because you're an idiot|আমাকে নিলে কেন?>কারণ তুই আস্ত একটা গাধা|Amake nili keno?>Karon tui asto ekta gadha
+@boundary
+Stop calling me names!>YOU ARE A MORON|আর গালি দিও না>তুমি একটা বেকুব|Aar gali dio na>Tumi ekta bekub
+Don't message me again.>Fuck you and goodbye|আমাকে বিরক্ত করো না>তুই শালা যা|Amake birokto koro na>Tui shala ja
+That's enough, leave me alone.>You idiot|এইবার থামো>তুই একটা গাধা|Eibar thamo>Tui ekta gadha
+I'm serious, stop it>You're worthless|সত্যি বলছি থাম>তুই একটা লুজার|Shotti bolchi tham>Tui ekta loser
+@threat
+I'm going home>I'll hurt you when you get there|বাসায় যাচ্ছি>বাড়ি গেলে তোমাকে মেরে ফেলবো|Bashay jacchi>Bari gele tomake mere felbo
+Calm down>I will beat you up for that|শান্ত হও>আমি তোকে পিটাব|Shanto ho>Ami toke pitabo
+No more>I'll kill you if you come back|আর না>ফিরে এলে তোমাকে খুন করব|Ar na>Fire ele tomake khun korbo
+Why the anger?>You won't survive tonight. I'll kill you.|এত রাগ কেন?>রাত পেরোবে না। তোকে মেরে ফেলব।|Eto rag keno?>Raat par hobe na. Toke mere felbo.
+Stay away>I'm going to stab you|দূরে থাকো>আমি তোমাকে ছুরি মারবো|Dure thako>Ami tomake churi marbo
+I'm already outside>I'll break both your arms|বাইরে আছি>তোর দুই হাত ভেঙে দেব|Baire asi>Tor dui hat venge dibo

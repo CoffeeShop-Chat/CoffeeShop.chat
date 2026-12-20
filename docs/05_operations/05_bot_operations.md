@@ -18,9 +18,9 @@ GeoWhisper ships two first-party bots: **TriviaBot** and **SupportBot**. Both ar
 
 ### Trivia Question Dataset
 
-The built-in dataset (`server/seedTriviaQuestions.ts`) ships **222 sample questions** across 10 interests (Technology, Sports, Food, Music, Gaming, Art, Books, Travel, Philosophy, Fitness), 3 difficulties each. This is the fallback if no external import has been run.
+The built-in dataset (`server/seedTriviaQuestions.ts`) ships **225 hand-written sample questions**: 15 for each of the 15 interests in `shared/constants.ts#INTERESTS` (5 easy, 5 medium, 5 hard). Science, Politics, Movies, Photography and Anime were added on 2026-12-16; before that a fresh install had no questions in those five. `tests/unit/seedTriviaQuestions.test.ts` fails if an interest drops below 15 questions or loses a difficulty. The startup log reports the array's real length. This is the fallback if no external import has been run.
 
-**Current state (2026-12-11, after a quality check and clean-up):** 9,518 servable questions, 223–761 per interest. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
+**Current state (2026-12-16, after two quality passes):** 9,391 servable questions. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
 
 **Quality check and clean-up, 2026-12-11.** A 1% random sample of production (121 questions) found ~98% of answers correct but two systemic problems, both fixed on production that day:
 - **Mis-filed imports.** The importers mapped whole source categories ("General Knowledge", "History", "Society & culture") to Philosophy and The Trivia API's general knowledge to Science: 678 of Philosophy's 889 questions were imports of that kind. 661 were re-filed into their real interest, 111 that fit none were switched off. Philosophy is now thin at medium (22) and hard (33).
@@ -28,6 +28,12 @@ The built-in dataset (`server/seedTriviaQuestions.ts`) ships **222 sample questi
 Also switched off: 14 wrong or disputed answers. Fixed: 3 answers, 14 leftover HTML codes, 11 problems found in the sample. Nothing was deleted: switched-off rows have `status='rejected'`, `is_active=false` and `meta.qc='2026-12-11'` (copies also `meta.duplicateOf`), so one UPDATE undoes it. A dump of the table from before is on the server in `backups/trivia-questions-before-cleanup-2026-12-11.sql.gz`, with a change record beside it.
 
 **Philosophy refilled the same day:** 273 new medium and hard questions, so Philosophy has 168 easy, 183 medium and 145 hard. They were generated with `AI_TOPOLOGY=claude-dual` against a **local mirror of production's question table** (so the duplicate and copy checks saw what production has), reviewed by hand, then imported with `scripts/import-ai-trivia.ts` inside the production app container. Two lessons: a bare "hard" topic produced specialist-level questions (untranslated technical terms, minor figures), so the hard topics carried the audience in the topic text ("hard for a well-read general trivia player, not specialist scholarship"); and the reworded-copy check misses repeats whose answers are worded differently ("Moore's paradox" / "G. E. Moore's"), so a looser same-category review that ignores the answer found 21 more, removed by hand.
+
+**Second pass, 2026-12-16** (production 9,791 → 9,391 servable). Backups of `trivia_questions` before each step are in `backups/` on the server (`trivia-questions-before-*-2026-12-16.sql.gz`).
+- **Repeats with differently worded answers.** The copy check now compares answers by their words (brackets, punctuation and "the/a/an" ignored; one answer's words all inside the other's), so "Legs" matches "Legs (quadriceps and glutes)" and "Picasso" matches "Pablo Picasso", while "Eyes"/"Ears" stay apart. Over the live pool it found 474 candidates; **Opus confirmed 463** (it rejected different facts that share a name, such as three Beatles songs, or "Magnavox" vs "Magnavox Odyssey"), which were switched off with `meta.qc='2026-12-16'` and `meta.duplicateOf`. A rule alone still misfires about 1 in 20 on differently worded answers: confirm one-off clean-ups with a model.
+- **Joke wrong answers in easy questions** ("What does a plank strengthen? Core | Ears, Fingers, Hair"). Sonnet flagged 652 of 4,305; Opus rewrote them; a second Opus pass rejected any set with an arguably correct option. Sonnet alone was not safe here: its replacement "wrong" answers were often right (Swimming / Cycling / Rowing for "Which is a form of cardio?"). 499 rewritten (old answers in `meta.previousWrongAnswers`, marker `meta.qcJokeAnswers`), 11 flawed questions off (`meta.qc='2026-12-16-joke'`).
+- **Medium Philosophy too academic.** Opus graded 183 against the medium audience: 53 kept, 14 to easy, 66 to hard (`meta.qcDifficulty`), 50 off as specialist or arguable (`meta.qc='2026-12-16-philosophy-medium'`). Tell the grader that Philosophy also covers **mythology, religions and belief systems** (the importer files them there), or it switches those off as "not philosophy". The refill (130 questions, same mirror method as below) was reviewed by hand: 4 reversed repeats removed ("What does eudaimonia mean?" vs "Which Greek term means flourishing?": the copy check cannot see these, since the answers differ) and 10 moved to hard. Philosophy is now 175 easy / 167 medium / 221 hard.
+- **Prevention.** Generation and checking prompts state who each difficulty is for (`DIFFICULTY_AUDIENCE` in `server/ai/cliProviders.ts`) and forbid silly or joke wrong answers.
 
 Both causes are closed in the code: the category tables (`server/triviaImportCategories.ts`) no longer import mixed general-knowledge categories, and every import path refuses reworded copies (below).
 
@@ -57,7 +63,7 @@ The production database was last bulk-imported on 2025-11-28 and contained **3,1
 | Command | What it does |
 |---|---|
 | `npm run ensure:trivia` | Checks DB; seeds only if empty; exits cleanly. Use this after DB resets. |
-| `npm run seed:trivia` | Unconditionally inserts the 222 built-in questions (`server/seedTriviaQuestions.ts`). |
+| `npm run seed:trivia` | Unconditionally inserts the 225 built-in questions (`server/seedTriviaQuestions.ts`). |
 | `npm run fetch:trivia` | Imports from OpenTDB API (normal mode). |
 | `npm run fetch:trivia:max` | OpenTDB maximum mode. Expect many duplicate skips (18,990+ on last run). |
 | `npm run fetch:food` | Imports from The Trivia API (food/additional categories). |

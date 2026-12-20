@@ -57,14 +57,15 @@ async function main() {
   if (cells.length === 0) { console.log("No thin cells — pool meets MIN_PER_CELL."); process.exit(0); }
   console.log(`Generating for ${cells.length} cell(s):`, cells.map(c => `${c.interest}/${c.difficulty}`).join(", "));
 
-  // Topology (env-selectable). Default "cross": both models author + cross-verify
-  // every candidate. "gen-validate": one model authors, the other is the sole
-  // validator — concentrates the heavy per-candidate verification on the
-  // validator to spare the generator's balance. AI_GENERATOR picks who authors.
-  const topologyEnv = (process.env.AI_TOPOLOGY || "cross").toLowerCase();
+  // Topology (env-selectable). Default "claude-dual": Claude only — one Claude
+  // model authors, another validates (the project runs on Claude alone since
+  // 2026-12-16). Opt-in Codex topologies: "cross" (both models author and
+  // cross-verify every candidate) and "gen-validate" (one authors, the other is
+  // the sole validator; AI_GENERATOR picks who authors).
+  const topologyEnv = (process.env.AI_TOPOLOGY || "claude-dual").toLowerCase();
   const claude = makeClaudeProvider();
-  const codex = makeCodexProvider();
-  let providers = [claude, codex];
+  const codex = topologyEnv === "claude-dual" ? null : makeCodexProvider();
+  let providers = codex ? [claude, codex] : [claude];
   let sourceLabel: string | undefined;
   // "claude-dual" is a single-vendor variant of gen-validate (Sonnet authors,
   // Opus validates) — it maps to the same gen-validate orchestration, so the
@@ -88,7 +89,7 @@ async function main() {
     providers = [gen, val];
     sourceLabel = "ai:opus-validated";
     console.log(`Topology: ${gen.name} generates → ${val.name} validates (source=${sourceLabel}, conc ${genConc}/${valConc})`);
-  } else if (batchTopology === "gen-validate") {
+  } else if (batchTopology === "gen-validate" && codex) {
     const generator = (process.env.AI_GENERATOR || "claude").toLowerCase();
     if (generator === "codex" || generator === "gpt") {
       providers = [codex, claude]; sourceLabel = "ai:claude-validated";

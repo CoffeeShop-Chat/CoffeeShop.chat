@@ -93,9 +93,12 @@ describe("creditDuelEarnings", () => {
     await answerN(duel.id, a.user.id, 5); // a: 5 attempts
     await answerN(duel.id, b.user.id, 3); // b: 3 attempts
     await storage.markParticipantAttested(duel.id, a.user.id);    // a attested, b NOT
+    await creditDuelEarnings(duel.id, a.user.id);
+    expect(await getBalance(a.user.id)).toBe(0);
+    await storage.markParticipantAttested(duel.id, b.user.id);
     await creditDuelEarnings(duel.id, a.user.id);                 // winner = a
     expect(await getBalance(a.user.id)).toBe(5*25 + 100);         // 225
-    expect(await getBalance(b.user.id)).toBe(0);
+    expect(await getBalance(b.user.id)).toBe(3*25);
   });
 
   it("credits 0 for a bot duel", async () => {
@@ -103,6 +106,7 @@ describe("creditDuelEarnings", () => {
     const duel = await playableDuel(a.user.id, bot.user.id, true);
     await answerN(duel.id, a.user.id, 1);
     await storage.markParticipantAttested(duel.id, a.user.id);
+    await storage.markParticipantAttested(duel.id, duel.opponentId!);
     await creditDuelEarnings(duel.id, a.user.id);
     expect(await getBalance(a.user.id)).toBe(0);
   });
@@ -112,6 +116,7 @@ describe("creditDuelEarnings", () => {
     const duel = await playableDuel(a.user.id, b.user.id);
     await answerN(duel.id, a.user.id, 2);
     await storage.markParticipantAttested(duel.id, a.user.id);
+    await storage.markParticipantAttested(duel.id, duel.opponentId!);
     await creditDuelEarnings(duel.id, a.user.id);
     await creditDuelEarnings(duel.id, a.user.id); // re-credit → no-op via ledger unique key
     expect(await getBalance(a.user.id)).toBe(2*25 + 100); // 150 once
@@ -123,6 +128,7 @@ describe("creditDuelEarnings", () => {
     const duel = await playableDuel(a.user.id, b.user.id);
     await answerN(duel.id, a.user.id, 5);
     await storage.markParticipantAttested(duel.id, a.user.id);
+    await storage.markParticipantAttested(duel.id, duel.opponentId!);
     await creditDuelEarnings(duel.id, a.user.id); // raw 225, only 100 room
     expect(await getBalance(a.user.id)).toBe(5000);
   });
@@ -207,6 +213,8 @@ describe("Play Integrity attested earning (route -> verifier)", () => {
     const a = await seedUser("pi_a"); const b = await seedUser("pi_b");
     const duel = await playableDuel(a.user.id, b.user.id);
     setAttestationVerifier(verifierBoundTo(attestationNonce(a.user.id, duel.id)));
+    await request(app).get(`/api/duels/${duel.id}/next`).set("Cookie", `sessionToken=${a.sessionToken}`)
+      .set("x-attestation-token", "any").set("x-attestation-platform", "android").expect(200);
     await submitWithAttestation(duel.id, a, duel.questionIds[0]);
     expect(await earnAttestedOf(duel.id, a.user.id)).toBe(true);
   });
@@ -215,7 +223,39 @@ describe("Play Integrity attested earning (route -> verifier)", () => {
     const a = await seedUser("pi_bad_a"); const b = await seedUser("pi_bad_b");
     const duel = await playableDuel(a.user.id, b.user.id);
     setAttestationVerifier(verifierBoundTo("WRONG_NONCE"));
+    await request(app).get(`/api/duels/${duel.id}/next`).set("Cookie", `sessionToken=${a.sessionToken}`)
+      .set("x-attestation-token", "any").set("x-attestation-platform", "android").expect(200);
     await submitWithAttestation(duel.id, a, duel.questionIds[0]);
     expect(await earnAttestedOf(duel.id, a.user.id)).toBe(false);
   });
+});
+
+it("verifies one single-use proof per player across a full ranked mobile match", async () => {
+  const a = await seedUser("rank_a"), b = await seedUser("rank_b");
+  const duel = await playableDuel(a.user.id, b.user.id);
+  const proofs = new Set<string>();
+  setAttestationVerifier({verify: async (_token, _platform, userId, nonce) => {
+    if (proofs.has(nonce) || nonce !== attestationNonce(userId, duel.id)) return false;
+    proofs.add(nonce);
+    return true;
+  }});
+  try {
+    for (const player of [a,b]) {
+      const headers = { Cookie: `sessionToken=${player.sessionToken}`, "x-attestation-token":"any", "x-attestation-platform":"android" };
+      const path = "/api/duels/"+duel.id;
+      const detail = await request(app).get(path+"/detail").set(headers).expect(200);
+      expect(detail.body.detail.playMode).toBe("choose");
+      for (const id of duel.questionIds) {
+        await request(app).get(path+"/next").set(headers).expect(200);
+        const answer = player === a ? (await storage.getTriviaQuestion(id))!.correctAnswer : "wrong";
+        await request(app).post(path+"/answer").set(headers).set("x-csrf-token",await csrf(player.sessionToken))
+          .send({questionId:id, selectedAnswer:answer}).expect(200);
+      }
+    }
+    expect((await storage.getOrCreateUserGameStats(a.user.id)).wins).toBe(1);
+    expect(await getBalance(a.user.id)).toBe(duel.questionIds.length*25 + 100);
+    expect(await getBalance(b.user.id)).toBe(duel.questionIds.length*25);
+  } finally {
+    setAttestationVerifier(new StubAttestationVerifier());
+  }
 });

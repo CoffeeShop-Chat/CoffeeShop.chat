@@ -1,3 +1,4 @@
+import { BanAppeal } from "./components/BanAppeal";
 import { Switch, Route, useLocation } from "wouter";
 import { useEffect } from "react";
 import { queryClient, setCsrfTokenGetter, setSessionExpiredHandler, setCsrfTokenRefresher } from "./lib/queryClient";
@@ -9,7 +10,6 @@ import { WebSocketProvider } from "@/contexts/WebSocketContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
-import { trackPageView } from "@/lib/analytics";
 import { enableWebPush } from "@/lib/webPush";
 import { getNotificationSettings } from "@/lib/notificationSound";
 import Home from "@/pages/home";
@@ -26,6 +26,7 @@ import MagicLink from "@/pages/magicLink";
 import PasswordReset from "@/pages/passwordReset";
 import Friends from "@/pages/friends";
 import NotFound from "@/pages/not-found";
+import { AgeVerification } from "./components/AgeVerification";
 import { adminPanelBase } from "@/lib/adminPanelPath";
 
 // Duels now lives as a tab inside the app (Home #duels). Redirect any direct
@@ -74,15 +75,25 @@ function Router() {
   // Set only on the page the server serves at the admin panel's address; null
   // everywhere else, where the admin routes below do not exist.
   const adminBase = adminPanelBase();
+  const { underReview, banned, logout } = useUser();
 
-  // Track page views on route changes
-  useEffect(() => {
-    trackPageView({
-      page_path: location,
-      page_location: window.location.href,
-      page_title: document.title,
-    });
-  }, [location]);
+  if ((underReview || banned) && !adminBase && !["/privacy", "/terms", "/child-safety", "/about"].includes(location)) {
+    return <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-5 px-6">
+      {banned ? <BanAppeal /> : <>
+      <h1 className="font-display text-3xl">Account under review</h1>
+      <p>Access is paused while a moderator reviews a safety concern. No permanent decision has been made.</p>
+      <AgeVerification />
+      <p>If you think this was a mistake, contact <a className="underline" href="mailto:safety@coffeeshop.chat">safety@coffeeshop.chat</a>.</p>
+      </>}
+      <div className="flex gap-4">
+        <button className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={() => window.location.reload()}>Check status</button>
+        <button className="underline" onClick={() => {
+          if (window.confirm("Signing out may permanently lose access to an unlinked account. Sign out?")) logout();
+        }}>Sign out</button>
+      </div>
+      <a href="/privacy" className="underline">Privacy and data requests</a>
+    </main>;
+  }
 
   return (
     <Switch>

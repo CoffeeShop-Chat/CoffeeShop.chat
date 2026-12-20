@@ -38,7 +38,7 @@ This roadmap is derived from `ACTION_PLAN.md` (generated 2025-11-25, quality sco
 
 ## Content Moderation
 
-Supports the "open to all ages, 18+-by-ToS + moderation" launch posture. See [Content Moderation](../08_security/05_content_moderation.md) and [Moderation Workflow](../07_business_process/01_moderation_workflow.md).
+The service is for adults (18+) only. Signup requires self-attestation. Clear current age disclosures below 18 pause account access pending review. See [Content Moderation](../08_security/05_content_moderation.md) and [Moderation Workflow](../07_business_process/01_moderation_workflow.md).
 
 ### Layer 1 — Human-Review Loop ("Plan A", Done — shipped 2026-07-04, PR #68)
 
@@ -50,15 +50,29 @@ Supports the "open to all ages, 18+-by-ToS + moderation" launch posture. See [Co
 | Admin evidence viewer + 4-action queue | Done | `GET /api/admin/reports/:id/evidence` (audit-logged) + inline transcript viewer; `PATCH /api/admin/reports/:id/action` accepts `dismiss`/`warn_user`/`restrict_user`/`ban_user` |
 | Self-healing schema migration | Done | `server/migrations/addModerationSchema.ts` provisions the tables/column at startup where `db:push` can't apply cleanly on a populated DB |
 
-### Layer 2 — Proactive ML Scanning ("Plan B", Planned)
+### Context and moderator tools (implemented locally, 2026-12-20)
 
-Designed in `docs/superpowers/specs/2026-07-04-text-moderation-pipeline-design.md`; not implemented.
+- Phase 2 adds reply-only inboxes and private chat check-ins on web and mobile.
+- The unified queue ranks pending user, post and automatic reports. Moderators can open the oldest case directly. Super admins can pause individual features.
+- English, Bengali and Banglish rules cover a limited set of directed phrases and threats. Urgent alerts and the daily summary require a staff email address.
+- [Optional observation](../06_analytics/03_moderation_observation.md) compares labels on closed cases with a local model. It is disabled by default. A synthetic local trial found false alarms and missed age disclosures. The [offline review forms](../06_analytics/04_independent_moderation_review.md) are ready for independent human judgments.
+- AI summaries of existing evidence require a separately configured local model. The separate local age and child-safety checks can pause account access. A permanent ban requires a moderator.
+- [Phase 17](../06_analytics/06_bangla_evaluation.md#phase-17--conversation-context) tests changes in consent, sarcasm, short age replies and quoted speech offline. Independent human review of the blind cases is still pending.
+
+See [the moderation workflow](../07_business_process/01_moderation_workflow.md) for operating limits.
+
+### Layer 2 — Proactive moderation
+
+The earlier provider-based plan remains unimplemented. The [local DM pilot](../06_analytics/05_moderation_pilot.md) samples saved messages under explicit approval.
 
 | Item | Status | Notes |
 |------|--------|-------|
+| [Bengali and Banglish evaluation](../06_analytics/06_bangla_evaluation.md) | Offline trials | Spelling checks, multilingual conversations, independent review packets and paired model comparisons. Human validation pending. |
+| Context review pilot | Implemented locally, off by default | Limited text DM sampling, human decisions, random checks and versioned feedback. |
 | Content scanning seam (`moderationFlags`) | Planned | Async scan of message/post content; severity thresholds; per the "automation may only ever `restrict`" invariant (needs a runtime guard) |
-| Auto-restrict on high-severity flags | Planned | Time-boxed, reversible; never auto-warn or auto-ban |
-| Moderation queue tab + daily digest email | Planned | Admin surface for flagged content; the ToS/Privacy disclosure that automated systems may scan content is already in place ahead of this work |
+| Age and child-safety holds | Implemented locally | Deterministic rules and moderator resolution. No automated permanent bans. |
+| Moderation queue and daily digest | Implemented | Uses the existing report tables. Email is opt-in. |
+| Moderation accuracy and incident rehearsal | Tested locally | [Results and limitations](../08_security/06_moderation_readiness.md) include multilingual cases, carrier traffic, feature pauses and age-context gaps. Live mail delivery still needs verification. |
 
 ---
 
@@ -151,8 +165,11 @@ The following items are mentioned in project documentation or inferred from open
 | 1% QC of production + clean-up | Done | 12,053 → 9,518 servable: 661 imports re-filed, 111 misfits and 14 wrong answers off, 2,411 reworded copies off. See `docs/05_operations/05_bot_operations.md` |
 | Stop the causes | Done | Reworded-copy check on every import path; importer category tables fixed; complete HTML decoder |
 | Refill Philosophy medium/hard | Done (2026-12-11) | 273 new questions (Sonnet writes, Opus checks), generated against a local mirror of production and reviewed by hand: 21 repeats and a first, too specialist hard batch removed. Philosophy now 168 / 183 / 145 |
-| Rewrite easy questions with joke wrong answers | Planned | e.g. "Arms / Feet / Neck / Ears" |
-| `trivia_questions.last_served_at` | Not used | Defined and indexed, but no code writes it |
+| Rewrite easy questions with joke wrong answers | Done (2026-12-16) | 652 of 4,305 easy questions flagged (Sonnet), rewritten (Opus) and checked (a second Opus pass): 499 rewritten, 33 already repeats, 11 flawed questions off. Old answers kept in `meta.previousWrongAnswers` |
+| Repeats with differently worded answers | Done (2026-12-16) | Copy check now matches answers by words ("Legs" = "Legs (quadriceps and glutes)"); 463 repeats confirmed by Opus and switched off (`meta.qc='2026-12-16'`) |
+| Medium Philosophy too academic | Done (2026-12-16) | 183 screened by Opus: 53 kept, 14 to easy, 66 to hard, 50 off; 130 new questions written with the audience guidance (114 medium + 10 hard live, 6 pending). Philosophy now 175 / 167 / 221. Prompts now state each difficulty's audience (`DIFFICULTY_AUDIENCE`) |
+| `trivia_questions.last_served_at` | Done (2026-12-16) | Stamped by `storage.recordQuestionSeen` whenever a TriviaBot round or a duel serves the question |
+| Claude only for AI trivia | Done (2026-12-16) | `claude-dual` is the default topology in the generator and every fill script; triage uses two Claude models. Codex topologies stay opt-in |
 
 ## Trivia Badges
 
@@ -181,7 +198,7 @@ Per-category titles (e.g. "Tech Genius") earned by skill + regular play in human
 | Server error tracking (Sentry) | Done | Env-gated by `SENTRY_DSN`; captures server-side errors |
 | Health-check endpoint | Done | `GET /api/health` exposes liveness |
 | Off-machine database backups | Done | pg17 `pg_dump` → OneDrive on a daily launchd schedule, with a tested restore |
-| Configurable sign-up rate limit | Done | `SIGNUP_LIMIT_PER_HOUR` (default 5 attempts per hour per IP, unchanged for coffeeshop.chat) lets a server whose members share one address — a venue's Wi-Fi — raise the limit; an unreadable value keeps the default and the startup log says so. See [Security Baseline](../08_security/01_security_baseline.md) §2 |
+| Configurable sign-up rate limit | Done | Five attempts per signup cookie per hour and a separate shared IP ceiling of 50 by default (`SIGNUP_LIMIT_PER_HOUR`). See [Security Baseline](../08_security/01_security_baseline.md) §2 |
 | Encrypted production backups | Done | `deploy/backup.sh` encrypts each nightly dump with `age` to `BACKUP_AGE_RECIPIENT` before it touches the disk or OneDrive; the private key stays off the server; the script refuses to write a readable dump unless `BACKUP_ALLOW_PLAINTEXT=yes` |
 | Admin panel address as a server setting | Done | `ADMIN_PANEL_PATH` (default `/admin`); no admin address in the client bundle, `robots.txt` or the repository |
 | Client and mobile error tracking | Planned | Sentry is server-side only; browser and React Native error capture not yet wired up |
@@ -348,6 +365,20 @@ Shipped 2026-06-03 as a web-only purchase flow, never configured in production (
 | Gift Pro | **Deferred (gated)** | Gift a **Pro entitlement**, never Beans (Beans stay non-transferable — removes the direct cash-out/laundering channel). Prerequisite **Friends — Done**. **Remaining gate:** earning proven in production (needs on-device Play Integrity / App Attest verification; Beans are earn-only since 2026-11-29) so the farm-then-gift / multi-account abuse model can be observed before building. Re-evaluate then. (User decision 2026-06-05: keep deferred.) |
 
 ---
+
+### Surge quick wins before open sign-up (2026-12-16)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| DB pool + timeouts | Done | `DB_POOL_MAX` (30), 5 s connection wait, `DB_STATEMENT_TIMEOUT_MS` (5 s in production). |
+| Postgres tuning + Docker log caps | Done | `docker-compose.prod.yml`: `shared_buffers=2GB` etc. for the 8 GB box; json-file logs 5 × 20 MB per service. |
+| Discovery cap | Done | At most 500 most-recently-active candidates per request; GPS pre-filtered by a lat/lng box. |
+| `last_active` write throttle | Done | At most one write per user per minute. |
+| Indexes | Done | Geography GiST (startup migration, key `8472013007`), `messages(receiver, sender, created_at)`, `anonymous_sessions(expires_at)` and `(user_id)`. |
+| Mark-as-read | Done | Updates unread rows only. |
+| Restart behaviour | Done | Unhandled rejections are logged, not fatal; WebSockets closed on SIGTERM; web reconnect spread over 1–5 s, ±50% jitter. |
+
+Follow-ups (not done): load test (k6), conversation-list query rewrite (`getConversations` loads every message), paging for `getConversation`, avatar proxy cache + rate limit, caching the parsed `index.html`, Redis-backed state for more than one app process.
 
 ## Related Documentation
 

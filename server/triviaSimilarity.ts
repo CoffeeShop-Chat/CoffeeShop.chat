@@ -5,9 +5,9 @@
  * production QC of 2026-12-11 found 2,411 such copies (23 Picasso questions
  * were three facts).
  *
- * Two questions are copies when they are in the same interest, have the same
- * correct answer (case and outer spaces ignored), and their wording is close by
- * TF-IDF cosine. Rare words ('Guernica', 'rigatoni') weigh far more than common
+ * Two questions are copies when they are in the same interest, have matching
+ * correct answers (see `answersMatch`), and their wording is close by TF-IDF
+ * cosine. Rare words ('Guernica', 'rigatoni') weigh far more than common
  * ones, so "What type of pasta is rigatoni?" and "...cannelloni?" stay apart.
  * The threshold is the one used and hand-checked in that clean-up (0.6 merged
  * different facts, such as two different World Cups won and hosted by Brazil).
@@ -41,7 +41,29 @@ function tokens(text: string): string[] {
     .filter((w) => w.length > 1 && !STOP.has(w));
 }
 
-const groupKey = (q: SimilarityQuestion) => `${q.interest}\u0000${q.correctAnswer.trim().toLowerCase()}`;
+/**
+ * The words of an answer, ignoring case, text in brackets, punctuation and
+ * "the/a/an": "Legs (quadriceps and glutes)" → {legs}, "The Beatles" → {beatles}.
+ */
+export function answerWords(answer: string): Set<string> {
+  const plain = answer.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  return new Set((plain.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !ANSWER_FILLER.has(w)));
+}
+const ANSWER_FILLER = new Set(['the', 'a', 'an']);
+
+/**
+ * Two answers name the same thing when one's words are all in the other's:
+ * "Picasso" and "Pablo Picasso", "Peach" and "Princess Peach". Exact-answer
+ * matching missed these (the QC of 2026-12-11 left four squat questions with
+ * "Legs", "Legs (quadriceps and glutes)" and so on). Different answers such as
+ * "Eyes" and "Ears", or "Pablo Picasso" and "Pablo Neruda", never match.
+ */
+export function answersMatch(a: Set<string>, b: Set<string>): boolean {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  if (small.size === 0) return false;
+  for (const w of small) if (!large.has(w)) return false;
+  return true;
+}
 
 export interface SimilarityIndex {
   /** The existing question this one is a reworded copy of, or null. */
@@ -50,11 +72,20 @@ export interface SimilarityIndex {
   add(question: SimilarityQuestion): void;
 }
 
-export function createSimilarityIndex(pool: SimilarityQuestion[], threshold = REWORDED_COPY_THRESHOLD): SimilarityIndex {
-  // Word rarity is measured once, over the pool the index starts from.
+/**
+ * `rarityFrom` is the set word rarity is measured over (default: `pool`). A
+ * clean-up that walks a whole table oldest-first starts from an empty pool but
+ * measures rarity over the whole table, as an import into that table would.
+ */
+export function createSimilarityIndex(
+  pool: SimilarityQuestion[],
+  threshold = REWORDED_COPY_THRESHOLD,
+  rarityFrom: SimilarityQuestion[] = pool,
+): SimilarityIndex {
+  // Word rarity is measured once.
   const df = new Map<string, number>();
-  for (const q of pool) for (const w of new Set(tokens(q.question))) df.set(w, (df.get(w) ?? 0) + 1);
-  const n = Math.max(pool.length, 1);
+  for (const q of rarityFrom) for (const w of new Set(tokens(q.question))) df.set(w, (df.get(w) ?? 0) + 1);
+  const n = Math.max(rarityFrom.length, 1);
   const idf = (w: string) => Math.log(n / (1 + (df.get(w) ?? 0))) + 1;
 
   const vector = (text: string): Map<string, number> => {
@@ -77,21 +108,26 @@ export function createSimilarityIndex(pool: SimilarityQuestion[], threshold = RE
     return s;
   };
 
-  const groups = new Map<string, Array<{ q: SimilarityQuestion; v: Map<string, number> }>>();
+  // Grouped by interest; answers are compared inside the group.
+  const groups = new Map<string, Array<{ q: SimilarityQuestion; v: Map<string, number>; answer: Set<string> }>>();
   const add = (q: SimilarityQuestion) => {
-    const key = groupKey(q);
-    const list = groups.get(key) ?? [];
-    list.push({ q, v: vector(q.question) });
-    groups.set(key, list);
+    const list = groups.get(q.interest) ?? [];
+    list.push({ q, v: vector(q.question), answer: answerWords(q.correctAnswer) });
+    groups.set(q.interest, list);
   };
   pool.forEach(add);
 
   return {
     findCopy(candidate) {
-      const list = groups.get(groupKey(candidate));
+      const list = groups.get(candidate.interest);
       if (!list) return null;
-      const v = vector(candidate.question);
-      for (const item of list) if (cosine(v, item.v) >= threshold) return item.q;
+      const answer = answerWords(candidate.correctAnswer);
+      let v: Map<string, number> | null = null;
+      for (const item of list) {
+        if (!answersMatch(answer, item.answer)) continue;
+        v ??= vector(candidate.question);
+        if (cosine(v, item.v) >= threshold) return item.q;
+      }
       return null;
     },
     add,

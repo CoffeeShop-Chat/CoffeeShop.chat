@@ -6,10 +6,40 @@
 #   - Caddy terminates TLS in front of the app (auto Let's Encrypt)
 #   - restart: unless-stopped on long-lived services
 #   - only Caddy publishes host ports (80/443); app/db stay on the internal network
+#   - every service's Docker log is capped (json-file, 5 × 20 MB) so logs
+#     cannot fill the disk
+#   - Postgres is sized for the 8 GB box instead of the image defaults
+
+# Shared log cap: without it Docker's json-file logs grow until the disk is full.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   db:
     image: postgis/postgis:16-3.4
     restart: unless-stopped
+    logging: *default-logging
+    # Sized for a 4 vCPU / 8 GB box shared with the app (the image defaults —
+    # shared_buffers 128 MB, work_mem 4 MB — leave most of the RAM unused).
+    # On a different box, scale shared_buffers to ~25% of RAM and
+    # effective_cache_size to ~60%. shm_size must exceed what parallel
+    # queries use (Docker's default /dev/shm is only 64 MB).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=5GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_connections=100
+    shm_size: 1g
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -34,8 +64,12 @@ services:
     # which EOFs and exits 1 in this no-TTY container. --force auto-applies.
     command: ["sh", "-c", "npm run db:push -- --force && npm run ensure:trivia"]
     env_file: .env.production
+    logging: *default-logging
     environment:
       TZ: UTC   # keep the migrate process in the same UTC frame as app + db
+      # One-shot jobs may run long statements; the app's 5 s limit is for
+      # request traffic only (server/dbPoolConfig.ts).
+      DB_STATEMENT_TIMEOUT_MS: "0"
     depends_on:
       db:
         condition: service_healthy
@@ -43,12 +77,9 @@ services:
   app:
     build:
       context: .
-      args:
-        # Baked into the client bundle at build time. Sourced from .env.production
-        # via compose interpolation; empty → analytics off. (audit F-M08)
-        VITE_GA4_MEASUREMENT_ID: ${VITE_GA4_MEASUREMENT_ID:-}
     restart: unless-stopped
     env_file: .env.production
+    logging: *default-logging
     environment:
       # Deterministic UTC process frame so node-postgres reads/writes naive
       # `timestamp` columns unambiguously (see db service note). Neutralizes the
@@ -65,11 +96,29 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - type: bind
+        source: ./deploy/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/traffic
+        target: /srv/traffic
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./client/public/waiting.html
+        target: /srv/pages/waiting.html
+        read_only: true
+        bind:
+          create_host_path: false
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

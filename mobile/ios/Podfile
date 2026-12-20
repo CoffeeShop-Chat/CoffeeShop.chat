@@ -1,3 +1,5 @@
+require_relative "location_source"
+
 # Resolve scripts with node to allow for hoisting
 def node_require(script)
   require Pod::Executable.execute_command('node', ['-p',
@@ -42,6 +44,7 @@ target 'CoffeeShopMobile' do
   pod 'GoogleUtilities', :modular_headers => true
 
   post_install do |installer|
+    add_location_source(installer)
     react_native_post_install(
       installer,
       config[:reactNativePath],

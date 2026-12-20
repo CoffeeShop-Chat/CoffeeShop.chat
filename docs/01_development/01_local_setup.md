@@ -6,8 +6,8 @@ This guide walks you through getting GeoWhisper running on your local machine. T
 
 | Tool | Minimum version |
 |------|----------------|
-| Node.js | 20 |
-| npm | bundled with Node 20 |
+| Node.js | 24 |
+| npm | 11 or newer (`engines` in `package.json`) — `npm install -g npm@11`. The npm 10 bundled with Node 20/22 cannot read `package-lock.json` (`npm ci` fails with "Missing: bufferutil@4.2.0 from lock file") |
 | PostgreSQL | 14+ (local) **or** a [Neon](https://neon.tech) database URL |
 
 > The server auto-detects Neon URLs and switches to the `@neondatabase/serverless` WebSocket driver; all other connection strings use the standard `pg` driver. See `server/db.ts`.

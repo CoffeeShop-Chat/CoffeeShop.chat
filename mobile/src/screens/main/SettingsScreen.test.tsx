@@ -3,6 +3,9 @@ import renderer, {act} from 'react-test-renderer';
 import {PaperProvider} from 'react-native-paper';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
 
+const mockPrivacy = {allowNewDms: true};
+const mockUpdate = jest.fn();
+const mockPut = jest.fn();
 const mockNavigation = {navigate: jest.fn(), goBack: jest.fn(), setParams: jest.fn()};
 let mockServer = 'https://coffeeshop.chat';
 let mockNotifications: Record<string, unknown>;
@@ -24,12 +27,12 @@ jest.mock('@contexts/ServerContext', () => ({
   useServer: () => ({server: mockServer, isDefault: true, switchServer: jest.fn()}),
 }));
 jest.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({data: undefined}),
-  useQueryClient: () => ({invalidateQueries: jest.fn()}),
+  useQuery: ({queryKey}: {queryKey: string[]}) => ({data: queryKey[0] === 'dmPrivacy' ? mockPrivacy : undefined}),
+  useQueryClient: () => ({invalidateQueries: jest.fn(), setQueryData: mockUpdate}),
 }));
 jest.mock('@services/apiClient', () => ({
   __esModule: true,
-  default: {get: jest.fn(), post: jest.fn(), delete: jest.fn(), clearSession: jest.fn()},
+  default: {put: (...args: unknown[]) => mockPut(...args), get: jest.fn(), post: jest.fn(), delete: jest.fn(), clearSession: jest.fn()},
 }));
 
 import {SettingsScreen} from './SettingsScreen';
@@ -101,4 +104,14 @@ describe('SettingsScreen — push on this server', () => {
     expect(text(tree)).toContain('Push notifications are not available on this server');
     expect(option(tree, 'Push Notifications').props.type).toBeUndefined();
   });
+});
+
+it('saves direct message privacy against the current server and user', async () => {
+  const tree = await mount();
+  const control = option(tree, 'Allow new direct messages');
+  expect(control.props.switchValue).toBe(true);
+  mockPut.mockResolvedValueOnce({allowNewDms: false});
+  await act(async () => control.props.onSwitchChange(false));
+  expect(mockPut).toHaveBeenCalledWith('/api/users/me/dm-privacy', {allowNewDms: false});
+  expect(mockUpdate).toHaveBeenCalledWith(['dmPrivacy', mockServer, 'u1'], {allowNewDms: false});
 });

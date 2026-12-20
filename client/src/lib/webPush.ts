@@ -10,7 +10,16 @@ const SW_PATH = "/firebase-messaging-sw.js";
 let registeredToken: string | null = null;
 
 function env(): Record<string, string | undefined> {
-  return import.meta.env as unknown as Record<string, string | undefined>;
+  // Reading import.meta.env as a whole embeds unrelated build variables.
+  return {
+    VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
+    VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+    VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
+    VITE_FIREBASE_VAPID_KEY: import.meta.env.VITE_FIREBASE_VAPID_KEY,
+  };
 }
 
 /** Feature flag: all required VITE_FIREBASE_* vars present at build time. */

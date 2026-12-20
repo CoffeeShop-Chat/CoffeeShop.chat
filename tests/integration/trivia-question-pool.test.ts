@@ -43,6 +43,23 @@ describe("user_question_history", () => {
     const seen = await storage.getSeenQuestionIds(u.id);
     expect(seen).toContain(q!.id);
   });
+
+  it("stamps the question's last_served_at each time it is served", async () => {
+    const u = await createAuthedUser();
+    const q = await storage.createTriviaQuestion({
+      interest: "Science", difficulty: "easy", question: "Boiling point of water at sea level in Celsius?",
+      correctAnswer: "100", wrongAnswers: ["90","80","120"], isActive: true,
+    } as any);
+    expect(q!.lastServedAt).toBeNull();
+    const before = Date.now();
+    await storage.recordQuestionSeen(u.id, q!.id);
+    const first = (await storage.getTriviaQuestion(q!.id))!.lastServedAt!;
+    expect(first.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    await new Promise(r => setTimeout(r, 20));
+    await storage.recordQuestionSeen(u.id, q!.id);
+    const second = (await storage.getTriviaQuestion(q!.id))!.lastServedAt!;
+    expect(second.getTime()).toBeGreaterThan(first.getTime());
+  });
 });
 
 describe("getRandomQuestion no-repeat + servability", () => {

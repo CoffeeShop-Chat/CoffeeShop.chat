@@ -1,6 +1,9 @@
 services:
   db:
-    image: postgres:16-alpine
+    # PostGIS, same image as docker-compose.prod.yml: the location feed uses
+    # ST_DWithin/::geography. This image creates the `postgis` extension in
+    # POSTGRES_DB on first init (fresh volume only).
+    image: postgis/postgis:16-3.4
     environment:
       POSTGRES_USER: geowhisper
       POSTGRES_PASSWORD: geowhisper
@@ -31,7 +34,8 @@ services:
       DATABASE_URL: postgresql://geowhisper:geowhisper@db:5432/geowhisper
       NODE_ENV: production
       PORT: "5000"
-      ALLOWED_ORIGINS: http://localhost:5000
+      # Browser-visible origins: the published host port (5050) and the container port.
+      ALLOWED_ORIGINS: http://localhost:5050,http://localhost:5000
       # No TLS terminator in front of the local container, so disable the
       # production HTTPS redirect (legitimate use of this flag).
       DISABLE_HTTPS_REDIRECT: "true"

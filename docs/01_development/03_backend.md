@@ -69,7 +69,7 @@ Registered via `registerAdminRoutes(app, authenticateSession)` at the end of `ro
 
 Admin route groups:
 - **Authentication** — `POST /api/admin/auth/login`, logout, password change, password reset (token-based).
-- **Report management** — list user reports, take action (dismiss / ban user).
+- **Report management** — review captured evidence and resolve cases. Closing an eligible report with an optional assessment can enqueue a comparison.
 - **User management** — list all users with ban status, ban/unban, hard-delete user.
 - **Content moderation** — list all posts, delete any post.
 - **Post report management** — list post reports, take action (dismiss / delete post).
@@ -78,9 +78,15 @@ Admin route groups:
 
 ---
 
+### Local model observation
+
+`server/moderationObservation.ts` handles optional comparisons outside the request that closes a case. The worker reads captured evidence and writes only to `moderation_observations`. `server/moderationRoutes.ts` serves status and super admin aggregates. See [configuration, worker behavior and retention](../06_analytics/03_moderation_observation.md).
+
+[Background DM sampling](../06_analytics/05_moderation_pilot.md) is a separate pilot. `server/moderationPilot.ts` manages release approval, sampling, inference and review limits. `server/pilotResolution.ts` handles blind human decisions in a transaction. The dedicated tables contain job references and structured feedback. Evidence stays in the existing report store.
+
 ## Data-access layer (`server/storage.ts`)
 
-All database reads and writes are channelled through a single `DatabaseStorage` class exported as the `storage` singleton. No route handler calls Drizzle ORM directly; all SQL lives in `storage.ts`.
+The main data-access class is `DatabaseStorage`, exported as the `storage` singleton. Specialized modules also use Drizzle and SQL directly, including the moderation queue, safety review and observation worker.
 
 The class covers every domain entity defined in `shared/schema.ts`:
 
@@ -130,7 +136,7 @@ Initialises the Firebase Admin SDK on first import (supports both service-accoun
 
 ### `server/security.ts`
 
-Exports all rate limiters (`apiLimiter`, `createUserLimiter`, `messageLimiter`, `postLimiter`, `reportLimiter`, `ratingLimiter`, `passwordResetLimiter`, `linkEmailLimiter`, `magicLinkLimiter`, `loginLimiter`; `createUserLimiter`'s maximum comes from `signupLimitPerHour()` / `SIGNUP_LIMIT_PER_HOUR`, default 5), `csrfProtection` middleware, `generateCsrfToken`, `checkWebSocketRateLimit`, input sanitizers (`sanitizeUsername`, `sanitizeText`), validators (`validateUsername`, `validateTextLength`, `validateCoordinates`), and `checkIfBanned`.
+Exports the HTTP rate limiters, CSRF middleware, WebSocket rate checks, sanitizers and validators. [Security baseline §2](../08_security/01_security_baseline.md) lists signup, per-account, email and shared network limits.
 
 ### `server/logger.ts`
 

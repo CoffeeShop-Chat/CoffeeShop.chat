@@ -18,6 +18,7 @@ import {Eyebrow} from '@components/ui/Eyebrow';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
+import {UserReportDialog} from '@components/UserReportDialog';
 import {UserCard} from '@components/UserCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
 import {duelApi} from '@services/duelApi';
@@ -40,6 +41,7 @@ export function ActiveUsersScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
+  const [reportOpen, setReportOpen] = useState(false);
 
   // State
   const [selectedUser, setSelectedUser] = useState<UserWithInterests | null>(
@@ -107,24 +109,6 @@ export function ActiveUsersScreen() {
     },
     onError: (err: any) => {
       Alert.alert('Error', err.message || 'Failed to ignore user');
-    },
-  });
-
-  const reportMutation = useMutation({
-    mutationFn: async ({
-      userId,
-      reason,
-    }: {
-      userId: string;
-      reason: string;
-    }) => {
-      return await apiClient.post(`/api/users/${userId}/report`, {reason});
-    },
-    onSuccess: () => {
-      Alert.alert('Success', 'User has been reported');
-    },
-    onError: (err: any) => {
-      Alert.alert('Error', err.message || 'Failed to report user');
     },
   });
 
@@ -214,28 +198,7 @@ export function ActiveUsersScreen() {
       action: 'report',
     });
     setActionsMenuVisible(false);
-    // Show report reason dialog
-    Alert.prompt(
-      'Report User',
-      `Why are you reporting ${selectedUser.username}?`,
-      [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Submit',
-          onPress: (reason?: string) => {
-            if (reason && reason.trim()) {
-              trackUserReported(selectedUser.id);
-              reportMutation.mutate({
-                userId: selectedUser.id,
-                reason: reason.trim(),
-              });
-            }
-          },
-        },
-      ],
-      'plain-text',
-      '',
-    );
+    setReportOpen(true);
   };
 
   const handleIgnore = () => {
@@ -384,6 +347,16 @@ export function ActiveUsersScreen() {
         </View>
       )}
 
+      {reportOpen && selectedUser && (
+        <UserReportDialog
+          key={selectedUser.id}
+          userId={selectedUser.id}
+          username={selectedUser.username}
+          context="profile"
+          onDismiss={() => setReportOpen(false)}
+          onSubmitted={() => trackUserReported(selectedUser.id)}
+        />
+      )}
       {/* User Actions Menu */}
       {selectedUser && (
         <UserActionsMenu

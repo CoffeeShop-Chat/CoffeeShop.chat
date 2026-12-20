@@ -22,7 +22,7 @@ export default function Terms() {
   }, []);
 
   return (
-    <MktPage eyebrow="legal · /terms" title="Terms of service" updated="Last updated · 13 June 2026">
+    <MktPage eyebrow="legal · /terms" title="Terms of service" updated="Effective · 31 December 2026">
       {isLoading ? (
         <div className="flex items-center gap-3 text-muted-foreground">
           <Loader2 className="h-5 w-5 animate-spin text-primary" />

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { computeAnswerPoints, computeAnswerBreakdown } from "../../server/duelScoring";
-import { DUEL_BASE_POINTS, DUEL_SPEED_BONUS, DUEL_QUESTION_TIMER_MS } from "../../server/duelConfig";
+import { DUEL_BASE_POINTS, DUEL_SPEED_BONUS, DUEL_FULL_BONUS_MS, DUEL_QUESTION_TIMER_MS } from "../../server/duelConfig";
 
 describe("computeAnswerPoints", () => {
   it("awards zero for an incorrect answer regardless of speed", () => {
@@ -15,8 +15,8 @@ describe("computeAnswerPoints", () => {
     expect(computeAnswerPoints(true, DUEL_QUESTION_TIMER_MS, DUEL_QUESTION_TIMER_MS)).toBe(DUEL_BASE_POINTS);
   });
 
-  it("awards roughly base + half bonus at the timer midpoint", () => {
-    const half = DUEL_QUESTION_TIMER_MS / 2;
+  it("awards roughly base + half bonus halfway through bonus decay", () => {
+    const half = (DUEL_QUESTION_TIMER_MS + DUEL_FULL_BONUS_MS) / 2;
     expect(computeAnswerPoints(true, half, DUEL_QUESTION_TIMER_MS)).toBe(DUEL_BASE_POINTS + Math.round(DUEL_SPEED_BONUS * 0.5));
   });
 
@@ -31,7 +31,7 @@ describe("computeAnswerPoints", () => {
 
 describe("computeAnswerBreakdown", () => {
   it("splits a correct answer into base + speed bonus that sum to the total", () => {
-    const half = DUEL_QUESTION_TIMER_MS / 2;
+    const half = (DUEL_QUESTION_TIMER_MS + DUEL_FULL_BONUS_MS) / 2;
     const b = computeAnswerBreakdown(true, half, DUEL_QUESTION_TIMER_MS);
     expect(b.basePoints).toBe(DUEL_BASE_POINTS);
     expect(b.speedBonus).toBe(Math.round(DUEL_SPEED_BONUS * 0.5));
@@ -54,4 +54,9 @@ describe("computeAnswerBreakdown", () => {
       speedBonus: DUEL_SPEED_BONUS,
     });
   });
+});
+
+it("keeps the full bonus during the reading window", () => {
+  expect(computeAnswerPoints(true, DUEL_FULL_BONUS_MS, DUEL_QUESTION_TIMER_MS))
+    .toBe(computeAnswerPoints(true, 0, DUEL_QUESTION_TIMER_MS));
 });

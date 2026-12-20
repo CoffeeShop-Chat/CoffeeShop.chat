@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "license": "AGPL-3.0-or-later",
+  "engines": {
+    "npm": ">=11"
+  },
   "scripts": {
     "dev": "NODE_ENV=development tsx server/index.ts",
     "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
@@ -11,6 +14,13 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "moderation:mail": "tsx scripts/testModerationAlert.ts",
+    "moderation:review": "tsx scripts/reviewModeration.ts",
+    "moderation:bangla": "tsx scripts/banglaTrial.ts",
+    "moderation:dialogue": "tsx scripts/dialogueTrial.ts",
+    "moderation:benchmark": "tsx scripts/benchmarkModeration.ts",
+    "moderation:observe": "tsx scripts/evaluateObservation.ts",
+    "moderation:evaluate": "tsx scripts/evaluateModeration.ts",
     "db:push": "drizzle-kit push",
     "seed:trivia": "tsx server/seedTriviaQuestions.ts",
     "ensure:trivia": "tsx scripts/ensure-trivia-questions.ts",

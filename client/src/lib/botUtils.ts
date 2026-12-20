@@ -25,3 +25,8 @@ export function isTriviaBot(username: string | null | undefined): boolean {
 export function isSupportBot(username: string | null | undefined): boolean {
   return username === 'SupportBot';
 }
+
+/** How many of these users are people (the bots are left out of headcounts). */
+export function peopleCount(users: ReadonlyArray<{ username: string | null | undefined }>): number {
+  return users.filter((u) => !isBot(u.username)).length;
+}

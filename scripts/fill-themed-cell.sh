@@ -4,7 +4,7 @@
 # re-emitting the same facts → dedup drops them); cycling distinct sub-themes
 # forces fresh questions and breaks through that wall. Imports after each themed
 # batch, reads the live DB count, stops at target / after MAX_ROUNDS / on a fully
-# dry round. Local/dev only (drives the claude + codex CLIs). Safe to re-run.
+# dry round. Local/dev only (drives the claude CLI). Safe to re-run.
 #
 # Usage: bash scripts/fill-themed-cell.sh <Interest> <difficulty> <target> <theme>...
 #   e.g. bash scripts/fill-themed-cell.sh Science easy 300 "astronomy" "chemistry" "biology"
@@ -12,13 +12,13 @@ set -u
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
 
-# Same Claude-generate / Codex-validate topology + caps as fill-ratio-targets.sh.
-export AI_TOPOLOGY=${AI_TOPOLOGY:-gen-validate}
-export AI_GENERATOR=${AI_GENERATOR:-claude}
-export AI_CLAUDE_CONCURRENCY=${AI_CLAUDE_CONCURRENCY:-2}
-export AI_CODEX_CONCURRENCY=${AI_CODEX_CONCURRENCY:-8}
-export AI_CONCURRENCY=${AI_CONCURRENCY:-10}
-export AI_CLAUDE_MODEL=${AI_CLAUDE_MODEL:-sonnet}
+# Claude only (the project stopped using Codex on 2026-12-16): Sonnet authors,
+# Opus validates every candidate (source=ai:opus-validated). Both roles use the
+# Claude subscription, so the two caps add up — keep them small (1 + 2).
+# Set AI_TOPOLOGY=cross or gen-validate to bring Codex back.
+export AI_TOPOLOGY=${AI_TOPOLOGY:-claude-dual}
+export AI_GEN_MODEL=${AI_GEN_MODEL:-sonnet} AI_VALIDATE_MODEL=${AI_VALIDATE_MODEL:-opus}
+export AI_GEN_CONCURRENCY=${AI_GEN_CONCURRENCY:-1} AI_VALIDATE_CONCURRENCY=${AI_VALIDATE_CONCURRENCY:-2}
 # Candidates per themed batch (one CLI call authors this many — keep modest).
 export AI_BATCH_PER_CELL=${AI_BATCH_PER_CELL:-15}
 

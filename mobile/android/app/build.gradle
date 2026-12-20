@@ -76,18 +76,15 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
-/**
- * Founder-held upload keystore is used only when ALL four gradle properties
- * are present (a partial set — e.g. a typo'd property name — falls back to
- * debug signing instead of throwing MissingPropertyException mid-build).
- */
+// Keep debug signing confined to debug builds. An incomplete upload
+// configuration must stop release packaging, even for unsigned builds.
 def uploadKeystoreProps = [
     'COFFEESHOP_UPLOAD_STORE_FILE',
     'COFFEESHOP_UPLOAD_STORE_PASSWORD',
     'COFFEESHOP_UPLOAD_KEY_ALIAS',
     'COFFEESHOP_UPLOAD_KEY_PASSWORD'
 ]
-def hasUploadKeystore = uploadKeystoreProps.every { project.hasProperty(it) }
+def hasUploadKeystore = uploadKeystoreProps.every { project.findProperty(it)?.toString()?.trim() }
 
 android {
     ndkVersion rootProject.ext.ndkVersion
@@ -119,8 +116,7 @@ android {
             //
             // Founder-held upload keystore. Credentials come from gradle
             // properties (e.g. ~/.gradle/gradle.properties) and are NEVER
-            // committed. When unset (or partially set), release falls back
-            // to debug signing so dev machines and CI can still build.
+            // committed. Missing credentials leave this signing config incomplete.
             if (hasUploadKeystore) {
                 storeFile file(COFFEESHOP_UPLOAD_STORE_FILE)
                 storePassword COFFEESHOP_UPLOAD_STORE_PASSWORD
@@ -134,11 +130,17 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            signingConfig hasUploadKeystore
-                ? signingConfigs.release
-                : signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        if (!hasUploadKeystore) {
+            throw new GradleException("Release builds require all four COFFEESHOP_UPLOAD_* properties. Use a debug build for local testing.")
         }
     }
 }

@@ -84,24 +84,36 @@ export function DuelScreen() {
   const [stats, setStats] = useState<MyStats | null>(null);
   const [showSaveRank, setShowSaveRank] = useState(false);
 
+  const [chooseMode, setChooseMode] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const ranked = useRef(false);
+  const activeQuestion = useRef<DuelQuestion | null>(null);
+  const advance = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(false);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    // Pull opponent context (best-effort; falls back to DuelBot).
+    mounted.current = true;
+    let active = true;
     duelApi
       .detail(duelId)
       .then(({detail}) => {
+        if (!active) return;
         setIsBotOpponent(detail.isBotOpponent);
         setOppName(
           detail.isBotOpponent
             ? 'DuelBot'
             : detail.opponent?.username ?? 'Opponent',
         );
+        if (detail.playMode === 'choose') setChooseMode(true);
+        else startRun(detail.playMode === 'verified' || !detail.playMode);
       })
-      .catch(() => {});
-    loadNext();
+      .catch(() => { if (active) setLoadFailed(true); });
     return () => {
+      active = false;
+      mounted.current = false;
+      if (advance.current) clearTimeout(advance.current);
       if (tick.current) {
         clearInterval(tick.current);
       }
@@ -112,23 +124,37 @@ export function DuelScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function startRun(verify: boolean) {
+    ranked.current = verify;
+    setChooseMode(false);
+    void loadNext();
+  }
+
   async function loadNext() {
-    const res = await duelApi.next(duelId);
+    const res = await duelApi.next(duelId, ranked.current ? user?.id : undefined).catch(() => null);
+    if (!mounted.current) return;
+    if (!res) {
+      setLoadFailed(true);
+      return;
+    }
     if (!res.question) {
       finishRun();
       return;
     }
+    if (res.verified === false) ranked.current = false;
     const question = res.question;
     setQ(question);
     setSelected(null);
     setFeedback(null);
-    setRemaining(question.timerMs);
+    activeQuestion.current = question;
+    const timeLeft = question.remainingMs ?? question.timerMs;
+    setRemaining(timeLeft);
     if (tick.current) {
       clearInterval(tick.current);
     }
     const startedAt = Date.now();
     tick.current = setInterval(() => {
-      const left = question.timerMs - (Date.now() - startedAt);
+      const left = timeLeft - (Date.now() - startedAt);
       setRemaining(Math.max(0, left));
       if (left <= 0) {
         clearInterval(tick.current!);
@@ -169,35 +195,35 @@ export function DuelScreen() {
   }
 
   async function answer(question: DuelQuestion, choice: string) {
-    if (selected !== null || feedback) {
-      return;
-    }
+    // Use the active ticket so a stale timer cannot submit for another round.
+    if (activeQuestion.current !== question) return;
+    activeQuestion.current = null;
     if (tick.current) {
       clearInterval(tick.current);
     }
-    setSelected(choice === '__timeout__' ? null : choice);
+    setSelected(choice);
     let res: Awaited<ReturnType<typeof duelApi.answer>>;
     try {
-      res = await duelApi.answer(duelId, question.questionId, choice, user?.id);
+      res = await duelApi.answer(duelId, question.questionId, choice, ranked.current ? user?.id : undefined);
     } catch {
-      // Submission failed (network, server). Unlock the options and surface a
-      // retry — never leave the duel wedged on a locked question.
-      setSelected(null);
+      // Retry only the original choice. The first request may already have committed.
+      activeQuestion.current = question;
       setSubmitError({choice});
       return;
     }
+    if (!mounted.current) return;
     setSubmitError(null);
     if (res.accepted && res.isCorrect) {
       setScore(s => s + res.pointsAwarded);
     }
     if (res.isCorrect) {
       setFeedback({kind: 'correct', points: res.pointsAwarded});
-    } else if (choice === '__timeout__') {
+    } else if (res.timedOut || choice === '__timeout__') {
       setFeedback({kind: 'timeout', correctAnswer: res.correctAnswer});
     } else {
       setFeedback({kind: 'incorrect', correctAnswer: res.correctAnswer});
     }
-    setTimeout(() => {
+    advance.current = setTimeout(() => {
       if (res.runComplete) {
         finishRun();
         return;
@@ -290,6 +316,28 @@ export function DuelScreen() {
     );
   }
 
+  if (chooseMode || loadFailed) {
+    return (
+      <View style={[styles.centered, {paddingHorizontal: 28, gap: 16}]}>
+        <Text style={styles.question}>{loadFailed ? 'Couldn’t load this duel' : `Play against ${oppName}`}</Text>
+        {!loadFailed && <>
+          <Text style={{color: theme.colors.onSurfaceVariant, textAlign: 'center'}}>
+            Play without AI or outside help. Ratings and Beans count only if both players choose ranked and pass verification throughout. Otherwise this duel is casual.
+          </Text>
+          <TouchableOpacity accessibilityRole="button" style={[styles.ghostBtnBlock, {backgroundColor: theme.colors.primary}]} onPress={() => startRun(true)}>
+            <Text style={styles.primaryBtnText}>Play ranked</Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" style={styles.ghostBtnBlock} onPress={() => startRun(false)}>
+            <Text style={styles.ghostBtnText}>Play casual</Text>
+          </TouchableOpacity>
+        </>}
+        <TouchableOpacity accessibilityRole="button" onPress={() => navigation.goBack()}>
+          <Text style={styles.ghostBtnText}>Back to Duels</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   // ── LOADING ────────────────────────────────────────────────────────────────
   if (!q) {
     return (
@@ -353,7 +401,7 @@ export function DuelScreen() {
               ]}
             />
             <Text style={styles.oppPillText}>
-              {isBotOpponent ? `practice · ${oppName}` : `live · ${oppName}`}
+              {isBotOpponent ? `practice · ${oppName}` : `${ranked.current ? "ranked attempt" : "casual"} · ${oppName}`}
             </Text>
           </View>
           <View style={{flex: 1}} />
@@ -432,7 +480,7 @@ export function DuelScreen() {
         <FeedbackBar fb={feedback} />
       ) : (
         !submitError && (
-          <Text style={styles.hint}>tap an answer · faster = more points</Text>
+          <Text style={styles.hint}>correct answers earn a speed bonus</Text>
         )
       )}
 
@@ -534,7 +582,7 @@ function WaitingView({
       <Text style={styles.bigDisplay}>Nicely played.</Text>
       <Text style={styles.waitingBody}>
         Your run's in — <Text style={styles.bold}>{score} pts</Text>. Waiting for{' '}
-        <Text style={styles.bold}>{oppName}</Text> to play their five. We'll ping
+        <Text style={styles.bold}>{oppName}</Text> to finish. We'll ping
         you the second they finish.
       </Text>
       <View style={styles.runCard}>
@@ -779,11 +827,7 @@ function ResultsView({
         })()
       ) : (
         <View style={styles.ratingNote}>
-          <Text style={styles.monoCap}>rating</Text>
-          <View style={{flex: 1}} />
-          <Text style={styles.ratingNum}>
-            {result.opponentScore !== null ? 'updated' : '—'}
-          </Text>
+          <Text style={styles.ratingNoteText}>Casual duel · No rating change or Beans</Text>
         </View>
       )}
 

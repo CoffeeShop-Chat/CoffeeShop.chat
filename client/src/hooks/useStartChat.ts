@@ -20,7 +20,7 @@ export function useStartChat() {
     onError: (error: any) => {
       toast({
         title: 'Failed to start chat',
-        description: error?.message,
+        description: error?.message?.replace(/^\d+: /, ''),
         variant: 'destructive',
       });
     },

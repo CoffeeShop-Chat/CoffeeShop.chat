@@ -12,6 +12,7 @@ import {
   type EnrichedDuel,
 } from "@/lib/duelApi";
 import { StampAvatar } from "@/components/duels/StampAvatar";
+import { expiresInLabel } from "@/lib/duelExpiry";
 import { CountdownRing } from "@/components/duels/CountdownRing";
 import { VersusBlock } from "@/components/duels/VersusBlock";
 import { AddFriend } from "@/components/friends/AddFriend";
@@ -214,6 +215,8 @@ export default function Duels() {
   // Pending incoming challenge being previewed before the recipient accepts.
   const [challenge, setChallenge] = useState<{ opponentScore: number | null; yourRating: number | null; oppRating: number | null } | null>(null);
   const [duelId, setDuelId] = useState<string | null>(null);
+  // The duel's real expiry (server window DUEL_TURN_WINDOW_HOURS), for "expires in …".
+  const [duelExpiresAt, setDuelExpiresAt] = useState<string | null>(null);
   const [isBotOpponent, setIsBotOpponent] = useState(false);
   const [q, setQ] = useState<DuelQuestion | null>(null);
   const [remaining, setRemaining] = useState(0);
@@ -223,9 +226,20 @@ export default function Duels() {
   const [result, setResult] = useState<DuelResult | null>(null);
   const [showSaveRank, setShowSaveRank] = useState(false);
   const [oppName, setOppName] = useState<string>("DuelBot");
+  const activeQuestion = useRef<DuelQuestion | null>(null);
+  const [retryChoice, setRetryChoice] = useState<string | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const runGeneration = useRef(0);
+
+  function stopRun() {
+    runGeneration.current++;
+    activeQuestion.current = null;
+    if (tick.current) clearInterval(tick.current);
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+  }
 
   function later(fn: () => void, ms: number) {
     const id = setTimeout(fn, ms);
@@ -244,19 +258,22 @@ export default function Duels() {
     refreshStats();
     refreshList();
     return () => {
-      if (tick.current) clearInterval(tick.current);
+      stopRun();
       if (pollRef.current) clearInterval(pollRef.current);
-      timers.current.forEach(clearTimeout);
     };
   }, []);
 
-  async function startDuel() {
+  // "Find a duel" matches a person (DuelBot only if nobody is found);
+  // "Play DuelBot" must never send a rated challenge to a stranger, so it
+  // forces a bot duel (found by a live-site test, 2026-12-16).
+  async function startDuel(opts: { vsBot?: boolean } = {}) {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     setPhase("finding"); setMyScore(0); setResult(null); setFeedback(null);
-    const r = await duelApi.create({ allowBot: true });
+    const r = await duelApi.create(opts.vsBot ? { vsBot: true } : { allowBot: true });
     setDuelId(r.duel.id);
+    setDuelExpiresAt(r.duel.expiresAt ?? null);
     setIsBotOpponent(r.duel.isBotOpponent);
-    setOppName(r.duel.isBotOpponent ? "DuelBot" : "Opponent");
+    setOppName(r.duel.isBotOpponent ? "DuelBot" : r.opponentUsername ?? "Opponent");
     // brief "finding" beat, then into gameplay
     later(() => { void loadNext(r.duel.id); }, 900);
   }
@@ -264,6 +281,7 @@ export default function Duels() {
   async function resumeDuel(id: string, bot: boolean, opponent: string | null) {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     setDuelId(id);
+    setDuelExpiresAt(duels.find(x => x.id === id)?.expiresAt ?? null);
     setIsBotOpponent(bot);
     setOppName(bot ? "DuelBot" : opponent ?? "Opponent");
     setMyScore(0); setResult(null); setFeedback(null);
@@ -275,6 +293,7 @@ export default function Duels() {
   async function openChallenge(d: EnrichedDuel) {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     setDuelId(d.id);
+    setDuelExpiresAt(d.expiresAt);
     setIsBotOpponent(false);
     setOppName(d.opponentUsername ?? "Opponent");
     setChallenge({ opponentScore: d.opponentScore, yourRating: null, oppRating: null });
@@ -286,34 +305,49 @@ export default function Duels() {
   }
 
   async function loadNext(id: string) {
+    const generation = runGeneration.current;
     const r = await duelApi.next(id);
+    if (generation !== runGeneration.current) return;
     if (!r.question) { await finish(); return; }
     const question = r.question;
     setQ(question);
     setSelected(null);
     setFeedback(null);
-    setRemaining(question.timerMs);
+    activeQuestion.current = question;
+    setRetryChoice(null);
+    const timeLeft = question.remainingMs ?? question.timerMs;
+    setRemaining(timeLeft);
     setPhase("playing");
     if (tick.current) clearInterval(tick.current);
     const startedAt = Date.now();
     tick.current = setInterval(() => {
-      const left = question.timerMs - (Date.now() - startedAt);
+      const left = timeLeft - (Date.now() - startedAt);
       setRemaining(Math.max(0, left));
       if (left <= 0) { clearInterval(tick.current!); void answer(id, question, "__timeout__"); }
     }, 100);
   }
 
   async function answer(id: string, question: DuelQuestion, choice: string) {
-    if (selected !== null || feedback) return;
+    // The timer callback may close over the preceding question's React state.
+    if (activeQuestion.current !== question) return;
+    activeQuestion.current = null;
     if (tick.current) clearInterval(tick.current);
-    setSelected(choice === "__timeout__" ? null : choice);
-    const r = await duelApi.answer(id, question.questionId, choice);
+    setSelected(choice);
+    setRetryChoice(null);
+    const generation = runGeneration.current;
+    const r = await duelApi.answer(id, question.questionId, choice).catch(() => null);
+    if (generation !== runGeneration.current) return;
+    if (!r) {
+      activeQuestion.current = question;
+      setRetryChoice(choice);
+      return;
+    }
     if (r.accepted && r.isCorrect) setMyScore(s => s + r.pointsAwarded);
 
     // The server returns the correct answer for the just-answered (now locked)
     // question, so the feedback bar can name it immediately.
     if (r.isCorrect) setFeedback({ kind: "correct", points: r.pointsAwarded, basePoints: r.basePoints, speedBonus: r.speedBonus, secondsLeft: r.secondsLeft });
-    else if (choice === "__timeout__") setFeedback({ kind: "timeout", correctAnswer: r.correctAnswer });
+    else if (r.timedOut || choice === "__timeout__") setFeedback({ kind: "timeout", correctAnswer: r.correctAnswer });
     else setFeedback({ kind: "incorrect", correctAnswer: r.correctAnswer });
 
     later(() => {
@@ -393,9 +427,9 @@ export default function Duels() {
             <PopoverContent align="end" className="w-72">
               <div className="mb-1.5 font-mono text-[10px] uppercase tracking-eyebrow text-crema-text">—— how duels work ——</div>
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                Both players answer the <b className="text-foreground">same 5 questions</b>, 15 seconds each.
-                A correct answer scores <b className="text-foreground">100 points</b> — plus up to 100 more the
-                faster you answer. Highest total wins, and the result settles your rating.
+                Both players answer the same questions. Correct answers earn a small speed bonus.
+                Web duels are casual. Only duels played entirely on verified mobile apps by both players
+                can change ratings or earn Beans.
               </p>
             </PopoverContent>
           </Popover>
@@ -427,9 +461,9 @@ export default function Duels() {
           </div>
         </div>
 
-        <PrimaryButton className="w-full mb-5" onClick={startDuel}>
+        <PrimaryButton className="w-full mb-5" onClick={() => startDuel()}>
           <span className="font-display text-lg">Find a duel</span>
-          <span className="ml-auto font-mono text-[11px] tracking-[0.1em] opacity-85">5 Q · 15s each →</span>
+          <span className="ml-auto font-mono text-[11px] tracking-[0.1em] opacity-85">Casual →</span>
         </PrimaryButton>
 
         <SectionHead
@@ -446,7 +480,7 @@ export default function Duels() {
             <p className="text-sm text-muted-foreground max-w-[260px] mx-auto mb-4">
               Take on DuelBot for practice, or challenge someone from the Active tab.
             </p>
-            <GhostButton onClick={startDuel}>Play DuelBot</GhostButton>
+            <GhostButton onClick={() => startDuel({ vsBot: true })}>Play DuelBot</GhostButton>
           </div>
         ) : (
           <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
@@ -483,7 +517,7 @@ export default function Duels() {
         <p className="text-[15px] leading-relaxed text-muted-foreground max-w-[320px]">
           {isBotOpponent
             ? "Nobody's free in your radius right now, so you're up against DuelBot. Practice run — your rating won't change."
-            : "Same five questions, fifteen seconds each. Good luck."}
+            : "Casual duel. No rating change or Beans."}
         </p>
         <div className="flex items-center gap-3 my-6">
           <StampAvatar name={youName} size="sm" />
@@ -506,9 +540,9 @@ export default function Duels() {
         <header className="-mx-6 px-6 pb-3 border-b border-border">
           <div className="flex items-center gap-2.5">
             <button
-              aria-label="forfeit"
+              aria-label="Leave duel"
               className="rounded-stamp border border-border px-2 py-2 text-muted-foreground hover:text-foreground"
-              onClick={() => { if (tick.current) clearInterval(tick.current); setPhase("hub"); refreshList(); }}
+              onClick={() => { stopRun(); setPhase("hub"); refreshList(); }}
             >
               <X size={13} />
             </button>
@@ -528,7 +562,7 @@ export default function Duels() {
           <div className="flex items-center gap-2 mt-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-card border border-border px-2 py-1 font-mono text-[10.5px] text-muted-foreground">
               <span className={cn("w-1.5 h-1.5 rounded-full", isBotOpponent ? "bg-muted-foreground" : "bg-success")} />
-              {isBotOpponent ? "practice · DuelBot" : `live · ${oppName}`}
+              {isBotOpponent ? "practice · DuelBot" : `casual · ${oppName}`}
             </span>
             <span className="flex-1" />
             <MonoCap>score</MonoCap>
@@ -538,7 +572,7 @@ export default function Duels() {
 
         {/* countdown ring */}
         <div className="flex justify-center mt-1 mb-2">
-          <CountdownRing remainingMs={remaining} />
+          <CountdownRing remainingMs={remaining} totalMs={q.timerMs} />
         </div>
 
         {/* question ticket */}
@@ -596,11 +630,16 @@ export default function Duels() {
         </div>
 
         {/* feedback bar / hint */}
-        {feedback ? (
+        {retryChoice !== null ? (
+          <div role="alert" className="text-center text-sm">
+            Couldn’t confirm your answer.{" "}
+            <button className="underline" onClick={() => void answer(duelId!, q, retryChoice)}>Retry</button>
+          </div>
+        ) : feedback ? (
           <FeedbackBar fb={feedback} />
         ) : (
           <div className="font-mono text-[10.5px] tracking-[0.1em] text-muted-foreground text-center py-1">
-            tap an answer · faster = more points
+            correct answers earn a speed bonus
           </div>
         )}
       </div>
@@ -623,7 +662,7 @@ export default function Duels() {
         <h1 className="font-display text-[34px] leading-none mt-2 mb-3 text-foreground">Nicely played.</h1>
         <p className="text-[15px] leading-relaxed text-muted-foreground max-w-[320px] mb-5">
           Your run's in — <b className="text-foreground">{myScore} pts</b>. Waiting for{" "}
-          <b className="text-foreground">{opp}</b> to play their five. We'll ping you the second they finish.
+          <b className="text-foreground">{opp}</b> to finish. We'll ping you the second they finish.
         </p>
         <div className="w-full rounded-xl border border-border bg-card p-3.5 mb-5">
           <div className="flex items-center gap-2.5">
@@ -635,9 +674,11 @@ export default function Duels() {
         <GhostButton className="w-full max-w-[300px]" onClick={() => { setPhase("hub"); refreshList(); }}>
           Back to Duels
         </GhostButton>
-        <div className="font-mono text-[10.5px] tracking-[0.1em] text-muted-foreground mt-3.5">
-          challenge expires in 48h if unplayed
-        </div>
+        {expiresInLabel(duelExpiresAt) && (
+          <div className="font-mono text-[10.5px] tracking-[0.1em] text-muted-foreground mt-3.5">
+            challenge {expiresInLabel(duelExpiresAt)} if unplayed
+          </div>
+        )}
       </div>
     );
   }
@@ -658,7 +699,7 @@ export default function Duels() {
         </p>
         <div className="flex gap-2.5">
           <GhostButton onClick={() => { setPhase("hub"); refreshList(); }}>Back to Duels</GhostButton>
-          <PrimaryButton onClick={startDuel}>
+          <PrimaryButton onClick={() => startDuel()}>
             <RefreshCw size={13} /> Challenge again
           </PrimaryButton>
         </div>
@@ -683,9 +724,9 @@ export default function Duels() {
         </h1>
         <p className="text-[15px] leading-relaxed text-muted-foreground max-w-[320px] mb-6">
           {beat != null ? (
-            <>Same 5 questions — <b className="text-foreground">beat {beat} pts</b> to win. Faster correct answers score more.</>
+            <>Casual duel — <b className="text-foreground">beat {beat} pts</b> to win. Faster correct answers score more.</>
           ) : (
-            <>Same 5 questions, 15 seconds each. Fastest correct answers win.</>
+            <>Same questions for both players. Web duels are casual.</>
           )}
         </p>
         <div className="flex items-center gap-3 mb-7">
@@ -706,7 +747,7 @@ export default function Duels() {
           </PrimaryButton>
         </div>
         <div className="mt-6 font-mono text-[10px] uppercase tracking-cap text-muted-foreground">
-          expires in 48h · declining costs no rating
+          {[expiresInLabel(duelExpiresAt), "declining costs no rating"].filter(Boolean).join(" · ")}
         </div>
       </div>
     );
@@ -786,11 +827,7 @@ export default function Duels() {
           })()
         ) : (
           <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3.5 py-3">
-            <MonoCap>rating</MonoCap>
-            <span className="flex-1" />
-            <span className="font-display text-[22px] leading-none tabular-nums text-foreground">
-              {stats?.glickoRating ?? "—"}
-            </span>
+            <MonoCap>Casual duel · No rating change or Beans</MonoCap>
           </div>
         )}
 

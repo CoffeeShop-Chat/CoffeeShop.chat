@@ -16,7 +16,7 @@ import {
  */
 export const IOS_PRECISE_PURPOSE_KEY = 'JoinCheck';
 
-export type DeviceLocationProblem = 'denied' | 'imprecise' | 'unavailable';
+export type DeviceLocationProblem = 'simulated' | 'denied' | 'imprecise' | 'unavailable';
 
 export class DeviceLocationError extends Error {
   problem: DeviceLocationProblem;
@@ -65,7 +65,13 @@ export async function getDevicePosition(
 
   return new Promise((resolve, reject) => {
     Geolocation.getCurrentPosition(
-      position => resolve({latitude: position.coords.latitude, longitude: position.coords.longitude}),
+      position => {
+        if (position.mocked === true) {
+          reject(new DeviceLocationError('simulated'));
+          return;
+        }
+        resolve({latitude: position.coords.latitude, longitude: position.coords.longitude});
+      },
       () => reject(new DeviceLocationError('unavailable')),
       {...FIX_OPTIONS, maximumAge: options.maximumAge ?? 0},
     );

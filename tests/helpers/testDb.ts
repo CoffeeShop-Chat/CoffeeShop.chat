@@ -1,4 +1,5 @@
 import { pool, db } from "../../server/db";
+import { sessionCache } from "../../server/sessionCache";
 
 /**
  * Truncate every table in the public schema. GUARDED: refuses to run unless the
@@ -33,6 +34,8 @@ export async function resetDb(): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       await pool.query(`TRUNCATE TABLE ${tables.join(", ")} RESTART IDENTITY CASCADE`);
+      // Every user and session is gone; so must be the cached copies.
+      sessionCache.clear();
       return;
     } catch (error) {
       const deadlock = (error as { code?: string } | null)?.code === PG_DEADLOCK_DETECTED;

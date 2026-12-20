@@ -109,6 +109,18 @@ export function LocationSelector({value, onChange}: LocationSelectorProps) {
             setLoadingGPS(false);
             return;
           }
+          // Only an affirmative OS signal is actionable. Older devices may
+          // omit the flag entirely. Leave City and Anywhere selectable.
+          if (position.mocked === true) {
+            onChange({type: 'none'});
+            setGpsUnavailable(true);
+            setLoadingGPS(false);
+            Alert.alert(
+              'Simulated location',
+              'Your device marked this location as simulated. Try a fresh reading, pick a city or choose Anywhere.',
+            );
+            return;
+          }
           const {latitude, longitude} = position.coords;
           onChange({
             type: 'gps',
@@ -135,7 +147,7 @@ export function LocationSelector({value, onChange}: LocationSelectorProps) {
           );
           setLoadingGPS(false);
         },
-        {...FIX_OPTIONS, maximumAge: 10000},
+        {...FIX_OPTIONS, maximumAge: 0},
       );
     } catch (error) {
       console.error('Location permission error:', error);

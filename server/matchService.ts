@@ -182,22 +182,19 @@ export function calculateInterestMatchPercentage(
   interests1: string[],
   interests2: string[]
 ): number {
-  const set1 = new Set(interests1);
-  const set2 = new Set(interests2);
+  return interestMatchFor(new Set(interests2), interests1);
+}
 
-  const union = new Set([...set1, ...set2]);
-  if (union.size === 0) {
-    return 0;
+// Discovery reuses the viewer set for every candidate on the page. Compute
+// the union size from the two distinct counts without allocating a third set.
+export function interestMatchFor(viewer: ReadonlySet<string>, interests: string[]): number {
+  const candidate = new Set(interests);
+  let shared = 0;
+  for (const interest of candidate) {
+    if (viewer.has(interest)) shared++;
   }
-
-  let intersectionSize = 0;
-  for (const interest of set1) {
-    if (set2.has(interest)) {
-      intersectionSize++;
-    }
-  }
-
-  return Math.round((intersectionSize / union.size) * 100);
+  const distinct = viewer.size + candidate.size - shared;
+  return distinct ? Math.round((shared / distinct) * 100) : 0;
 }
 
 /**

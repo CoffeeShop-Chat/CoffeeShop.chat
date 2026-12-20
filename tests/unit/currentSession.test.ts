@@ -44,6 +44,13 @@ describe('checkCurrentSession', () => {
     });
   });
 
+  it('distinguishes a safety hold from a lost session or an unrelated refusal', async () => {
+    for (const [code,status] of [['SAFETY_REVIEW','underReview'], ['ACCOUNT_BANNED','banned'], ['UNRELATED','unavailable']]) {
+      const fetchImpl = vi.fn(async () => fakeResponse(403,{code}));
+      await expect(checkCurrentSession(fetchImpl as typeof fetch)).resolves.toEqual({status});
+    }
+  });
+
   it('aborts a hung session request after the configured timeout', async () => {
     vi.useFakeTimers();
     try {

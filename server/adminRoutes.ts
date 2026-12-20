@@ -1,5 +1,17 @@
+import { appealPolicies } from "@shared/banAppeals";
 import type { Express } from 'express';
+import { withCaseWork } from "./caseWork";
+import { resolveReport } from "./reportResolution";
+import { withGuidance } from "./enforcementGuidance";
 import { storage } from './storage';
+import { observationInput, recordObservation } from "./moderationObservation";
+import { pilotDecision, resolvePilot } from "./pilotResolution";
+import { requestAlertCheck } from "./moderationAlerts";
+import { resolveSafetyHold } from "./safetyResolution";
+import { requestAgeCheck, refreshAgeCheck, reportsWithAgeStatus } from "./ageVerification";
+import { reportsWithEvasionStatus } from "./banEvasion";
+import { flagAssessments, isAgeConcern, isHoldCase, isEvasionCase } from "@shared/moderation";
+import { registerModerationRoutes } from "./moderationRoutes";
 import { requireAdmin } from './adminAuth';
 import { apiLimiter, loginLimiter, sanitizeText, csrfProtection, passwordResetLimiter } from './security';
 import { logSecurityEvent, SecurityEvent, safeDbError } from './logger';
@@ -10,7 +22,7 @@ import { sendModerationNotice } from './moderationNotices';
 // Runtime-only import from routes.ts — disconnectUser is a hoisted function
 // declaration, so this doesn't create a load-order issue despite routes.ts
 // also importing registerAdminRoutes from this module.
-import { disconnectUser } from './routes';
+import { closeForReview, disconnectUser } from './routes';
 import {
   listInviteRequests,
   approveInviteRequest,
@@ -33,6 +45,10 @@ import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import { registerAdminTwoStepRoutes, adminCookieOptions } from './adminTwoStepRoutes';
 import { twoStepKey, PENDING_SESSION_MS } from './adminTwoStep';
+
+// `users.id` / `ip_bans.id` are uuid columns; anything else cannot name a row
+// (and would 500 as a malformed uuid literal).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Register admin-only API routes
@@ -444,6 +460,8 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
+  registerModerationRoutes(app);
+
   // ========== REPORT MANAGEMENT ==========
 
   // Get all reports (with filters)
@@ -451,16 +469,44 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     try {
       const { status, limit = '50', offset = '0' } = req.query;
 
+      const id = req.query.id;
+      if (id !== undefined && (typeof id !== 'string' || !UUID_RE.test(id))) {
+        return res.status(400).json({ message: 'Invalid report ID' });
+      }
       const reports = await storage.getAllReports(
         status as string | undefined,
         parseInt(limit as string),
-        parseInt(offset as string)
+        parseInt(offset as string), id
       );
 
-      res.json(reports);
+      const cases = await reportsWithEvasionStatus(await reportsWithAgeStatus(reports));
+      res.set('Cache-Control', 'no-store').json(await withCaseWork(await withGuidance(cases), (req as any).admin.userId));
     } catch (error) {
       console.error('Get admin reports error:', error);
       res.status(500).json({ message: 'Failed to fetch reports' });
+    }
+  });
+
+  app.post("/api/admin/reports/:id/age-verification", requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    const reportId = req.params.id;
+    res.set("Cache-Control", "no-store");
+    if (!UUID_RE.test(reportId)) return res.status(400).json({message:"Invalid report."});
+    try {
+      if (req.body?.action === "refresh") {
+        const check = await refreshAgeCheck({reportId});
+        if (check) return res.json({check});
+      } else if (req.body?.action === "request" && req.body.reviewedAgeEvidence === true) {
+        const userId = await requestAgeCheck(reportId, (req as any).admin.userId);
+        if (userId) {
+          closeForReview(userId);
+          return res.json({success:true});
+        }
+      } else {
+        return res.status(400).json({message:"Review the evidence first."});
+      }
+      res.status(409).json({message:"Check unavailable or already requested. Refresh the case and try again later."});
+    } catch {
+      res.status(503).json({message:"Age check service unavailable."});
     }
   });
 
@@ -471,7 +517,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       const { action, adminNotes } = req.body;
       const admin = (req as any).admin;
 
-      if (!['dismiss', 'ban_user', 'warn_user', 'restrict_user'].includes(action)) {
+      if (!['dismiss', 'ban_user', 'warn_user', 'restrict_user', 'suspend_user', 'escalate'].includes(action)) {
         return res.status(400).json({ message: 'Invalid action' });
       }
 
@@ -480,89 +526,80 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         return res.status(404).json({ message: 'Report not found' });
       }
 
-      let newStatus: string;
-      if (action === 'dismiss') {
-        newStatus = 'dismissed';
-      } else if (action === 'ban_user') {
-        newStatus = 'reviewed';
-
-        // Ban the user + record moderation history atomically
-        await storage.banUserWithHistory(
-          {
-            userId: report.reportedUserId,
-            bannedBy: admin.userId,
-            reason: `Banned based on user report: ${report.reasons.join(', ')}${report.customReason ? ` - ${report.customReason}` : ''}`,
-            expiresAt: null, // Permanent ban
-            isActive: true,
-          },
-          { reason: `Report: ${report.reasons.join(', ')}`, reportId: id, createdBy: admin.userId },
-        );
-        disconnectUser(report.reportedUserId);
-
-        // Log admin action
-        await storage.logAdminAction({
-          adminId: admin.userId,
-          action: 'ban_user',
-          targetType: 'user',
-          targetId: report.reportedUserId,
-          details: { reportId: id, reasons: report.reasons },
-          ipAddress: (req as any).hashedIp,
-        });
-
-        logSecurityEvent({
-          event: SecurityEvent.USER_REPORTED,
-          userId: admin.userId,
-          targetUserId: report.reportedUserId,
-          ipAddress: (req as any).hashedIp,
-          additionalData: { action: 'admin_ban_from_report', reportId: id },
-        });
-      } else if (action === 'warn_user' || action === 'restrict_user') {
-        newStatus = 'reviewed';
-        const ladderAction = action === 'warn_user' ? 'warn' : 'restrict';
-        const reason = `Report: ${report.reasons.join(', ')}`;
-        await storage.createModerationAction({
-          userId: report.reportedUserId,
-          action: ladderAction,
-          reason,
-          source: 'admin',
-          reportId: id,
-          expiresAt: ladderAction === 'restrict' ? new Date(Date.now() + 72 * 3600 * 1000) : null,
-          createdBy: admin.userId,
-        });
-        await storage.logAdminAction({
-          adminId: admin.userId,
-          action,
-          targetType: 'user',
-          targetId: report.reportedUserId,
-          details: { reportId: id, reasons: report.reasons },
-          ipAddress: (req as any).hashedIp,
-        });
-        await sendModerationNotice(report.reportedUserId, ladderAction, reason);
-      } else {
-        newStatus = 'reviewed';
+      if (report.status !== 'pending') {
+        return res.status(409).json({ message: 'This report was already closed. Refresh the queue.' });
       }
-
-      // Update report status
-      await storage.updateReportStatus(
-        id,
-        newStatus,
-        admin.userId,
-        adminNotes ? sanitizeText(adminNotes, 500) : undefined
-      );
-
-      // Log admin action
-      await storage.logAdminAction({
-        adminId: admin.userId,
-        action: action === 'dismiss' ? 'dismiss_report' : 'review_report',
-        targetType: 'report',
-        targetId: id,
-        details: { action, adminNotes },
+      if (report.contextType === "pilot") {
+        const decision = pilotDecision.safeParse({action, ...(req.body.feedback !== undefined && {feedback:req.body.feedback})});
+        if (!decision.success || req.body.observation !== undefined || req.body.flagAssessment !== undefined) {
+          return res.status(400).json({message:"Enter an independent classification. Only a confirmed issue can support enforcement."});
+        }
+        const result = await resolvePilot({
+          reportId:id, adminId:admin.userId, decision:decision.data,
+          notes:typeof adminNotes === "string" ? sanitizeText(adminNotes,500) : undefined,
+          ipAddress:(req as any).hashedIp,
+        });
+        if ("error" in result) return res.status(409).json({message:result.error});
+        if (result.status === "pending") requestAlertCheck();
+        else if (action === "ban_user") disconnectUser(report.reportedUserId);
+        else if (action === "warn_user" || action === "restrict_user") {
+          await sendModerationNotice(report.reportedUserId, action === "warn_user" ? "warn" : "restrict",result.reason);
+        }
+        return res.json({success:true,newStatus:result.status});
+      }
+      if (action === "escalate" || req.body.feedback !== undefined) {
+        return res.status(400).json({message:"This action requires a pilot case."});
+      }
+      const observation = observationInput.safeParse(req.body.observation);
+      if (!observation.success) return res.status(400).json({ message: "Invalid observation label" });
+      const assessment = z.enum(flagAssessments).optional().safeParse(req.body.flagAssessment);
+      if (!assessment.success || (assessment.data && report.contextType !== "auto") ||
+          (assessment.data === "false_positive" && action !== "dismiss")) {
+        return res.status(400).json({ message: "Invalid automatic flag assessment" });
+      }
+      if (isEvasionCase(report) && action === "ban_user" &&
+          (assessment.data !== "confirmed" || typeof adminNotes !== "string" || !sanitizeText(adminNotes,500).trim())) {
+        return res.status(400).json({message:"Confirm the match and document independent evidence before banning."});
+      }
+      if (isHoldCase(report) || isAgeConcern(report) || isEvasionCase(report)) {
+        if (action !== "dismiss" && req.body.expectedGuidance != null)
+          return res.status(409).json({message:"Safety review required. Refresh the case."});
+        if (action !== "dismiss" && action !== "ban_user") {
+          return res.status(400).json({message:"Review the safety hold and either dismiss or confirm a ban."});
+        }
+        const newStatus = await resolveSafetyHold({
+          reportId:id, adminId:admin.userId, action, assessment:assessment.data,
+          notes:typeof adminNotes === "string" ? sanitizeText(adminNotes,500) : undefined,
+          ipAddress:(req as any).hashedIp,
+        });
+        if (!newStatus) return res.status(409).json({message:"Case closed, assigned to another reviewer or original ban inactive. Refresh the queue."});
+        if (action === "ban_user") disconnectUser(report.reportedUserId);
+        await recordObservation("user", id, admin.userId, observation.data);
+        return res.json({success:true,newStatus});
+      }
+      const result = await resolveReport({
+        kind: "user", id, adminId: admin.userId, action, assessment: assessment.data,
+        expectedGuidance: req.body.expectedGuidance,
+        notes: typeof adminNotes === "string" ? sanitizeText(adminNotes, 500) : undefined,
         ipAddress: (req as any).hashedIp,
       });
+      if (!result || "missing" in result) return res.status(409).json({message:"Case closed, reassigned or awaiting another reviewer. Refresh the queue."});
+      if (result.code !== undefined) return res.status(result.code).json({message:result.error});
+      const newStatus = result.status;
+      if (action === "ban_user" || action === "suspend_user") {
+        disconnectUser(report.reportedUserId);
+        logSecurityEvent({
+          event: SecurityEvent.USER_REPORTED, userId:admin.userId, targetUserId:report.reportedUserId,
+          ipAddress:(req as any).hashedIp, additionalData:{action:action === "suspend_user" ? "admin_suspend_from_report" : "admin_ban_from_report", reportId:id},
+        });
+      } else if (action === "warn_user" || action === "restrict_user") {
+        await sendModerationNotice(report.reportedUserId, action === "warn_user" ? "warn" : "restrict", result.reason);
+      }
+      await recordObservation("user", id, admin.userId, observation.data);
 
       res.json({ success: true, newStatus });
     } catch (error) {
-      console.error('Report action error:', error);
+      console.error('Report action error:', safeDbError(error));
       res.status(500).json({ message: 'Failed to process report action' });
     }
   });
@@ -574,7 +611,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       const { id } = req.params;
       const admin = (req as any).admin;
       const evidence = await storage.getReportEvidence(id);
-      await storage.logAdminAction({
+      const audit = await storage.logAdminAction({
         adminId: admin.userId,
         action: 'review_report',
         targetType: 'report',
@@ -582,9 +619,10 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         details: { viewedEvidence: true, rows: evidence.length },
         ipAddress: (req as any).hashedIp,
       });
-      res.json({ evidence });
+      if (!audit) return res.status(503).json({message:'Evidence audit is unavailable.'});
+      res.set('Cache-Control', 'no-store').json({ evidence });
     } catch (error) {
-      console.error('Evidence fetch error:', error);
+      console.error('Evidence fetch error:', safeDbError(error));
       res.status(500).json({ message: 'Failed to load evidence' });
     }
   });
@@ -620,6 +658,8 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         return res.status(400).json({ message: 'Ban reason is required' });
       }
 
+      const policy = z.enum(appealPolicies).default("legacy").safeParse(req.body.appealPolicy);
+      if (!policy.success) return res.status(400).json({ message: "Invalid ban category." });
       const sanitizedReason = sanitizeText(reason, 500);
 
       let expiresAt: Date | null = null;
@@ -632,6 +672,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
           userId: id,
           bannedBy: admin.userId,
           reason: sanitizedReason,
+          appealPolicy: policy.data,
           expiresAt,
           isActive: true,
         },
@@ -661,6 +702,152 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     } catch (error) {
       console.error('Ban user error:', error);
       res.status(500).json({ message: 'Failed to ban user' });
+    }
+  });
+
+  // ========== SPAM WAVES: SAME NETWORK, BULK BAN, NETWORK BANS ==========
+  // The hashed sign-up IP (users.signup_ip_hash) is used here server-side
+  // only: no response and no audit row ever carries it. Admins act on a user
+  // ("ban this person's network"), never on a hash.
+
+  // Accounts created from the same network as this user, and optionally the
+  // accounts created within ±1 hour of it (?window=1h).
+  app.get('/api/admin/users/:id/same-network', requireAdmin, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!UUID_RE.test(id)) return res.status(404).json({ message: 'User not found' });
+      const user = await storage.getUser(id);
+      if (!user) return res.status(404).json({ message: 'User not found' });
+
+      const hash = await storage.getSignupIpHash(id);
+      const sameNetwork = hash ? await storage.getUsersBySignupIpHash(hash, id) : [];
+      let createdNearby: Awaited<ReturnType<typeof storage.getUsersCreatedBetween>> | undefined;
+      if (req.query.window === '1h' && user.createdAt) {
+        const at = new Date(user.createdAt).getTime();
+        createdNearby = await storage.getUsersCreatedBetween(new Date(at - 3600_000), new Date(at + 3600_000), id);
+      }
+      res.json({ networkKnown: !!hash, users: sameNetwork, ...(createdNearby ? { createdNearby } : {}) });
+    } catch (error) {
+      console.error('Same-network lookup error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to load accounts' });
+    }
+  });
+
+  // Ban many accounts at once (a spam wave). Each ban goes through the same
+  // path as a single ban (history row, live socket closed, audit row).
+  // Accounts that are missing, already banned, or admins are skipped.
+  const bulkBanSchema = z.object({
+    userIds: z.array(z.string().regex(UUID_RE)).min(1).max(200),
+    reason: z.string().trim().min(1).max(500),
+  });
+  app.post('/api/admin/users/bulk-ban', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    const parsed = bulkBanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Send 1 to 200 user ids and a reason' });
+    }
+    const admin = (req as any).admin;
+    const reason = sanitizeText(parsed.data.reason, 500);
+    let banned = 0;
+    let skipped = 0;
+    for (const userId of Array.from(new Set(parsed.data.userIds))) {
+      try {
+        const target = await storage.getUser(userId);
+        if (!target || await storage.getActiveBan(userId) || await storage.getAdminByUserId(userId)) {
+          skipped++;
+          continue;
+        }
+        await storage.banUserWithHistory(
+          { userId, bannedBy: admin.userId, reason, appealPolicy:"standard", expiresAt: null, isActive: true },
+          { reason, reportId: null, createdBy: admin.userId },
+        );
+        disconnectUser(userId);
+        await storage.logAdminAction({
+          adminId: admin.userId,
+          action: 'ban_user',
+          targetType: 'user',
+          targetId: userId,
+          details: { reason, bulk: true },
+          ipAddress: (req as any).hashedIp,
+        });
+        banned++;
+      } catch (error) {
+        console.error('Bulk ban: one user failed:', safeDbError(error));
+        skipped++;
+      }
+    }
+    // Duplicate ids in the request count as skipped too.
+    skipped += parsed.data.userIds.length - new Set(parsed.data.userIds).size;
+    res.json({ banned, skipped });
+  });
+
+  // Refuse new sign-ups from this user's sign-up network for 1–365 days.
+  const ipBanSchema = z.object({
+    userId: z.string().regex(UUID_RE),
+    reason: z.string().trim().min(1).max(500),
+    days: z.number().int().min(1).max(365),
+  });
+  app.post('/api/admin/ip-bans', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const parsed = ipBanSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: 'Send a user id, a reason and 1 to 365 days' });
+      }
+      const admin = (req as any).admin;
+      const { userId, days } = parsed.data;
+      const reason = sanitizeText(parsed.data.reason, 500);
+      const hash = await storage.getSignupIpHash(userId);
+      if (!hash) {
+        return res.status(409).json({ message: "This account's sign-up network is not known (it signed up before networks were recorded)." });
+      }
+      const ban = await storage.createIpBan({
+        ipHash: hash, reason, createdBy: admin.userId,
+        expiresAt: new Date(Date.now() + days * 24 * 3600_000),
+      });
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'create_ip_ban',
+        targetType: 'user',
+        targetId: userId,
+        details: { ipBanId: ban.id, reason, days },
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json({
+        ipBan: { id: ban.id, reason: ban.reason, createdBy: ban.createdBy, expiresAt: ban.expiresAt, createdAt: ban.createdAt },
+      });
+    } catch (error) {
+      console.error('Create IP ban error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to ban network' });
+    }
+  });
+
+  app.get('/api/admin/ip-bans', requireAdmin, apiLimiter, async (_req, res) => {
+    try {
+      res.json({ ipBans: await storage.listIpBans() });
+    } catch (error) {
+      console.error('List IP bans error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to load network bans' });
+    }
+  });
+
+  app.delete('/api/admin/ip-bans/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!UUID_RE.test(id) || !(await storage.deleteIpBan(id))) {
+        return res.status(404).json({ message: 'Network ban not found' });
+      }
+      const admin = (req as any).admin;
+      await storage.logAdminAction({
+        adminId: admin.userId,
+        action: 'delete_ip_ban',
+        targetType: 'ip_ban',
+        targetId: id,
+        details: {},
+        ipAddress: (req as any).hashedIp,
+      });
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Delete IP ban error:', safeDbError(error));
+      res.status(500).json({ message: 'Failed to lift network ban' });
     }
   });
 
@@ -1004,15 +1191,33 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     try {
       const { status, limit = '50', offset = '0' } = req.query;
 
+      const id = req.query.id;
+      if (id !== undefined && (typeof id !== 'string' || !UUID_RE.test(id))) {
+        return res.status(400).json({ message: 'Invalid report ID' });
+      }
       const reports = await storage.getAllPostReports(
         status as string | undefined,
         parseInt(limit as string),
-        parseInt(offset as string)
+        parseInt(offset as string), id
       );
 
-      res.json(reports);
+      // Post snapshots are shown inline, including for live posts.
+      // Audit each page without copying its contents into the log.
+      const shown = reports.filter(r => r.post.content != null).map(r => r.id);
+      if (shown.length) {
+        const audit = await storage.logAdminAction({
+          adminId: (req as any).admin.userId,
+          action: 'review_post_report',
+          targetType: 'report',
+          targetId: shown[0],
+          details: { viewedEvidence: true, reportIds: shown },
+          ipAddress: (req as any).hashedIp,
+        });
+        if (!audit) return res.status(503).json({message:"Evidence audit is unavailable."});
+      }
+      res.set('Cache-Control', 'no-store').json(await withCaseWork(reports,(req as any).admin.userId));
     } catch (error) {
-      console.error('Get admin post reports error:', error);
+      console.error('Get admin post reports error:', safeDbError(error));
       res.status(500).json({ message: 'Failed to fetch post reports' });
     }
   });
@@ -1024,7 +1229,9 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       const { action, adminNotes } = req.body;
       const admin = (req as any).admin;
 
-      if (!['dismiss', 'delete_post'].includes(action)) {
+      const observation = observationInput.safeParse(req.body.observation);
+      if (!observation.success) return res.status(400).json({ message: "Invalid observation label" });
+      if (!['dismiss', 'delete_post', 'review'].includes(action)) {
         return res.status(400).json({ message: 'Invalid action' });
       }
 
@@ -1034,50 +1241,20 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       if (!report) {
         return res.status(404).json({ message: 'Report not found' });
       }
-
-      let newStatus: string;
-      if (action === 'dismiss') {
-        newStatus = 'dismissed';
-      } else if (action === 'delete_post') {
-        newStatus = 'reviewed';
-
-        // Delete the post
-        const deleted = await storage.deletePost(report.postId);
-
-        if (!deleted) {
-          return res.status(404).json({ message: 'Post not found or already deleted' });
-        }
-
-        // Log admin action
-        await storage.logAdminAction({
-          adminId: admin.userId,
-          action: 'delete_post',
-          targetType: 'post',
-          targetId: report.postId,
-          details: { reportId: id, reasons: report.reasons },
-          ipAddress: (req as any).hashedIp,
-        });
-      } else {
-        newStatus = 'reviewed';
+      if (report.status !== 'pending') {
+        return res.status(409).json({ message: 'This report was already closed. Refresh the queue.' });
       }
 
-      // Update report status
-      await storage.updatePostReportStatus(
-        id,
-        newStatus,
-        admin.userId,
-        adminNotes ? sanitizeText(adminNotes, 500) : undefined
-      );
-
-      // Log admin action
-      await storage.logAdminAction({
-        adminId: admin.userId,
-        action: action === 'dismiss' ? 'dismiss_post_report' : 'review_post_report',
-        targetType: 'report',
-        targetId: id,
-        details: { action, adminNotes },
-        ipAddress: (req as any).hashedIp,
+      const result = await resolveReport({
+        kind:"post", id, adminId:admin.userId, action,
+        notes: typeof adminNotes === "string" ? sanitizeText(adminNotes,500) : undefined,
+        ipAddress:(req as any).hashedIp,
       });
+      if (!result) return res.status(409).json({message:"Case closed, reassigned or awaiting another reviewer. Refresh the queue."});
+      if ("missing" in result) return res.status(404).json({message:"Post not found or already deleted"});
+      if (result.code !== undefined) return res.status(result.code).json({message:result.error});
+      const newStatus = result.status;
+      await recordObservation("post", id, admin.userId, observation.data);
 
       res.json({ success: true, newStatus });
     } catch (error) {

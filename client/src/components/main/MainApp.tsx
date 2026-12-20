@@ -1,4 +1,5 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+import { lazyWithReload } from '@/lib/lazyWithReload';
 import { useQueryClient } from '@tanstack/react-query';
 import { AppHeader } from './AppHeader';
 import { TabNavigation } from './TabNavigation';
@@ -8,11 +9,11 @@ import { IncomingVoiceNoteBanner } from '../chat/voiceNote/IncomingVoiceNoteBann
 import { isVoiceNotesEnabled } from '@/lib/voiceNote/voiceFeature';
 
 // Lazy load tab components for code splitting
-const FeedTab = lazy(() => import('../feed/FeedTab').then(module => ({ default: module.FeedTab })));
-const ActiveUsersTab = lazy(() => import('../users/ActiveUsersTab').then(module => ({ default: module.ActiveUsersTab })));
-const ChatTab = lazy(() => import('../chat/ChatTab').then(module => ({ default: module.ChatTab })));
-const ProfileTab = lazy(() => import('../profile/ProfileTab').then(module => ({ default: module.ProfileTab })));
-const DuelsTab = lazy(() => import('@/pages/duels'));
+const FeedTab = lazyWithReload(() => import('../feed/FeedTab').then(module => ({ default: module.FeedTab })));
+const ActiveUsersTab = lazyWithReload(() => import('../users/ActiveUsersTab').then(module => ({ default: module.ActiveUsersTab })));
+const ChatTab = lazyWithReload(() => import('../chat/ChatTab').then(module => ({ default: module.ChatTab })));
+const ProfileTab = lazyWithReload(() => import('../profile/ProfileTab').then(module => ({ default: module.ProfileTab })));
+const DuelsTab = lazyWithReload(() => import('@/pages/duels'));
 
 export type TabType = 'local' | 'active' | 'chat' | 'duels' | 'profile';
 

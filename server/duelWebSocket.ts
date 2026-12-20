@@ -1,5 +1,6 @@
 import type { WebSocket } from "ws";
 import { revealNextQuestion, submitAnswer } from "./duelEngine";
+import { contactPaused } from "./safetyReview";
 import { storage } from "./storage";
 
 /**
@@ -43,16 +44,16 @@ export async function handleDuelWsMessage(
       const result = await submitAnswer(message.duelId, userId, message.questionId, message.selectedAnswer ?? "");
       ws.send(JSON.stringify({ type: "duelAnswerResult", duelId: message.duelId, ...result }));
       const duel = await storage.getDuel(message.duelId);
-      if (duel?.opponentId) {
+      if (result.accepted && !result.duplicate && duel?.opponentId) {
         const other = duel.challengerId === userId ? duel.opponentId : duel.challengerId;
-        send(other, { type: "duelOpponentProgress", duelId: duel.id, from: username });
+        if (!(await contactPaused(other))) send(other, { type: "duelOpponentProgress", duelId: duel.id, from: username });
       }
-      if (result.runComplete) {
+      if (result.accepted && !result.duplicate && result.runComplete) {
         const fresh = await storage.getDuel(message.duelId);
         if (fresh?.status === "completed") {
-          [fresh.challengerId, fresh.opponentId].forEach(uid => {
-            if (uid) send(uid, { type: "duelComplete", duelId: fresh.id, winnerId: fresh.winnerId });
-          });
+          for (const uid of [fresh.challengerId, fresh.opponentId]) {
+            if (uid && !(await contactPaused(uid))) send(uid, { type: "duelComplete", duelId: fresh.id, winnerId: fresh.winnerId });
+          }
         }
       }
       return true;

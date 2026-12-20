@@ -68,12 +68,7 @@ describe('buildLocationPatch — the exact PATCH /api/users/me payloads', () => 
 
 describe('CreatePostScreen has no location UI', () => {
   it('renders no Switch and publishes content only', async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: {retry: false, gcTime: 0},
-        mutations: {retry: false, gcTime: 0},
-      },
-    });
+    const queryClient = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}, mutations: {retry: false, gcTime: Infinity}}});
     let tree!: renderer.ReactTestRenderer;
     await act(async () => {
       tree = renderer.create(
@@ -116,12 +111,7 @@ describe('EditProfileScreen save wiring', () => {
     mockPut.mockResolvedValue({});
     mockGet.mockResolvedValue(mockUser);
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: {retry: false, gcTime: 0},
-        mutations: {retry: false, gcTime: 0},
-      },
-    });
+    const queryClient = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}, mutations: {retry: false, gcTime: Infinity}}});
     let tree!: renderer.ReactTestRenderer;
     await act(async () => {
       tree = renderer.create(

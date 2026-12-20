@@ -1,11 +1,21 @@
+const mockGet = jest.fn().mockResolvedValue({});
 const mockPost = jest.fn().mockResolvedValue({});
-jest.mock('./apiClient', () => ({ apiClient: { post: (...a: any[]) => mockPost(...a), get: jest.fn() } }));
+jest.mock('./apiClient', () => ({ apiClient: { post: (...a: any[]) => mockPost(...a), get: (...a: any[]) => mockGet(...a) } }));
 const mockGetAttestationToken = jest.fn();
 jest.mock('./attestation', () => ({ getAttestationToken: (...a: any[]) => mockGetAttestationToken(...a) }));
 
 import { duelApi } from './duelApi';
 
 beforeEach(() => { mockPost.mockClear().mockResolvedValue({}); mockGetAttestationToken.mockReset(); });
+
+it('sends proof before the timer starts and skips proof in casual play', async () => {
+  mockGetAttestationToken.mockResolvedValue({token: 'TOK', platform: 'ios'});
+  await duelApi.next('d1', 'u1');
+  expect(mockGet).toHaveBeenCalledWith('/api/duels/d1/next', {'x-attestation-token':'TOK', 'x-attestation-platform':'ios'});
+  await duelApi.next('d1');
+  expect(mockGet).toHaveBeenLastCalledWith('/api/duels/d1/next', undefined);
+  expect(mockGetAttestationToken).toHaveBeenCalledTimes(1);
+});
 
 describe('duelApi.answer attestation headers', () => {
   it('attaches x-attestation headers when a token is available', async () => {

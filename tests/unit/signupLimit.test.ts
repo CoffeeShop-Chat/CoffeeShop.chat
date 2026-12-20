@@ -8,11 +8,11 @@ import {
 } from "../../server/security";
 
 describe("signupLimitPerHour", () => {
-  it("defaults to 5 when nothing is set", () => {
-    expect(DEFAULT_SIGNUP_LIMIT_PER_HOUR).toBe(5);
-    expect(signupLimitPerHour(undefined)).toBe(5);
-    expect(signupLimitPerHour("")).toBe(5);
-    expect(signupLimitPerHour("   ")).toBe(5);
+  it("defaults to 50 when nothing is set", () => {
+    expect(DEFAULT_SIGNUP_LIMIT_PER_HOUR).toBe(50);
+    expect(signupLimitPerHour(undefined)).toBe(50);
+    expect(signupLimitPerHour("")).toBe(50);
+    expect(signupLimitPerHour("   ")).toBe(50);
   });
 
   it("takes a positive whole number", () => {
@@ -27,20 +27,20 @@ describe("signupLimitPerHour", () => {
   it.each(["0", "-5", "2.5", "3O", "30/hour", "1e3", "Infinity", "NaN", "off", "true"])(
     "falls back to the default for %j",
     (raw) => {
-      expect(signupLimitPerHour(raw)).toBe(5);
+      expect(signupLimitPerHour(raw)).toBe(50);
     },
   );
 });
 
 describe("signupLimitStartupLine", () => {
   it("states the limit in force", () => {
-    expect(signupLimitStartupLine(undefined)).toBe("Sign-up limit: 5 attempts per hour per address");
+    expect(signupLimitStartupLine(undefined)).toBe("Sign-up limit: 50 attempts per hour per address");
     expect(signupLimitStartupLine("30")).toBe("Sign-up limit: 30 attempts per hour per address");
   });
 
   it("says so when the setting was ignored", () => {
     const line = signupLimitStartupLine("3O");
-    expect(line).toContain("Sign-up limit: 5 attempts per hour per address");
+    expect(line).toContain("Sign-up limit: 50 attempts per hour per address");
     expect(line).toContain("SIGNUP_LIMIT_PER_HOUR");
     expect(line).toContain("IGNORED");
   });
@@ -70,8 +70,8 @@ describe("createUserLimiter", () => {
     return statuses;
   }
 
-  it("allows 5 attempts an hour from one address by default, refused ones included", async () => {
-    expect(await attemptsAllowed(undefined, 6)).toEqual([409, 409, 409, 409, 409, 429]);
+  it("allows independent clients up to the shared ceiling, refused attempts included", async () => {
+    expect(await attemptsAllowed(undefined, 51)).toEqual([...Array(50).fill(409), 429]);
   });
 
   it("honours SIGNUP_LIMIT_PER_HOUR", async () => {
@@ -91,6 +91,6 @@ describe("createUserLimiter", () => {
   });
 
   it("keeps the default when SIGNUP_LIMIT_PER_HOUR is unreadable", async () => {
-    expect(await attemptsAllowed("lots", 6)).toEqual([409, 409, 409, 409, 409, 429]);
+    expect(await attemptsAllowed("lots", 51)).toEqual([...Array(50).fill(409), 429]);
   });
 });

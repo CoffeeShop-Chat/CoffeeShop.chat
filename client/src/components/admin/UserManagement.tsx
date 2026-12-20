@@ -1,12 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../ui/use-toast';
 import { StampAvatar } from '@/components/ui/StampAvatar';
-import { Search, UserX, Trash2, ChevronLeft, ChevronRight, Shield } from 'lucide-react';
+import { Search, UserX, Trash2, ChevronLeft, ChevronRight, Shield, Share2, ListChecks } from 'lucide-react';
+import { Checkbox } from '../ui/checkbox';
 import BanUserDialog from './BanUserDialog';
 import DeleteConfirmDialog from './DeleteConfirmDialog';
 import { apiRequest } from '@/lib/queryClient';
+import { RiskTimeline } from "./RiskTimeline";
+import SameNetworkPanel from './SameNetworkPanel';
+import BulkBanDialog from './BulkBanDialog';
+import BlockedNetworks from './BlockedNetworks';
+import { listIpBans, type IpBanRow } from '@/lib/abuseToolsApi';
+import { BULK_BAN_MAX, selectAllUpTo, toggleSelection } from '@/lib/abuseTools';
 
 interface User {
   joinedVia?: 'open' | 'code' | 'nearby' | null;
@@ -31,6 +38,63 @@ export default function UserManagement() {
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [actionType, setActionType] = useState<'ban' | 'unban' | 'delete' | null>(null);
   const { toast } = useToast();
+
+  // Spam-wave tools: sub-view, select mode, same-network panel, network blocks.
+  const [view, setView] = useState<'users' | 'networks'>('users');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Map<string, string>>(new Map()); // id → username
+  const [bulkBanOpen, setBulkBanOpen] = useState(false);
+  const [networkUser, setNetworkUser] = useState<{ id: string; username: string } | null>(null);
+  const [ipBans, setIpBans] = useState<IpBanRow[] | null>(null);
+  const [ipBansLoading, setIpBansLoading] = useState(true);
+  const [ipBansFailed, setIpBansFailed] = useState(false);
+
+  const loadIpBans = useCallback(async () => {
+    setIpBansLoading(true);
+    setIpBansFailed(false);
+    try {
+      setIpBans(await listIpBans());
+    } catch {
+      setIpBansFailed(true);
+    } finally {
+      setIpBansLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadIpBans(); }, [loadIpBans]);
+
+  function setSelectedIds(ids: Set<string>) {
+    const names = new Map<string, string>(selected);
+    for (const u of users) names.set(u.id, u.username);
+    const next = new Map<string, string>();
+    ids.forEach(id => next.set(id, names.get(id) ?? ''));
+    setSelected(next);
+  }
+  const selectedIds = new Set(selected.keys());
+  const pageSelectable = users.filter(u => !u.isBanned).map(u => u.id);
+  const pageAllSelected = pageSelectable.length > 0 && pageSelectable.every(id => selected.has(id));
+
+  function togglePageAll() {
+    if (pageAllSelected) {
+      const next = new Set(selectedIds);
+      pageSelectable.forEach(id => next.delete(id));
+      setSelectedIds(next);
+    } else {
+      setSelectedIds(selectAllUpTo(selectedIds, pageSelectable));
+    }
+  }
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelected(new Map());
+  }
+
+  function afterAbuseAction() {
+    exitSelectMode();
+    setBulkBanOpen(false);
+    loadUsers();
+    loadIpBans();
+  }
 
   const pageSize = 20;
 
@@ -82,9 +146,9 @@ export default function UserManagement() {
     }
   }
 
-  async function handleBanUser(userId: string, reason: string, duration: number | null) {
+  async function handleBanUser(userId: string, reason: string, duration: number | null, appealPolicy: string) {
     try {
-      await apiRequest('POST', `/api/admin/users/${userId}/ban`, { reason, duration });
+      await apiRequest('POST', `/api/admin/users/${userId}/ban`, { reason, duration, appealPolicy });
 
       toast({
         title: 'Success',
@@ -173,6 +237,46 @@ export default function UserManagement() {
         <span className="h-px flex-1 bg-border" />
       </div>
 
+      {/* Sub-views */}
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border">
+        <div role="tablist" aria-label="Users views" className="flex gap-6">
+          <button
+            role="tab"
+            aria-selected={view === 'users'}
+            onClick={() => setView('users')}
+            className={`-mb-px border-b-2 py-2.5 text-sm ${view === 'users' ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'}`}
+          >
+            All users
+          </button>
+          <button
+            role="tab"
+            aria-selected={view === 'networks'}
+            onClick={() => setView('networks')}
+            className={`-mb-px inline-flex items-center gap-2 border-b-2 py-2.5 text-sm ${view === 'networks' ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'}`}
+          >
+            Blocked networks
+            <span className="rounded-full bg-card px-2 py-px font-mono text-[11px] text-foreground">{ipBans?.length ?? 0}</span>
+          </button>
+        </div>
+        {view === 'users' && (
+          <div className="pb-2">
+            <Button
+              size="sm"
+              variant={selectMode ? 'default' : 'outline'}
+              className={selectMode ? 'bg-foreground text-background hover:bg-foreground/90' : ''}
+              aria-pressed={selectMode}
+              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+            >
+              <ListChecks className="mr-1 h-4 w-4" aria-hidden="true" />
+              {selectMode ? 'Done selecting' : 'Select'}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {view === 'networks' ? (
+        <BlockedNetworks bans={ipBans} loading={ipBansLoading} failed={ipBansFailed} onReload={loadIpBans} />
+      ) : (<>
       {/* Search */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -202,6 +306,16 @@ export default function UserManagement() {
             <table className="w-full">
               <thead className="border-b border-border">
                 <tr>
+                  {selectMode && (
+                    <th className="w-11 p-4">
+                      <Checkbox
+                        checked={pageAllSelected}
+                        onCheckedChange={togglePageAll}
+                        disabled={pageSelectable.length === 0}
+                        aria-label="Select all on this page"
+                      />
+                    </th>
+                  )}
                   <th className="text-left p-4 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">User</th>
                   <th className="text-left p-4 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">Status</th>
                   <th className="text-left p-4 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">Rating</th>
@@ -212,11 +326,24 @@ export default function UserManagement() {
               </thead>
               <tbody>
                 {users.map((user) => (
-                  <tr key={user.id} className="border-b border-border last:border-0 hover:bg-accent/40 transition-colors">
+                  <tr key={user.id} className={`border-b border-border last:border-0 hover:bg-accent/40 transition-colors ${selected.has(user.id) ? 'bg-accent/60' : ''}`}>
+                    {selectMode && (
+                      <td className="p-4">
+                        <Checkbox
+                          checked={selected.has(user.id)}
+                          disabled={user.isBanned}
+                          onCheckedChange={() => setSelectedIds(toggleSelection(selectedIds, user.id))}
+                          aria-label={`Select ${user.username}`}
+                        />
+                      </td>
+                    )}
                     <td className="p-4">
                       <div className="flex items-center gap-3">
                         <StampAvatar seed={user.username} size="sm" />
-                        <span className="font-display text-foreground">{user.username}</span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="font-display text-foreground">{user.username}</span>
+                          <RiskTimeline userId={user.id} username={user.username}/>
+                        </div>
                         {user.joinedVia === 'nearby' && (
                           <span className="rounded-full border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-cap text-muted-foreground" title="Joined by being near the venue — never vetted by an invitation">
                             joined nearby
@@ -250,6 +377,14 @@ export default function UserManagement() {
                     </td>
                     <td className="p-4">
                       <div className="flex items-center justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setNetworkUser({ id: user.id, username: user.username })}
+                        >
+                          <Share2 className="w-4 h-4 mr-1" aria-hidden="true" />
+                          Same network
+                        </Button>
                         {user.isBanned ? (
                           <Button
                             size="sm"
@@ -321,6 +456,44 @@ export default function UserManagement() {
             <ChevronRight className="w-4 h-4 ml-1" />
           </Button>
         </div>
+      )}
+
+      </>)}
+
+      {/* Selection bar */}
+      {view === 'users' && selectMode && selected.size > 0 && (
+        <div
+          role="region"
+          aria-label="Selection"
+          className="sticky bottom-4 z-10 mx-auto flex w-fit flex-wrap items-center gap-4 rounded-2xl bg-foreground py-2.5 pl-5 pr-2.5 text-background shadow-lg"
+        >
+          <span className="text-sm font-semibold">{selected.size} selected</span>
+          <span className="font-mono text-[11px] uppercase tracking-cap text-background/70">
+            {selected.size >= BULK_BAN_MAX ? 'Limit reached — ban these first' : `up to ${BULK_BAN_MAX}`}
+          </span>
+          <Button size="sm" variant="outline" className="border-background/30 bg-transparent text-background hover:bg-background/10 hover:text-background" onClick={() => setSelected(new Map())}>
+            Clear
+          </Button>
+          <Button size="sm" variant="destructive" onClick={() => setBulkBanOpen(true)}>
+            Ban selected…
+          </Button>
+        </div>
+      )}
+
+      {bulkBanOpen && (
+        <BulkBanDialog
+          users={Array.from(selected, ([id, username]) => ({ id, username }))}
+          onClose={() => setBulkBanOpen(false)}
+          onDone={afterAbuseAction}
+        />
+      )}
+
+      {networkUser && (
+        <SameNetworkPanel
+          user={networkUser}
+          onClose={() => setNetworkUser(null)}
+          onChanged={() => { loadUsers(); loadIpBans(); }}
+        />
       )}
 
       {/* Ban Dialog */}

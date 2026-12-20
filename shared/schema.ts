@@ -4,7 +4,7 @@ import {
   AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, BANGLADESH_DISTRICTS,
 } from './constants';
 import type { Country, City } from './constants';
-import { pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, primaryKey } from "drizzle-orm/pg-core";
+import { check, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, primaryKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -37,9 +37,15 @@ export const users = pgTable("users", {
   beanBalance: integer("bean_balance").notNull().default(0), // cached balance in centibeans (1 Bean = 100); ledger is source of truth
   ageAttestedAt: timestamp("age_attested_at"),               // set at creation when the user confirms 18+; null on legacy/fixture rows
   joinedVia: varchar("joined_via", { length: 10 }),           // 'open' | 'code' | 'nearby' — how the account passed the joining rule; null on rows that predate it. Never in a public or other-user payload: only the admin user listing and the person's own data export.
+  // HMAC-SHA-256 of the sign-up IP (IP_HASH_SECRET), for spotting and banning
+  // spam waves from one network. Personal data: never in any client payload
+  // except the person's own data export; the admin tools use it server-side
+  // only. Null on rows that predate it (2026-12-16) or when the IP was unreadable.
+  signupIpHash: varchar("signup_ip_hash", { length: 64 }),
 }, (table) => [
   index("users_location_idx").on(table.latitude, table.longitude),
   index("users_last_active_idx").on(table.lastActive),
+  index("users_signup_ip_hash_idx").on(table.signupIpHash),
 ]);
 
 export const inviteCodes = pgTable("invite_codes", {
@@ -158,6 +164,8 @@ export const messages = pgTable("messages", {
   index("messages_sender_receiver_idx").on(table.senderId, table.receiverId),
   index("messages_receiver_read_idx").on(table.receiverId, table.isRead),
   index("messages_created_at_idx").on(table.createdAt),
+  // One conversation in time order (chat history, latest-message lookups).
+  index("messages_receiver_sender_created_idx").on(table.receiverId, table.senderId, table.createdAt),
 ]);
 
 // Anonymous sessions for non-registered users
@@ -167,6 +175,29 @@ export const anonymousSessions = pgTable("anonymous_sessions", {
   sessionToken: varchar("session_token", { length: 255 }).notNull().unique(),
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  // The every-minute expired-session sweep filters on expires_at; without an
+  // index it scanned the whole table (sessions now live 30 days).
+  index("anonymous_sessions_expires_at_idx").on(table.expiresAt),
+  index("anonymous_sessions_user_id_idx").on(table.userId),
+]);
+
+// A row means replies only. Keep private preferences out of public user payloads.
+export const closedInboxes = pgTable("closed_inboxes", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+});
+
+export const chatDismissals = pgTable("chat_dismissals", {
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  dismissedAt: timestamp("dismissed_at").notNull(),
+  throughAt: timestamp("through_at").notNull(),
+}, table => [primaryKey({ columns: [table.recipientId, table.senderId] })]);
+
+export const moderationDeliveries = pgTable("moderation_deliveries", {
+  key: text("key").primaryKey(),
+  claimedAt: timestamp("claimed_at").notNull().defaultNow(),
+  sentAt: timestamp("sent_at"),
 });
 
 export const ignoredUsers = pgTable("ignored_users", {
@@ -233,9 +264,18 @@ export const userRatings = pgTable("user_ratings", {
   // unique constraints on every run (a known drizzle-kit limitation diffing
   // multi-column `unique().on(...)` — same for `bean_tx_idem_uq` and array
   // defaults); the drop+add nets to the same state and is harmless.
-  uniqueIpUser: unique("user_ratings_ip_user_uq").on(table.ipAddress, table.ratedUserId),
+  // There is deliberately NO unique (ip, rated user) constraint any more: in a
+  // café everyone shares one IP, and it silently discarded every rating after
+  // the first (dropped 2026-12-16). One rating per rater and rated user is the
+  // rule (submitRating updates instead of inserting; the conversation-partner
+  // constraint below backs it). `ipAddress` (hashed) stays as an abuse signal.
   uniqueConversationRating: unique("user_ratings_convo_uq").on(table.conversationPartnerId, table.raterId, table.ratedUserId),
 }));
+
+// These moderation timestamps store UTC without an offset. Supply the same
+// UTC value for ORM inserts even when the database session uses local time.
+const moderationTimestamp = (name: string) =>
+  timestamp(name).defaultNow().$defaultFn(() => new Date()).notNull();
 
 export const userReports = pgTable("user_reports", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -243,7 +283,7 @@ export const userReports = pgTable("user_reports", {
   reportedUserId: uuid("reported_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   reasons: jsonb("reasons").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
   customReason: text("custom_reason"),
-  reportTimestamp: timestamp("report_timestamp").defaultNow().notNull(),
+  reportTimestamp: moderationTimestamp("report_timestamp"),
   createdAt: timestamp("created_at").defaultNow(),
   status: varchar("status", { length: 20 }).default("pending").notNull(), // pending, reviewed, dismissed
   reviewedBy: uuid("reviewed_by").references(() => users.id),
@@ -252,17 +292,31 @@ export const userReports = pgTable("user_reports", {
   contextType: varchar("context_type", { length: 20 }).default("profile").notNull(), // 'profile' | 'conversation' — conversation reports carry a reportEvidence snapshot
 }, (table) => [
   index("user_reports_status_idx").on(table.status),
+  index("user_reports_reviewed_idx").on(table.reviewedAt).where(sql`reviewed_at IS NOT NULL`),
   index("user_reports_reported_user_idx").on(table.reportedUserId),
 ]);
+
+// One active moderator request per account. Removed when its report closes.
+export const ageChecks = pgTable("age_checks", {
+  reportId: uuid("report_id").primaryKey().references(() => userReports.id, {onDelete:"cascade"}),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, {onDelete:"cascade"}),
+  state: text("state").notNull().default("requested"),
+  attempts: integer("attempts").notNull().default(0),
+  challenge: uuid("challenge"),
+  sessionId: uuid("session_id").unique(),
+  expiresAt: timestamp("expires_at", {withTimezone:true}),
+  lastPoll: timestamp("last_poll", {withTimezone:true}),
+});
 
 // Post reports for content moderation
 export const postReports = pgTable("post_reports", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   reporterId: uuid("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  // Keep the incident and immutable report_evidence snapshot if the post is deleted.
+  postId: uuid("post_id").notNull(),
   reasons: jsonb("reasons").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
   customReason: text("custom_reason"),
-  reportTimestamp: timestamp("report_timestamp").defaultNow().notNull(),
+  reportTimestamp: moderationTimestamp("report_timestamp"),
   createdAt: timestamp("created_at").defaultNow(),
   status: varchar("status", { length: 20 }).default("pending").notNull(), // pending, reviewed, dismissed
   reviewedBy: uuid("reviewed_by").references(() => users.id),
@@ -270,11 +324,70 @@ export const postReports = pgTable("post_reports", {
   adminNotes: text("admin_notes"),
 }, (table) => [
   index("post_reports_status_idx").on(table.status),
+  index("post_reports_reviewed_idx").on(table.reviewedAt).where(sql`reviewed_at IS NOT NULL`),
   index("post_reports_post_id_idx").on(table.postId),
   index("post_reports_reporter_id_idx").on(table.reporterId),
 ]);
 
-// Immutable evidence snapshot for conversation reports. Server-captured copy of
+// Work state is separate from public report records. Either report type
+// may own the row, and deleting that report removes the assignment.
+export const moderationCaseWork = pgTable("moderation_case_work", {
+  reportId: uuid("report_id").primaryKey(),
+  userReportId: uuid("user_report_id").references(() => userReports.id, {onDelete:"cascade"}),
+  postReportId: uuid("post_report_id").references(() => postReports.id, {onDelete:"cascade"}),
+  ownerId: uuid("owner_id").references(() => users.id, {onDelete:"set null"}),
+  claimUntil: timestamp("claim_until", {withTimezone:true}),
+  requestedBy: uuid("requested_by").references(() => users.id, {onDelete:"set null"}),
+}, () => [
+  check("case_work_source", sql`num_nonnulls(user_report_id,post_report_id)=1 AND report_id=coalesce(user_report_id,post_report_id)`),
+]);
+
+// Optional comparisons for closed cases. No transcripts or free-form model
+// output. The two unique references limit a report to one observation.
+export const moderationObservations = pgTable("moderation_observations", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  userReportId: uuid("user_report_id").unique().references(() => userReports.id, {onDelete:"cascade"}),
+  postReportId: uuid("post_report_id").unique().references(() => postReports.id, {onDelete:"cascade"}),
+  model: text("model").notNull(),
+  version: text("version").notNull(),
+  language: text("language").notNull(),
+  judgment: text("judgment").notNull(),
+  prediction: text("prediction"),
+  state: text("state").notNull().default("queued"),
+  attempts: integer("attempts").notNull().default(0),
+  readyAt: timestamp("ready_at", {withTimezone:true}).defaultNow().notNull(),
+  createdAt: timestamp("created_at", {withTimezone:true}).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", {withTimezone:true}),
+}, table => [
+  index("moderation_observations_ready_idx").on(table.state, table.readyAt),
+  index("moderation_observations_created_idx").on(table.createdAt),
+  check("moderation_observations_one_report", sql`num_nonnulls(${table.userReportId}, ${table.postReportId}) = 1`),
+]);
+
+// IDs only while sampling. A message deletion cancels any pending inference.
+export const moderationPilotJobs = pgTable("moderation_pilot_jobs", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  messageId: uuid("message_id").unique().references(() => messages.id, { onDelete: "set null" }),
+  generation: uuid("generation").notNull(),
+  state: text("state").notNull().default("queued"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index("moderation_pilot_jobs_created_idx").on(table.createdAt)]);
+
+// Reviewer labels stay separate from reports, enforcement and evidence.
+// No transcripts or free text in the feedback dataset.
+export const moderationPilotReviews = pgTable("moderation_pilot_reviews", {
+  reportId: uuid("report_id").primaryKey().references(() => userReports.id, { onDelete: "cascade" }),
+  model: text("model").notNull(),
+  version: text("version").notNull(),
+  prediction: text("prediction").notNull(),
+  category: text("category"),
+  language: text("language"),
+  escalatedBy: uuid("escalated_by").references(() => users.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index("moderation_pilot_reviews_created_idx").on(table.createdAt)]);
+
+// Immutable evidence snapshot for conversation, post and automatic reports. Server-captured copy of
 // the last messages between reporter and reported at report time; survives
 // message deletion AND account erasure — the report_id column deliberately
 // carries no FK, so evidence outlives its parent user_reports row if the
@@ -293,6 +406,7 @@ export const reportEvidence = pgTable("report_evidence", {
   capturedAt: timestamp("captured_at").defaultNow().notNull(),
 }, (table) => [
   index("report_evidence_report_idx").on(table.reportId),
+  index("report_evidence_post_author_idx").on(table.senderId).where(sql`message_type='post'`),
 ]);
 
 // Enforcement ladder actions (warn/restrict/ban records). Bans also keep their
@@ -306,13 +420,19 @@ export const moderationActions = pgTable("moderation_actions", {
   reason: text("reason").notNull(),
   source: varchar("source", { length: 10 }).notNull().default("admin"), // 'admin' | 'auto'
   reportId: uuid("report_id").references(() => userReports.id, { onDelete: "set null" }), // optional provenance; nulls on report deletion (history row survives)
-  expiresAt: timestamp("expires_at"),   // restrict only; null otherwise
+  expiresAt: timestamp("expires_at"),   // time-limited restrictions and temporary bans
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),      // admin user id; null for 'auto'; nulls on admin account deletion (history row survives)
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: moderationTimestamp("created_at"),
 }, (table) => [
   index("moderation_actions_user_idx").on(table.userId),
   index("moderation_actions_created_at_idx").on(table.createdAt),
 ]);
+
+// A report can support a single temporary cross-conversation limit.
+export const contactReviewLimits = pgTable("contact_review_limits", {
+  reportId: uuid("report_id").primaryKey().references(() => userReports.id, {onDelete:"cascade"}),
+  actionId: uuid("action_id").notNull().references(() => moderationActions.id, {onDelete:"cascade"}),
+}, table => [index("contact_review_limits_action_idx").on(table.actionId)]);
 
 // Admin users with role-based access and password authentication
 export const admins = pgTable("admins", {
@@ -339,8 +459,25 @@ export const admins = pgTable("admins", {
   index("admins_email_idx").on(table.email),
 ]);
 
+// Network bans: refuse new sign-ups whose hashed IP matches. Keyed by the
+// hash (never the raw IP). created_by is the admin's user id and nulls on that
+// account's deletion so the ban survives.
+export const ipBans = pgTable("ip_bans", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  ipHash: varchar("ip_hash", { length: 64 }).notNull(),
+  reason: text("reason").notNull(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [
+  index("ip_bans_ip_hash_idx").on(table.ipHash),
+]);
+
+export type IpBan = typeof ipBans.$inferSelect;
+
 // Banned users tracking
 export const bannedUsers = pgTable("banned_users", {
+  appealPolicy: text("appeal_policy").notNull().default("legacy"),
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
   bannedBy: uuid("banned_by").notNull().references(() => users.id),
@@ -353,6 +490,40 @@ export const bannedUsers = pgTable("banned_users", {
   index("banned_users_is_active_idx").on(table.isActive),
 ]);
 
+// A ban row can be reused. An appeal belongs only to its original ban instant.
+export const banAppeals = pgTable("ban_appeals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  banId: uuid("ban_id").notNull().references(()=>bannedUsers.id,{onDelete:"cascade"}),
+  bannedAt: timestamp("banned_at").notNull(),
+  originalModeratorId: uuid("original_moderator_id").references(()=>users.id,{onDelete:"set null"}),
+  statement: text("statement"),
+  status: text("status").notNull().default("pending"),
+  submittedAt: timestamp("submitted_at",{withTimezone:true}).notNull().defaultNow(),
+  decidedAt: timestamp("decided_at",{withTimezone:true}),
+  decidedBy: uuid("decided_by").references(()=>users.id,{onDelete:"set null"}),
+}, table=>[
+  unique("ban_appeals_once").on(table.banId,table.bannedAt),
+  index("ban_appeals_queue").on(table.status,table.submittedAt),
+  index("ban_appeals_decided_idx").on(table.decidedAt).where(sql`decided_at IS NOT NULL`),
+]);
+
+// Only a short-lived digest of the existing signup budget cookie. Never a user field.
+export const signupMarkers = pgTable("signup_markers", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, {onDelete:"cascade"}),
+  digest: text("digest").notNull(),
+  expiresAt: timestamp("expires_at", {withTimezone:true}).notNull(),
+}, table => [
+  index("signup_markers_digest_idx").on(table.digest),
+  index("signup_markers_expiry_idx").on(table.expiresAt),
+]);
+
+// Private link to the source ban only while the report is open.
+export const banEvasionReviews = pgTable("ban_evasion_reviews", {
+  reportId: uuid("report_id").primaryKey().references(() => userReports.id, {onDelete:"cascade"}),
+  banId: uuid("ban_id").notNull().references(() => bannedUsers.id, {onDelete:"cascade"}),
+  bannedAt: timestamp("banned_at").notNull(),
+});
+
 // Admin action logs for audit trail
 export const adminActionLogs = pgTable("admin_action_logs", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -362,10 +533,11 @@ export const adminActionLogs = pgTable("admin_action_logs", {
   targetId: uuid("target_id").notNull(),
   details: jsonb("details").$type<Record<string, any>>(),
   ipAddress: text("ip_address"), // hashed IP for security
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: moderationTimestamp("created_at"),
 }, (table) => [
   index("admin_action_logs_admin_id_idx").on(table.adminId),
   index("admin_action_logs_action_idx").on(table.action),
+  index("admin_action_logs_target_action_idx").on(table.targetId,table.action),
   index("admin_action_logs_created_at_idx").on(table.createdAt),
 ]);
 
@@ -552,7 +724,16 @@ export const userQuestionHistory = pgTable("user_question_history", {
 // All FKs reference users.id, which is immutable across the anonymous→registered
 // upgrade, so duel history and rating carry over for free (spec §4.7).
 
+export type DuelRules = {
+  timerMs: number;
+  basePoints: number;
+  speedBonus: number;
+  fullBonusMs: number;
+};
+
 export const duels = pgTable("duels", {
+  // Null only on games created before the fair-play rollout.
+  scoringRules: jsonb("scoring_rules").$type<DuelRules>(),
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   category: varchar("category", { length: 50 }),
   questionIds: text("question_ids").array().notNull(),
@@ -578,7 +759,7 @@ export const duelParticipants = pgTable("duel_participants", {
   finishedAt: timestamp("finished_at"),
   ratingBefore: integer("rating_before"),
   ratingAfter: integer("rating_after"),
-  earnAttested: boolean("earn_attested").notNull().default(false), // set true when this participant submitted an answer with a valid attestation token
+  earnAttested: boolean("earn_attested").notNull().default(false), // verified from first reveal through all accepted answers
 }, (table) => [
   unique("duel_participants_duel_user_uq").on(table.duelId, table.userId),
   index("duel_participants_user_idx").on(table.userId),
@@ -1156,7 +1337,7 @@ export type UserWithInterests = User & {
 };
 
 export type PostWithAuthor = Post & {
-  author: Omit<User, "ageAttestedAt" | "joinedVia">;
+  author: Omit<User, "ageAttestedAt" | "joinedVia" | "signupIpHash">;
   distance?: number;
 };
 
@@ -1245,6 +1426,11 @@ export type ServerInfo = {
 };
 
 export const ADMIN_ACTIONS = [
+  "view_moderator_accountability",
+  "claim_report",
+  "renew_report",
+  "release_report",
+  "escalate_report",
   "ban_user",
   "unban_user",
   "delete_user",
@@ -1255,19 +1441,32 @@ export const ADMIN_ACTIONS = [
   "dismiss_post_report",
   "warn_user",
   "restrict_user",
+  "suspend_user",
+  "pause_feature",
+  "resume_feature",
+  "request_local_summary",
 ] as const;
 export type AdminAction = typeof ADMIN_ACTIONS[number];
 
+/** A whole user row as it may leave the server: the hashed sign-up IP is never sent. */
+export type UserWithoutNetwork = Omit<User, "signupIpHash">;
+
 // Admin-specific extended types
 export type UserReportWithUsers = UserReport & {
-  reporter: User;
+  reporter: UserWithoutNetwork;
   reportedUser: User;
   reviewedByUser?: User;
 };
 
 export type PostReportWithDetails = PostReport & {
-  reporter: User;
-  post: PostWithAuthor;
+  reporter: Pick<User, "id" | "username">;
+  post: {
+    id: string;
+    content: string | null;
+    createdAt: Date | null;
+    deleted: boolean;
+    author: Pick<User, "username" | "averageRating"> & { id: string | null };
+  };
   reviewedByUser?: User;
 };
 
@@ -1293,7 +1492,7 @@ export type SupportFeatureRequestWithUser = SupportFeatureRequest & {
 };
 
 export type PostCommentWithAuthor = PostComment & {
-  author: User;
+  author: UserWithoutNetwork;
 };
 
 export const ghostModeSchema = z.object({ enabled: z.boolean() });

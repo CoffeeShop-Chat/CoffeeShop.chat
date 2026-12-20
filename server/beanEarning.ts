@@ -14,8 +14,8 @@ export async function creditDuelEarnings(duelId: string, winnerId: string | null
   const duel = await storage.getDuel(duelId);
   if (!duel || duel.isBotOpponent) return;
   const participants = await storage.getDuelParticipants(duelId);
+  if (participants.length !== 2 || !participants.every(p => p.earnAttested)) return;
   for (const p of participants) {
-    if (!p.earnAttested) continue;
     if (await storage.isBotUser(p.userId)) continue; // belt-and-suspenders
     const attempts = (await storage.getDuelAnswers(duelId, p.userId)).length;
     const raw = attempts * EARN_PER_ATTEMPT_CB + (p.userId === winnerId ? EARN_PER_WIN_CB : 0);

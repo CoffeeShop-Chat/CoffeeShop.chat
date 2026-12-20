@@ -30,6 +30,26 @@ export function SettingsScreen() {
   const {server} = useServer();
   const queryClient = useQueryClient();
 
+  const privacyKey = ['dmPrivacy', server, user?.id];
+  const privacy = useQuery({
+    queryKey: privacyKey,
+    queryFn: () => apiClient.get<{allowNewDms: boolean}>('/api/users/me/dm-privacy'),
+    enabled: !!user,
+    staleTime: 0,
+  });
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const savePrivacy = async (allowNewDms: boolean) => {
+    setSavingPrivacy(true);
+    try {
+      const saved = await apiClient.put('/api/users/me/dm-privacy', {allowNewDms});
+      queryClient.setQueryData(privacyKey, saved);
+    } catch {
+      Alert.alert('Could not save message settings', 'Please try again.');
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
+
   // Fetch email credential status
   const {data: emailStatus} = useQuery({
     queryKey: ['emailCredential', user?.id],
@@ -343,6 +363,20 @@ export function SettingsScreen() {
         </View>
 
         <Surface style={[styles.group, {borderColor: theme.colors.outline}]} elevation={0}>
+          {privacy.isError ? (
+            <Button onPress={() => privacy.refetch()}>Retry message settings</Button>
+          ) : (
+            <SettingsOption
+              icon="message-lock-outline"
+              title="Allow new direct messages"
+              subtitle="Turn this off so only people you’ve messaged can reply. Support and game bots still work."
+              type="switch"
+              disabled={!privacy.data || savingPrivacy}
+              switchValue={privacy.data?.allowNewDms ?? false}
+              onSwitchChange={savePrivacy}
+            />
+          )}
+          {rule}
           <SettingsOption
             icon="eye"
             title="Show Online Status"

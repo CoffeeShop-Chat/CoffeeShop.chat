@@ -192,11 +192,14 @@ export function DuelsHubScreen() {
         ) : (
           <>
             <Text style={styles.ctaTitle}>Find a duel</Text>
-            <Text style={styles.ctaSub}>5 Q · 15s each →</Text>
+            <Text style={styles.ctaSub}>Play now →</Text>
           </>
         )}
       </TouchableOpacity>
 
+      <Text style={{color: theme.colors.onSurfaceVariant, marginTop: 10}}>
+        Ranked duels require both players to use verified mobile apps throughout. Otherwise you play casually without rating changes or Beans. Play without AI or outside help.
+      </Text>
       {/* active duels */}
       <View style={styles.sectionHead}>
         <Text style={styles.monoCap}>active duels</Text>

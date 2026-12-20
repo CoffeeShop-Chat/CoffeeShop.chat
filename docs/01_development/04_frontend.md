@@ -60,7 +60,7 @@ All routes are declared in the `Router` component inside `App.tsx`. GA4 page-vie
 | `chat/` | `ChatTab.tsx`, `ChatWindow.tsx` — conversation list and the real-time chat view |
 | `feed/` | `FeedTab.tsx`, `FeedList.tsx`, `PostItem.tsx`, `PostReportDialog.tsx` — local/global post feed |
 | `comments/` | `CommentsList.tsx`, `CommentInput.tsx` — post comments |
-| `admin/` | `PostReportsQueue.tsx`, `ChangePasswordModal.tsx` — admin-specific UI |
+| `admin/` | `PostReportsQueue.tsx`, `ChangePasswordModal.tsx` — admin-specific UI; spam-wave tools: `SameNetworkPanel.tsx`, `BulkBanDialog.tsx`, `BlockNetworkDialog.tsx`, `BlockedNetworks.tsx` (Users tab; helpers in `lib/abuseTools.ts`, requests in `lib/abuseToolsApi.ts`) |
 | `onboarding/` | `OnboardingFlow.tsx`, `LandingPage.tsx`, `LocationPermissionModal.tsx` — first-run experience |
 | `profile/` | `ProfileTab.tsx`, `LinkEmailModal.tsx` — user profile view and email linking |
 | `users/` | `ActiveUsersTab.tsx` — nearby/active users list with interest-match percentages |
@@ -82,7 +82,7 @@ Manages the single WebSocket connection to `wss://<host>/ws`. Authentication is 
 
 - Connects when `user` is set; disconnects and cleans up when `user` is null.
 - Heartbeat: sends `{ type: "ping" }` every 30 seconds; closes the connection if 3 consecutive pongs are missed.
-- Reconnects with exponential back-off (base 1 s, max 60 s, ±25% jitter) for up to 10 attempts, then sets `connectionStatus` to `"failed"`.
+- Reconnects with back-off (`client/src/lib/reconnectBackoff.ts`: first retry 1–5 s, then 2 s, 4 s, … capped at 60 s, ±50% jitter) and **never gives up**; it also retries at once on the browser's `online` event and when the tab becomes visible. The attempt count is a ref, not state: as state, every change re-ran the connect effect, so each failure reconnected immediately (skipping the back-off) and it gave up after ~14 s, and a successful reconnect closed its own socket (found during a production deploy, 2026-12-16; pinned by `tests/unit/webSocketReconnect.test.ts`, which renders the real provider in jsdom).
 - Exposes `sendMessage(receiverId, content)`, `onMessage(cb)` (returns unsubscribe), `onMessageSent(cb)`, `isConnected`, and `connectionStatus`.
 
 Consumed via `useWebSocket()`.

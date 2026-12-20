@@ -73,21 +73,18 @@ is exceeded the server returns HTTP 429 and (for WebSocket messages) fires a
 | Limiter | Window | Limit | Endpoint / context |
 |---|---|---|---|
 | `apiLimiter` | 15 min | 400 requests | All `/api` routes |
-| `createUserLimiter` | 1 hour | 5 | Account creation |
+| `createUserLimiter` and `signupClientLimiter` | 1 hour | 50 per IP by default, 5 per cookie | Account creation |
 | `messageLimiter` | 1 min | 30 | REST message routes |
 | `postLimiter` | 15 min | 10 | Post creation |
 | `reportLimiter` | 1 hour | 10 | User/post reports |
 | `ratingLimiter` | 1 hour | 20 | User ratings |
-| `passwordResetLimiter` | 1 hour | 3 | Password reset requests |
+| `userResetLimit` | 1 hour | 3 per email, 30 per IP | User password reset requests |
 | `linkEmailLimiter` | 1 hour | 5 | Email linking |
-| `magicLinkLimiter` | 1 hour | 5 | Magic link requests |
-| `loginLimiter` | 15 min | 10 | Login attempts |
+| `userMagicLinkLimit` | 1 hour | 5 per email, 50 per IP | Magic link requests |
+| `userLoginLimit` | 15 min | 10 per email, 100 per IP | User login attempts |
 | WebSocket per-user | _(server/security.ts)_ | — | `sendMessage` via WS |
 
-**What to watch:** a sustained stream of `RATE_LIMIT_EXCEEDED` events in `security.log`
-targeting the same hashed IP or user ID is a signal of credential-stuffing, spam-account
-creation, or a malfunctioning client. Cross-reference the hash with the upstream reverse
-proxy logs to identify the originating IP if a block is needed.
+**What to watch** — Compare denials by endpoint and account. Many people may share a single mobile network address. Check independent evidence before intervening. See [Security baseline §2](../08_security/01_security_baseline.md) for the full limits.
 
 ---
 
@@ -189,6 +186,14 @@ delivery itself — the message is always persisted to the database.
   prune dead tokens from the table.
 
 ---
+
+## Automatic flag quality
+
+The admin panel shows confirmed, false positive and unassessed automatic cases closed in the last 30 days. Precision is confirmed divided by all explicitly assessed cases. A dismissal alone supplies no label. The denominator excludes unassessed cases, so the number depends on which cases moderators label. It cannot measure missed abuse or the false positive rate across all harmless messages. The [offline evaluation](../08_security/06_moderation_readiness.md) measures prompt behavior on labeled synthetic examples separately.
+
+## Local model comparisons
+
+The [observation dashboard](03_moderation_observation.md) measures agreement with independent staff labels on selected closed reports. Review the counts, abstentions and label disagreements by language and type of concern. The automatic flag precision metric above has a different population and denominator.
 
 ## Summary: Key Log Strings to Alert On
 

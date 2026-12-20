@@ -30,7 +30,7 @@ cp .env.example .env        # then fill in the values it asks for
 docker compose up --build
 ```
 
-To develop without Docker you need Node.js 20 and PostgreSQL 14+:
+To develop without Docker you need Node.js 24 and PostgreSQL 14+:
 
 ```bash
 npm install

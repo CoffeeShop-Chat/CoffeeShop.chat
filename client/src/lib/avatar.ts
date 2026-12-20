@@ -32,7 +32,7 @@ export interface StampAvatarSpec {
 export function avatarFor(idOrName: string): StampAvatarSpec {
   const h = hash(idOrName || "");
   const pattern = PATTERNS[h % PATTERNS.length];
-  const color = PALETTE[(h >> 8) % PALETTE.length];
+  const color = PALETTE[(h >>> 8) % PALETTE.length]; // unsigned shift: `>>` went negative for half of all hashes
   const glyph = (idOrName || "").replace(/[^A-Za-z]/g, "").charAt(0).toUpperCase() || "?";
   return { pattern, color, glyph };
 }

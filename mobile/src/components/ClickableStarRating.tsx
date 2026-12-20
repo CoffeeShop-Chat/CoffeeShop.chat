@@ -6,6 +6,7 @@ import {useQuery, useMutation} from '@tanstack/react-query';
 import {apiClient} from '@services/apiClient';
 import {queryClient} from '@services/queryClient';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {ratingSummary} from '@utils/ratingDisplay';
 
 interface ClickableStarRatingProps {
   userId: string;
@@ -23,7 +24,7 @@ export function ClickableStarRating({
   size = 'small',
 }: ClickableStarRatingProps) {
   const theme = useAppTheme();
-  const [rating, setRating] = useState(5.0);
+  const [rating, setRating] = useState<number | null>(null);
   const [count, setCount] = useState(0);
   const [showRatingModal, setShowRatingModal] = useState(false);
 
@@ -52,12 +53,11 @@ export function ClickableStarRating({
       const data = await apiClient.get<{rating: number; count: number}>(
         `/api/users/${userId}/rating`,
       );
-      // If count is 0, display default 5.0 rating
-      setRating(data.count === 0 ? 5.0 : data.rating || 5.0);
+      setRating(data.rating ?? null);
       setCount(data.count || 0);
     } catch (error) {
       console.error('Error fetching user rating:', error);
-      setRating(5.0);
+      setRating(null);
       setCount(0);
     }
   };
@@ -96,21 +96,27 @@ export function ClickableStarRating({
   const starSize = size === 'small' ? 14 : size === 'medium' ? 18 : 22;
   const textSize = size === 'small' ? 12 : size === 'medium' ? 14 : 16;
 
+  const summary = ratingSummary(rating, count);
+
   return (
     <View style={styles.container}>
       <TouchableOpacity
         onPress={handleRatingPress}
         disabled={!conversationPartnerId || !canRate}
         style={styles.ratingButton}>
-        <Icon name="star" size={starSize} color={theme.colors.warn} />
+        <Icon
+          name={summary.rated ? 'star' : 'star-outline'}
+          size={starSize}
+          color={summary.rated ? theme.colors.warn : theme.colors.onSurfaceVariant}
+        />
         <Text
           style={[
             styles.rating,
             {fontSize: textSize, color: theme.colors.onSurfaceVariant},
           ]}>
-          {(rating || 5.0).toFixed(1)}
+          {summary.text}
         </Text>
-        {showCount && (
+        {showCount && summary.rated && (
           <Text
             style={[
               styles.count,

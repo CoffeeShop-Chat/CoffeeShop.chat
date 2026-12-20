@@ -3,13 +3,12 @@ import { cn } from "@/lib/utils";
 
 const R = 26;
 const C = 2 * Math.PI * R;
-const TOTAL_MS = 15000;
 
 // Circular timer: the arc depletes over the question window and warms from
 // crema → warn (≤7s) → danger (≤4s). Semantic tokens only.
-export function CountdownRing({ remainingMs }: { remainingMs: number }) {
+export function CountdownRing({ remainingMs, totalMs }: { remainingMs: number; totalMs: number }) {
   const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
-  const frac = Math.max(0, Math.min(1, remainingMs / TOTAL_MS));
+  const frac = Math.max(0, Math.min(1, remainingMs / totalMs));
   const offset = C * (1 - frac);
   const tone =
     seconds <= 4 ? "stroke-destructive" : seconds <= 7 ? "stroke-warn" : "stroke-primary";

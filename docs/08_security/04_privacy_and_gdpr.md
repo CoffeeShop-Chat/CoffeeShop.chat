@@ -24,6 +24,8 @@ The same hashing logic is exposed as `hashWebSocketIp(req: IncomingMessage)` for
 
 **Compliance basis**: Article 4(5) pseudonymisation; Article 5(1)(c) data minimisation. HMAC-SHA-256 with a secret key is not reversible, and the IPv4 address space is too small to protect an unsalted hash against brute-force — the keyed HMAC closes that gap. The same client always produces the same hash within a key lifetime, which is sufficient for rate-limiting and pattern detection purposes.
 
+**Stored sign-up network (`users.signup_ip_hash`, since 2026-12-16).** For open sign-up, the hashed IP of the sign-up request is kept on the account so an admin can see accounts made from one network and stop a spam wave (`ip_bans`, see [User and Admin Management §13](../07_business_process/02_user_and_admin_management.md)). It is the same keyed HMAC as above — no raw IP is ever stored. It is personal data (pseudonymised, not anonymous): it appears in **no** client payload except the person's own export (`profile.signupIpHash`); whole-row admin queries select every column except it (`userColumnsWithoutNetwork` in `server/storage.ts`), and the admin tools never return it or write it into an audit row. It is deleted with the `users` row. Legitimate interest: preventing abuse of a service without registration. Hashes are only comparable while `IP_HASH_SECRET` stays the same (it is set in production); rotating the secret makes every stored hash and ban unmatchable. Rows created before 2026-12-16 have null.
+
 ---
 
 ## 2. Location Coordinate Rounding
@@ -123,6 +125,10 @@ Security log files in production (`logs/security.log`, `logs/app.log`) are cappe
 | User reports / post reports | Retained for moderation audit trail |
 | Report evidence snapshots (`reportEvidence`) | Up to 90 days past the parent report's terminal status (or 90 days past capture if the parent report was deleted) — see retention-exception note below |
 | Invite requests (`invite_requests`) | Until admin action — no automatic expiry. `approved` rows persist as history (the requester's own account is separate); `denied` rows should be periodically purged by the operator (manual, no scheduled sweep) — see §11 below |
+| Sign-up network hash (`users.signup_ip_hash`) | Same as the profile: deleted with the account |
+| Signup check (`signup_markers`) | Keyed digest of the existing random cookie for an hour after signup. Expired rows are ignored and swept every minute. Deleting the user removes their row. |
+| Open evasion review (`ban_evasion_reviews`) | Link to a specific ban until case resolution, case deletion or source ban deletion. Only moderators see the linked username and ban time. Case history retains the signal category without the matching values. |
+| Network bans (`ip_bans`) | Until `expires_at` (1–365 days, set by the admin) or lifted; expired rows are ignored and hold only a hash, a reason and dates |
 | Security logs | 5 files × 10 MB rotating (production) |
 
 ---
@@ -141,7 +147,11 @@ Requires a valid session **and** a CSRF token. Permanently deletes the caller's 
 
 **Erasure keeps other people's counters honest.** `post_likes.user_id` and `post_comments.user_id` are `ON DELETE CASCADE`, and a cascade runs no application code — so simply deleting the user would drop their likes/comments from *other people's* posts while `posts.like_count` / `posts.comment_count` stayed put, leaving a permanent, compounding over-count on content the erased user did not even own. `deleteUserCompletely` therefore decrements the affected posts and deletes those rows explicitly, inside the same transaction, before deleting the user (the same belt-and-suspenders rule this routine already applies to the PII rows: never let an FK cascade do bookkeeping). Pinned by `tests/integration/gdpr.test.ts`.
 
+**Where people find them.** On the web: Profile → Settings → **Export my data** (downloads `coffeeshop-data-<username>-<date>.json`) and **Delete my account** (a confirm dialog, then sign-out). Until 2026-12-16 the web app had neither button although the Terms and Privacy Policy pointed to them (found in a pre-launch walkthrough). Sign-out on an account with no verified email now warns first, because an anonymous account cannot be reached again after signing out.
+
 Both operations are scoped to the authenticated caller only (the user ID comes from the session, not from a request parameter), so a user can only export or erase their own account.
+
+**Post evidence.** A reported post has a separate snapshot of its text, author ID, post ID and creation time. The report remains reviewable after post or author deletion. Deleting the reporter removes the report. The daily sweep retains evidence while pending and purges it 90 days after review or dismissal, or 90 days after capture when orphaned.
 
 **Retention exception — report evidence snapshots.** Account erasure is not absolute: when a
 conversation report has been filed (`contextType: 'conversation'`), the captured transcript
@@ -180,7 +190,7 @@ Source: `server/friendRoutes.ts` (`sanitizeFriendUser`, `registerFriendRoutes`),
 The Friends graph (a mutual-consent relationship — see `docs/01_development/06_api_and_websocket.md` → "Friends") is built to **preserve the anti-stalking invariants above**, not weaken them:
 
 1. **Mutual consent only** — there is no one-way "follow". A friendship requires an explicit request **and** an explicit accept; either side can remove it at any time (`DELETE /api/friends/:userId`).
-2. **Registered-only on both ends** — anonymous accounts can neither send nor receive requests (`403 "Register to add friends"`), so the graph cannot be used to track throwaway/anonymous identities.
+2. **Anonymous accounts: allowed, with a small cap** (changed 2026-12-16; it used to be registered-only on both ends). Everyone joins anonymous, so registered-only meant nobody could add a friend until they linked an email. An anonymous account may now have at most `ANON_FRIENDS_CAP` (20) friends. The trade-off: the graph can now link anonymous identities, but only with each one's explicit accept, never with location or presence (point 4), and a block still breaks it (point 3).
 3. **Never bypasses block/ignore** (preserves invariant 1) — ignoring a user **breaks** any existing friendship (`ignoreUser` calls `deleteFriendship`), and a new request is refused whenever an ignore exists in **either direction** (`403`). Friendship grants no contact path around a block.
 4. **No location, distance, or presence in friend payloads** (preserves invariant 5) — `sanitizeFriendUser` strips latitude/longitude **and** `lastActive`; friend lists and requests expose only profile fields + `isPro`, never online/last-seen state or any distance. Being someone's friend reveals no location and no presence.
 5. **Silent decline** — declining a request leaves a silent tombstone: the requester is not notified and a re-request is a no-op, so a declined party gets no harassment feedback loop or retry signal.
@@ -290,7 +300,7 @@ The self-serve `POST /api/invite/request` endpoint (see [Security Baseline](./01
 
 - **Minimal collection**: `email` (unique, lowercased) and an optional free-text `message` (≤500 chars, same `sanitizeText` sanitation as other user-supplied text). No IP address is stored on the row — the rate limiter's in-memory bucket is the only IP-adjacent state, and it is not persisted.
 - **No PII in audit logs**: the admin `approve`/`deny`/`delete` actions are logged via `storage.logAdminAction`, but the requester's email is deliberately **excluded** from the logged `details` — so deleting the `invite_requests` row (see next point) is a real erasure, not one that leaves the email recoverable from the audit trail.
-- **Erasure**: `DELETE /api/admin/invite-requests/:id` (admin-only, audit-logged) permanently removes the row, which also frees that email address for a fresh re-application. There is no self-serve erasure path for a requester who never created an account (they have no session to authenticate a `DELETE /api/users/me`-style request) — an erasure request from a non-applicant should be handled manually by the operator via this endpoint. Account deletion (`DELETE /api/users/me` → `storage.deleteUserCompletely`) also erases any `invite_requests` row matching the deleted account's linked email (case-insensitive), so a requester who later registers and deletes their account isn't left behind in the invite queue; requesters who never registered remain covered only by the manual purge above.
+- **Erasure**: `DELETE /api/admin/invite-requests/:id` (admin-only, audit-logged) permanently removes the row, which also frees that email address for a fresh re-application. There is no self-serve erasure path for a requester who never created an account (they have no session to authenticate a `DELETE /api/users/me`-style request) — an erasure request from a non-applicant should be handled manually by the operator via this endpoint. Account deletion (`DELETE /api/users/me` → `storage.deleteUserCompletely`) also erases any `invite_requests` row matching the deleted account's linked email (case-insensitive; the email is read from `user_credentials`, where the app keeps it, as well as `users.email` — before 2026-12-16 only `users.email` was checked, which the app never fills, so the row was left behind), so a requester who later registers and deletes their account isn't left behind in the invite queue; requesters who never registered remain covered only by the manual purge above.
 - **Manual purge expectation**: `denied` rows have no automatic expiry or scheduled sweep (unlike report-evidence's 90-day purge job). The operator is expected to periodically delete stale `denied` rows via the admin panel as a data-minimisation practice — see [Runbooks](../05_operations/02_runbooks.md) → "Review the Invite Request Queue".
 - **Approved rows**: kept as a durable record linking the request to the minted `invite_codes` row (`inviteCodeId`); not purged automatically, since they document why a code was issued.
 
@@ -307,3 +317,13 @@ When a server's joining rule is `nearby` or `nearby_or_code`, a newcomer may off
 **Venue position.** The venue's coordinates are never returned by the public API, but the yes/no nearby check plus the public radius lets someone determined recover the position to within metres in a few minutes. This is acceptable for a public venue and is why a venue must never be a private address.
 
 Limits: a device position can be faked, so this is a convenience for real visitors, not access control. A server whose published Terms treat invitations as its age control (coffeeshop.chat's do, §2.2) must keep the `code` rule, or change its Terms and Privacy Policy first.
+
+## Age and child-safety reviews
+
+Safety checks run locally. A flagged submission, including one withheld from publication, may be stored in the restricted evidence viewer with recent text from the same conversation. The check looks back at most 30 minutes and four messages. Evidence and account holds use the existing report retention and audit mechanisms. A safety pause preserves access to data export, CSRF, deletion and logout through an existing session. See [Content moderation](05_content_moderation.md).
+
+[Local model observation](../06_analytics/03_moderation_observation.md) is optional and uses existing report text after an explicit human assessment. Evidence may contain identifying text even with speaker aliases. Keep the local service offline with prompt logging disabled. Only super admins receive aggregate results. Comparison rows reference a report, contain labels and processing metadata, and expire after 30 days. Report deletion removes linked comparison rows. This feature does not extend evidence retention.
+
+## Inbox and check-in preferences
+
+The export includes the caller's own inbox setting and prompt dismissals. Both tables cascade on account deletion. A dismissal stores the pair of accounts, the time of the choice and the time of the last message covered. Expired rows are purged hourly. Delivery records contain a case or date key and delivery times. They are removed after 30 days, except for keys still needed to avoid repeated alerts for open cases. Staff emails contain only counts and a link. See [content moderation](05_content_moderation.md) for local summary limits.

@@ -54,17 +54,17 @@ export const allowedRedirectHosts = new Set(
 // Canonical host used when an incoming Host header is not on the allow-list.
 export const canonicalHost = (process.env.CANONICAL_HOST || 'coffeeshop.chat').toLowerCase();
 
-// CSP script-src. In production we enforce with the per-request nonce (the only
-// inline script served in prod — the GA4 loader — carries the nonce, injected in
-// server/index.ts). In development Vite serves its own un-nonced HMR / React-
+// Production uses a per-request nonce. Vite serves its own HMR and React
 // refresh inline scripts, so 'unsafe-inline' must stay. Per the CSP spec a nonce
 // makes 'unsafe-inline' inert, so the two are mutually exclusive by env. (F-M07)
+function scriptNonce(nonce: string) {
+  return `'nonce-${nonce}'`;
+}
+
 export function buildScriptSrc(nonce: string, isProd: boolean): string[] {
   return [
     "'self'",
-    isProd ? `'nonce-${nonce}'` : "'unsafe-inline'",
-    "https://www.googletagmanager.com",
-    "https://www.google-analytics.com",
+    isProd ? scriptNonce(nonce) : "'unsafe-inline'",
   ];
 }
 
@@ -164,59 +164,55 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
     next();
   });
 
-  // Security headers with Helmet
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const nonce = res.locals.nonce;
-
-    helmet({
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          scriptSrc: buildScriptSrc(nonce, process.env.NODE_ENV === 'production'),
-          styleSrc: [
-            "'self'",
-            // Allow inline styles for React components and UI libraries (Radix UI, etc.)
-            // Inline styles are necessary for dynamic positioning, animations, and theming
-            // Security note: inline styles cannot execute code, so this is safe
-            // IMPORTANT: We use 'unsafe-inline' for styles (not nonce) because:
-            // 1. CSS cannot execute arbitrary code (safe by design)
-            // 2. React/libraries heavily use inline styles for dynamic theming
-            // 3. CSP spec ignores 'unsafe-inline' when nonce is present, so we omit nonce for styles
-            "'unsafe-inline'",
-            "https://fonts.googleapis.com"  // Allow Google Fonts CSS
-          ],
-          imgSrc: ["'self'", "data:", "https:", "https://api.dicebear.com"],
-          connectSrc: [
-            "'self'",
-            "wss:",
-            "ws:",
-            "https://*.google-analytics.com",
-            "https://*.analytics.google.com"
-          ],
-          fontSrc: [
-            "'self'",
-            "https://fonts.gstatic.com"  // Allow Google Fonts files
-          ],
-          objectSrc: ["'none'"],
-          mediaSrc: ["'self'"],
-          frameSrc: ["'none'"],
-          // Force https for subresources in production only. In dev the server is
-          // plain http, so upgrading (helmet's default) makes scripts fail over a
-          // LAN IP (https://<ip> → SSL error → blank page). null removes the default.
-          upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
-        },
+  // Normalize the policy once per app. Helmet resolves the nonce per response.
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: process.env.NODE_ENV === 'production'
+          ? ["'self'", (_req, res) => scriptNonce((res as Response).locals.nonce)]
+          : buildScriptSrc('', false),
+        styleSrc: [
+          "'self'",
+          // Allow inline styles for React components and UI libraries (Radix UI, etc.)
+          // Inline styles are necessary for dynamic positioning, animations, and theming
+          // Security note: inline styles cannot execute code, so this is safe
+          // IMPORTANT: We use 'unsafe-inline' for styles (not nonce) because:
+          // 1. CSS cannot execute arbitrary code (safe by design)
+          // 2. React/libraries heavily use inline styles for dynamic theming
+          // 3. CSP spec ignores 'unsafe-inline' when nonce is present, so we omit nonce for styles
+          "'unsafe-inline'",
+          "https://fonts.googleapis.com"  // Allow Google Fonts CSS
+        ],
+        imgSrc: ["'self'", "data:", "https:", "https://api.dicebear.com"],
+        connectSrc: [
+          "'self'",
+          "wss:",
+          "ws:",
+        ],
+        fontSrc: [
+          "'self'",
+          "https://fonts.gstatic.com"  // Allow Google Fonts files
+        ],
+        objectSrc: ["'none'"],
+        mediaSrc: ["'self'"],
+        frameSrc: ["'none'"],
+        // Force https for subresources in production only. In dev the server is
+        // plain http, so upgrading (helmet's default) makes scripts fail over a
+        // LAN IP (https://<ip> → SSL error → blank page). null removes the default.
+        upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
       },
-      // HSTS only when actually served over https (production). Sending it in dev
-      // over http is ignored by browsers and would pin https if dev ever used TLS.
-      hsts: process.env.NODE_ENV === 'production'
-        ? { maxAge: 31536000, includeSubDomains: true, preload: true }
-        : false,
-      referrerPolicy: {
-        policy: 'strict-origin-when-cross-origin' // Prevent referrer leakage to third parties
-      },
-      crossOriginEmbedderPolicy: false, // Required for some third-party resources
-    })(req, res, next);
-  });
+    },
+    // HSTS only when actually served over https (production). Sending it in dev
+    // over http is ignored by browsers and would pin https if dev ever used TLS.
+    hsts: process.env.NODE_ENV === 'production'
+      ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+      : false,
+    referrerPolicy: {
+      policy: 'strict-origin-when-cross-origin' // Prevent referrer leakage to third parties
+    },
+    crossOriginEmbedderPolicy: false, // Required for some third-party resources
+  }));
 
   // Apply CORS middleware only to /api routes
   // This allows static files to bypass CORS entirely
@@ -244,8 +240,9 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
       if (path.startsWith("/api")) {
         let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
 
-        // Only include response bodies in development to prevent sensitive data leaks
-        if (process.env.NODE_ENV !== 'production' && capturedJsonResponse) {
+        // Keep chat, report evidence and staff data out of development logs too.
+        const privatePath = /^\/api\/(?:admin|messages|reports|age-verification|ban-appeal|csrf-token)(?:\/|$)/.test(path);
+        if (process.env.NODE_ENV !== 'production' && !privatePath && capturedJsonResponse) {
           logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
         }
 

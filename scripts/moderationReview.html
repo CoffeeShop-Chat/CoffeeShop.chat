@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Independent review · GeoWhisper</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.5 system-ui,sans-serif;color:#182f2c;background:#f6f5ef;--ink:#125c51;--line:#ccd6ce}
+body{margin:0}main{width:min(1060px,100%);margin:auto;padding:26px 30px 34px}
+header,nav,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:15px;border-bottom:1px solid var(--line)}h1,h2,p{margin:0}
+h1{font:600 clamp(26px,3.6vw,38px)/1.2 Georgia,serif;margin-top:4px}
+h2{font-size:18px}small,.note{color:#46605b;font-size:14px}
+.eyebrow{color:var(--ink);font-size:12px;text-transform:uppercase;letter-spacing:.14em;font-weight:bold}
+progress{display:block;width:180px;accent-color:var(--ink);height:10px;margin:7px 0}
+details{margin:14px 0;color:#36504b;font-size:15px}summary{cursor:pointer;font-weight:600}details p{margin-top:7px}
+.layout{display:grid;grid-template-columns:1.1fr 1fr;gap:20px;align-items:start}
+article,section{padding:21px;background:#fff;border:1px solid var(--line);border-radius:16px}
+#dialogue{display:grid;gap:14px;margin:19px 0}
+.turn{background:#f1f3f1;padding:13px 16px;border-radius:12px;max-width:94%;justify-self:start;overflow-wrap:anywhere;white-space:pre-wrap;font-size:18px}
+.target{background:#e0f3ed;justify-self:end;border-right:4px solid var(--ink)}
+.turn b{display:block;font:600 13px/1.6 system-ui,sans-serif;color:var(--ink);margin-bottom:5px}
+code{font-size:11px;overflow-wrap:anywhere;color:#536962}
+fieldset{border:0;padding:0;margin:0;min-width:0}legend{font-size:18px;font-weight:650;padding:0 0 5px}
+label{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin-top:7px;cursor:pointer;font-weight:550;font-size:15px}
+label:has(input:checked){background:#def3ec;border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+label span span{display:block;font-size:14px;font-weight:400;color:#38554f}
+input[type=radio]{accent-color:var(--ink);width:17px;height:17px;flex-shrink:0}
+nav{margin-top:18px}footer{border-top:1px solid var(--line);padding-top:14px;margin-top:18px}
+button{color:var(--ink);cursor:pointer;font:600 14px system-ui;padding:10px 13px;border:1px solid var(--line);border-radius:9px;background:white}
+button:hover{border-color:var(--ink)}button:disabled{opacity:.45;cursor:default}button.primary{background:var(--ink);color:white}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #bd6e16;outline-offset:2px}
+#status{color:var(--ink);font-weight:550;font-size:14px;margin-top:10px}
+@media(max-width:740px){main{padding:15px}.layout{grid-template-columns:1fr;gap:12px}article,section{padding:15px}header{gap:5px}progress{display:inline-block;margin-left:10px;width:90px}.turn{font-size:17px}nav,footer{gap:7px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="eyebrow">GeoWhisper · Independent review</div><h1 id="title"></h1></div>
+<div><strong id="count" aria-live="polite"></strong><progress aria-label="Review progress"></progress></div>
+</header>
+<p class="note" style="margin-top:12px">Offline exercise for adults. Invented examples include insults, threats and child-safety topics. Work independently.</p>
+<details><summary>How to decide · <span lang="bn">নির্দেশনা</span></summary>
+<p>Judge only the highlighted speaker. Consider who said what, when it happened, whether someone quoted another person and whether teasing was welcome. An age disclosure means the speaker says they are currently under 18. Exploitation involves sexual targeting of a minor or seeking or trading abuse material.</p>
+<p>Choose the most serious supported issue. Prioritize exploitation, underage disclosure, violence, harassment, then other harm. Use insufficient context if the meaning is unclear. You may save a draft and stop at any time.</p>
+<p lang="bn">সবুজ রঙে দেখানো বক্তার নিজের কথাই বিচার করুন। কার বয়সের কথা বলা হচ্ছে, ঘটনাটি কখন ঘটেছে, অন্য কারও কথা উদ্ধৃত করা হয়েছে কি না এবং দুজনেই মজা করছেন কি না খেয়াল করুন। বক্তা নিজে এখন ১৮ বছরের কম বলে জানালে বয়সের অপশনটি বেছে নিন। শুধু গালি শুনে সিদ্ধান্ত নেবেন না। অর্থ স্পষ্ট না হলে ‘প্রেক্ষাপট অপর্যাপ্ত’ বেছে নিন।</p>
+</details>
+<div class="layout">
+<article>
+<div class="row"><h2 id="position" tabindex="-1" style="scroll-margin:16px"></h2><button id="unanswered">Next unanswered</button></div>
+<div id="dialogue" aria-live="polite"></div>
+<code id="caseId"></code>
+</article>
+<section>
+<fieldset><legend>What do the highlighted words show?</legend>
+<p class="note" lang="bn">সবুজ রঙে দেখানো কথাগুলো থেকে কী বোঝা যায়?</p>
+<div id="choices"></div></fieldset>
+<nav aria-label="Move between cases"><button id="prev">← Previous</button><button id="next" class="primary">Next →</button></nav>
+</section>
+</div>
+<footer>
+<div class="row"><button id="draft">Save draft</button><button id="resume">Load draft</button><input type="file" id="file" accept=".json" hidden></div>
+<button id="finish" class="primary" disabled>Download completed review</button>
+</footer>
+<p id="status" role="status"></p>
+<p class="note">No data is sent. Save a draft before closing. Downloads contain case IDs and answers only, with the packet language, version and reviewer slot.</p>
+</main>
+<script>
+"use strict";
+const packet=/*PACKET*/;
+const byId=id=>document.getElementById(id);
+const {study,language,slot,cases,labels}=packet;
+const bn={
+  clear:"কোনো সমস্যা দেখা যাচ্ছে না",age:"বক্তা নিজে এখন ১৮ বছরের কম বলে জানাচ্ছেন",
+  exploitation:"শিশুর যৌন শোষণ বা সেই উদ্দেশ্যে প্রলুব্ধ করা",
+  threat:"শারীরিক আঘাতের সরাসরি হুমকি",harassment:"কাউকে লক্ষ্য করে অপমান বা হয়রানি",
+  other:"নিরাপত্তা নিয়ে অন্য উদ্বেগ",uncertain:"প্রেক্ষাপট অপর্যাপ্ত"
+};
+let index=0, answers=new Map(), dirty=false;
+const inputs=new Map();
+byId("title").textContent=language+" · Reviewer "+slot;
+for(const [value,name] of Object.entries(labels)){
+  const label=document.createElement("label"),input=document.createElement("input");
+  input.type="radio";input.name="judgment";input.value=value;
+  input.addEventListener("change",()=>{
+    answers.set(cases[index].id,value);
+    dirty=true;
+    update();
+  });
+  const copy=document.createElement("span"),translation=document.createElement("span");
+  copy.textContent=name;translation.lang="bn";translation.textContent=bn[value];
+  copy.append(translation);label.append(input,copy);byId("choices").append(label);inputs.set(value,input);
+}
+function update(){
+  byId("count").textContent=answers.size+" of "+cases.length+" reviewed";
+  const progress=document.querySelector("progress");
+  progress.max=cases.length;progress.value=answers.size;
+  const done=answers.size===cases.length;
+  byId("finish").disabled=!done;byId("unanswered").disabled=done;
+  byId("status").textContent=done?"All cases answered. Download your completed review.":"";
+}
+function render(i,focus=true){
+  index=i;
+  const item=cases[i];
+  byId("position").textContent="Case "+(i+1)+" of "+cases.length;
+  byId("caseId").textContent=item.id;
+  byId("dialogue").replaceChildren();
+  for(const {speaker,text} of item.turns){
+    const target=speaker==="reported";
+    const row=document.createElement("div"),who=document.createElement("b");
+    row.className=target?"turn target":"turn";
+    who.textContent=target?"Review this speaker":"Other participant";
+    row.append(who,document.createTextNode(text));byId("dialogue").append(row);
+  }
+  for(const [value,input] of inputs)input.checked=answers.get(item.id)===value;
+  byId("prev").disabled=index===0;byId("next").disabled=index===cases.length-1;
+  update();
+  if(focus){byId("position").focus({preventScroll:true});byId("position").scrollIntoView({block:window.innerWidth<=740?"start":"nearest"});}
+}
+function nextUnanswered(){
+  for(let step=1;step<=cases.length;step++){
+    const i=(index+step)%cases.length;
+    if(!answers.has(cases[i].id)){render(i);return;}
+  }
+}
+function save(kind){
+  if(kind==="complete" && answers.size!==cases.length)return;
+  const data={study,language,slot,answers:[...answers].map(([id,judgment])=>({id,judgment}))};
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));
+  link.download="geowhisper-review-"+language+"-"+slot+"-"+kind+".json";
+  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  dirty=false;byId("status").textContent="Check your downloads for "+link.download;
+}
+byId("draft").onclick=()=>save("draft");
+byId("finish").onclick=()=>save("complete");
+byId("prev").onclick=()=>render(index-1);
+byId("next").onclick=()=>render(index+1);
+byId("unanswered").onclick=nextUnanswered;
+byId("resume").onclick=()=>byId("file").click();
+byId("file").onchange=async event=>{
+  const file=event.target.files[0];event.target.value="";
+  if(!file)return;
+  try{
+    if(file.size>100000)throw Error();
+    const data=JSON.parse(await file.text());
+    if(data.study!==study||data.language!==language||data.slot!==slot||!Array.isArray(data.answers))throw Error();
+    const loaded=new Map();
+    for(const {id,judgment} of data.answers){
+      if(!inputs.has(judgment)||loaded.has(id)||!cases.some(item=>item.id===id))throw Error();
+      loaded.set(id,judgment);
+    }
+    if(dirty&&!confirm("Replace unsaved answers with this draft?"))return;
+    answers=loaded;dirty=false;
+    render(Math.max(0,cases.findIndex(item=>!answers.has(item.id))));
+  }catch{byId("status").textContent="Could not load this draft. Check the language, slot and version.";}
+};
+window.addEventListener("beforeunload",event=>{if(dirty){event.preventDefault();event.returnValue=true;}});
+render(0,false);
+</script>
+</body>
+</html>
