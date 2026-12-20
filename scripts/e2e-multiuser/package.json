@@ -1,0 +1,14 @@
+{
+  "name": "coffeeshop-e2e-multiuser",
+  "private": true,
+  "type": "module",
+  "description": "Runs 5 CoffeeShop users at once in separate browser contexts and reports what each one sees.",
+  "scripts": {
+    "local": "node run.mjs",
+    "live": "TARGET=live HEADLESS=false node run.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "ws": "^8.23.3"
+  }
+}
