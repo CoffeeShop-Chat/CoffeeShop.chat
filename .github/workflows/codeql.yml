@@ -84,15 +84,14 @@ jobs:
         working-directory: mobile/ios
         run: |
           cat > "$RUNNER_TEMP/compile-ios.sh" <<'BUILD'
-          set -eu
-          set -o pipefail
-          xcodebuild -workspace CoffeeShopMobile.xcworkspace -scheme CoffeeShopMobile \
+          set -euo pipefail
+          xcodebuild "$@" -scheme CoffeeShopMobile \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/coffee-derived" -jobs 3 \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
             COMPILER_INDEX_STORE_ENABLE=NO build -quiet
           BUILD
-          bash "$RUNNER_TEMP/compile-ios.sh"
+          bash "$RUNNER_TEMP/compile-ios.sh" -workspace CoffeeShopMobile.xcworkspace
           # Rebuild the entire first-party target under CodeQL. Keep compiled Pods.
           mv "$RUNNER_TEMP/coffee-derived/Build/Intermediates.noindex/CoffeeShopMobile.build" "$RUNNER_TEMP/untraced-intermediates"
           mv "$RUNNER_TEMP/coffee-derived/Build/Products/Debug-iphonesimulator/CoffeeShopMobile.app" "$RUNNER_TEMP/untraced.app"
@@ -108,7 +107,8 @@ jobs:
         if: matrix.language == 'swift'
         working-directory: mobile/ios
         run: |
-          bash "$RUNNER_TEMP/compile-ios.sh"
+          # Opening the project keeps Pods out of the second build graph.
+          bash "$RUNNER_TEMP/compile-ios.sh" -project CoffeeShopMobile.xcodeproj
           test -n "$(find "$RUNNER_TEMP/coffee-derived/Build/Intermediates.noindex/CoffeeShopMobile.build" -name '*.swiftmodule' -print -quit)"
       - uses: github/codeql-action/analyze@v4
         with:
