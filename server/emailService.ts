@@ -1,5 +1,5 @@
 import { lockdownTitles, spikeLimit, spikeWindowSeconds, type LockdownAlert } from "@shared/adminLockdown";
-import { longReviewHours, type ReviewTrendAlert } from "@shared/incidentFollowUps";
+import { receiptMinutes, longReviewHours, type ReviewTrendAlert, type ShortageNotice, type EmergencyStage, type EmergencyStatus } from "@shared/incidentFollowUps";
 import { z } from 'zod';
 import { Resend } from 'resend';
 import { adminPanelPath } from './adminPanelPath';
@@ -838,6 +838,86 @@ export async function sendReviewTrendAlert(to: string, alert: ReviewTrendAlert, 
     { idempotencyKey: key }
   );
   if (error || !data?.id) throw new Error("Weekly review email failed");
+}
+
+// Only the explicitly designated server mailbox can receive these messages.
+export function reviewerEmergencyContact(): {status: EmergencyStatus; email?: string} {
+  const raw = process.env.REVIEWER_EMERGENCY_EMAIL;
+  if (!raw?.trim()) return {status:"unset"};
+  const parsed = z.string().max(254).email().safeParse(raw);
+  if (!parsed.success) return {status:"invalid"};
+  if (!staffMailEnabled()) return {status:"mailDisabled"};
+  return {status:"ready",email:parsed.data};
+}
+
+export async function sendReviewerEmergencyTest(to: string, id: string, receipt: string) {
+  if (!to || reviewerEmergencyContact().email !== to)
+    throw new Error("Emergency operator email unavailable");
+  const {data,error} = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject: "[TEST] Emergency operator email check",
+      text: [
+        "This is a test of emergency operator notifications. No recovery action is required.",
+        "Test reference " + id.slice(0,8).toUpperCase(),
+        "Receipt code " + receipt,
+        "If you expected this test, give the reference and receipt code to your super admin through a trusted channel within " + receiptMinutes + " minutes.",
+        "This code only confirms receipt. Never share sign-in or backup codes. Ignore unexpected tests.",
+      ].join("\n\n")
+    },
+    {idempotencyKey: "lockdown/operator-test/" + id}
+  );
+  if (error || !data?.id) throw new Error("Emergency test email failed");
+}
+
+export async function sendReviewerEmergencyAlert(to: string, stage: EmergencyStage, key: string) {
+  if (!to || reviewerEmergencyContact().email !== to)
+    throw new Error("Emergency operator email unavailable");
+  const subject = {
+    alert: "No eligible super admins remain",
+    reminder: "No eligible super admins for 24 hours",
+    recovery: "Super admin access is available again",
+  }[stage];
+  const text = stage === "recovery"
+    ? "At least one super admin is eligible again. Independent review may still require another super admin."
+    : "No active super admin has two-step sign-in set up. Use your usual recovery process to restore authorized access. This message grants no access.";
+  const {data,error} = await getResendClient().emails.send(
+    {from: "Coffee Shop <" + process.env.FROM_EMAIL + ">", to, subject, text},
+    {idempotencyKey:key}
+  );
+  if (error || !data?.id) throw new Error("Emergency operator email failed");
+}
+
+export async function sendReviewerShortageAlert(to: string, stage: ShortageNotice, key: string) {
+  if (!staffMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Reviewer shortage email unavailable");
+  const subject = {
+    warning: "Only one independent reviewer available",
+    critical: "Critical reviewer shortage",
+    escalation: "Reviewer shortage unresolved after 24 hours",
+    recovered: "Independent review coverage restored",
+  }[stage];
+  const summary = {
+    warning: "High-risk follow-ups have no backup reviewer.",
+    critical: "Independent review is unavailable for at least one current or new high-risk assignment.",
+    escalation: "Independent review coverage has been below two reviewers for at least 24 hours.",
+    recovered: "Current and new high-risk assignments have at least two eligible independent reviewers.",
+  }[stage];
+  const { data, error } = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject,
+      text: [
+        summary,
+        stage !== "recovered" && "Ask the server operator to arrange another authorized super admin with two-step sign-in.",
+        "Open Incident follow-ups in your usual admin panel and select Reviewer readiness.",
+      ].filter(Boolean).join("\n\n"),
+    },
+    { idempotencyKey: key }
+  );
+  if (error || !data?.id) throw new Error("Reviewer shortage email failed");
 }
 
 export async function sendReviewerCoverageAlert(to: string, key: string) {

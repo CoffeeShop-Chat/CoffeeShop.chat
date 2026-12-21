@@ -9,10 +9,81 @@ export type FollowUpCounts = {
   escalatedForYou: number;
 };
 
+export type ShortageLevel = "warning" | "critical" | "recovered";
+export type ShortageNotice = ShortageLevel | "escalation";
+export type ShortageEvent = {
+  level: ShortageLevel;
+  escalated: boolean;
+  startedAt: string;
+  occurredAt: string;
+  eligible: number;
+  sentAt: string[];
+};
+
+export type EmergencyStage = "alert" | "reminder" | "recovery";
+export type EmergencyStatus = "unset" | "invalid" | "mailDisabled" | "ready";
+export type ReviewerEmergency = {
+  startedAt: string;
+  restoredAt: string | null;
+  notices: {
+    stage: EmergencyStage;
+    sentAt: string | null;
+    failures: number;
+    lastFailedAt: string | null;
+  }[];
+};
+
+export const emergencyTestMinutes = 15;
+export const emergencyTestDays = 30;
+export const receiptMinutes = 30;
+export const receiptAttemptLimit = 5;
+export const receiptPattern = /^RCPT(?:[- ]?[A-HJ-NP-Z2-9]{4}){4}$/i;
+export type EmergencyTestHealth = {
+  lastAlertAcceptedAt: string | null;
+  lastAlertFailedAt: string | null;
+  lastConfirmedAt: string | null;
+  lastTestAcceptedAt: string | null;
+  lastTestFailedAt: string | null;
+  due: boolean;
+  retryAt: string | null;
+  tests: {
+    startedAt: string;
+    finishedAt: string | null;
+    administrator: string | null;
+    id: string;
+    receiptExpiresAt: string | null;
+    attemptsRemaining: number | null;
+    confirmedAt: string | null;
+    confirmedBy: string | null;
+    outcome: "accepted" | "failed" | "unconfirmed" | "confirmed" | "expired" | "locked";
+  }[];
+};
+
+export type ReviewerReadiness = {
+  asOf: string;
+  pending: number;
+  blocked: number;
+  atRisk: number;
+  emergencyHealth: EmergencyTestHealth;
+  emergencyStatus: EmergencyStatus;
+  emergencies: ReviewerEmergency[];
+  shortages: ShortageEvent[];
+  staffMailEnabled: boolean;
+  reviewers: {
+    username: string;
+    mine: boolean;
+    solePending: number;
+    soleUpcoming: number;
+    owned: number;
+  }[];
+};
+
 export const reviewPageSize = 5;
+export const reviewerUnavailable = "REVIEWER_UNAVAILABLE";
 export const turnaroundPeriods = ["7", "30", "90"] as const;
 export const longReviewHours = 24;
 export const reviewQueues = [
+  "atRisk",
   "pending",
   "escalated",
   "uncovered",
@@ -213,6 +284,7 @@ export type IncidentFollowUp = {
   incidentAt: string;
   action: string;
   highRisk: boolean;
+  eligibleReviewers?: number;
   reviewSeconds?: number;
   changeRequests?: number;
   review:

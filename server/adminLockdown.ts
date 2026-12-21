@@ -7,6 +7,8 @@ import {
 import { randomUUID } from "node:crypto";
 import { readReviewTurnaround } from "./reviewTurnaround";
 import { currentReviewTrend } from "./incidentFollowUpMail";
+import { confirmEmergencyReceipt, testEmergencyMail } from "./emergencyMailTest";
+import { readReviewerReadiness } from "./reviewerReadiness";
 import {
   readTrendSettings,
   listTrendHistory,
@@ -311,6 +313,19 @@ async function acknowledge(req: Request, res: Response) {
 
 export function registerAdminLockdown(app: Express) {
   app.get(path + "/follow-ups", onlySuper, listFollowUps);
+  app.get(path + "/follow-ups/readiness", onlySuper, readReviewerReadiness);
+  app.post(
+    path + "/follow-ups/readiness/test-email",
+    onlySuper,
+    csrfProtection,
+    testEmergencyMail
+  );
+  app.post(
+    path + "/follow-ups/readiness/confirm-receipt",
+    onlySuper,
+    csrfProtection,
+    confirmEmergencyReceipt
+  );
   app.get(path + "/follow-ups/turnaround", onlySuper, readReviewTurnaround);
   app.get(path + "/follow-ups/weekly-reviews", onlySuper, listWeeklyReviews);
   app.get(path + "/follow-ups/:id/reviews", onlySuper, listFollowUpReviews);

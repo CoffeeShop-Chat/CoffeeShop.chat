@@ -379,10 +379,12 @@ async function pendingTask() {
     incidentId,
     ...assignment(),
     highRisk: true,
+    acknowledgeNoReviewer: true,
   }).expect(201);
   const { body: submitted } = await followPost({
     ...task,
     operation: "submit",
+    acknowledgeNoReviewer: true,
     outcome,
   }).expect(200);
   const [item] = (await followList()).items;
@@ -407,6 +409,7 @@ it("preserves high risk across edits and blocks direct closure, self-review and 
     operation: "update",
     ...fields,
     highRisk: true,
+    acknowledgeNoReviewer: true,
   }).expect(200);
   await followPost({
     ...upgraded,
@@ -419,11 +422,13 @@ it("preserves high risk across edits and blocks direct closure, self-review and 
     operation: "update",
     ...fields,
     action: "Inspect all outstanding access grants",
+    acknowledgeNoReviewer: true,
   }).expect(200);
   await followPost({ ...edited, operation: "complete", outcome }).expect(409);
   const { body: submitted } = await followPost({
     ...edited,
     operation: "submit",
+    acknowledgeNoReviewer: true,
     outcome,
   }).expect(200);
   const [item] = (await followList()).items;
@@ -593,7 +598,12 @@ it("rolls back approval on commit failure and requires reassignment for suspende
     peer
   ).expect(200);
   await followPost(
-    { ...returned, operation: "update", ...assignment(peer.admin.id) },
+    {
+      ...returned,
+      operation: "update",
+      acknowledgeNoReviewer: true,
+      ...assignment(peer.admin.id),
+    },
     peer
   ).expect(200);
   expect((await followList(undefined, peer)).items[0]).toMatchObject({
@@ -700,11 +710,13 @@ it("pages review history oldest first with stable ties, former staff, and separa
     ...assignment(),
     action: "Inspect emergency changes",
     highRisk: true,
+    acknowledgeNoReviewer: true,
   }).expect(201);
   await get(reviewPath(other), lead).expect(200, { items: [], more: false });
   await followPost({
     ...other,
     operation: "submit",
+    acknowledgeNoReviewer: true,
     outcome: "Other task details",
   }).expect(200);
   await db.execute(sql`
@@ -854,9 +866,15 @@ it("counts all waiting submissions independently of the decision window and orde
     incidentId,
     ...assignment(),
     highRisk: true,
+    acknowledgeNoReviewer: true,
     action: "Inspect outstanding sessions",
   }).expect(201);
-  await followPost({ ...other, operation: "submit", outcome }).expect(200);
+  await followPost({
+    ...other,
+    operation: "submit",
+    outcome,
+    acknowledgeNoReviewer: true,
+  }).expect(200);
   await markDue(other.id);
   const report = await turnaround(7);
   expect(report).toMatchObject({
@@ -906,6 +924,7 @@ it("measures each decision, includes slow approvals at 24 hours and counts repea
         incidentId,
         ...assignment(),
         highRisk: true,
+        acknowledgeNoReviewer: true,
         action,
       }).expect(201)
     ).body.id;
@@ -1242,7 +1261,12 @@ it("detects coverage loss mid-review and resumes overdue escalation without any 
     .set({ suspendedAt: new Date() })
     .where(eq(admins.id, backup.admin.id));
   expect((await lockdownStatus()).followUps.withoutReviewer).toBe(0);
-  await followPost({ ...returned, operation: "submit", outcome }).expect(200);
+  await followPost({
+    ...returned,
+    operation: "submit",
+    outcome,
+    acknowledgeNoReviewer: true,
+  }).expect(200);
   await deliverReviewerCoverageAlerts(notice);
   expect(notice).toHaveBeenCalledTimes(2);
   expect(notice.mock.calls[1][1]).not.toBe(notice.mock.calls[0][1]);
@@ -1256,10 +1280,16 @@ it("lists coverage gaps oldest first and rechecks the roster before each notice"
     incidentId,
     ...assignment(),
     highRisk: true,
+    acknowledgeNoReviewer: true,
     action: "Check emergency credentials",
   }).expect(201);
   expect((await lockdownStatus()).followUps.withoutReviewer).toBe(1);
-  await followPost({ ...other, operation: "submit", outcome }).expect(200);
+  await followPost({
+    ...other,
+    operation: "submit",
+    outcome,
+    acknowledgeNoReviewer: true,
+  }).expect(200);
   const page = await filteredTasks("uncovered", 7);
   expect(page.items).toMatchObject([{ id: submitted.id }, { id: other.id }]);
   expect((await filteredTasks("uncovered", 30, 1)).items).toMatchObject([
@@ -1358,6 +1388,7 @@ it("tracks coverage history at submission and on roster changes without polling,
   const { body: next } = await followPost({
     ...returned,
     operation: "submit",
+    acknowledgeNoReviewer: true,
     outcome,
   }).expect(200);
   expect(await coverageFor(next)).toMatchObject([
@@ -1491,6 +1522,7 @@ it("splits weekly coverage at UTC Mondays while counting the full wait once per 
     incidentId,
     ...assignment(),
     highRisk: true,
+    acknowledgeNoReviewer: true,
     action: "Check earlier interventions",
   }).expect(201);
   const monday = sql`((date_trunc('week',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') - interval '168 hours')`;
@@ -2070,4 +2102,85 @@ it("provides enough aggregate history for the first weekly impact comparison wit
       "&metric=blocked",
     lead
   ).expect(400);
+});
+
+it("requires explicit acknowledgment before saving uncovered high-risk work and audits only actual gaps", async () => {
+  const { incidentId } = (await lockdown().expect(200)).body;
+  await staff("unenrolled", "super_admin");
+  const create = {
+    operation: "create",
+    incidentId,
+    ...assignment(),
+    highRisk: true,
+  };
+  const ack = { acknowledgeNoReviewer: true };
+  await followPost({ ...create, acknowledgeNoReviewer: "true" }).expect(400);
+  const warning = await followPost(create).expect(409);
+  expect(warning.body.code).toBe("REVIEWER_UNAVAILABLE");
+  expect((await followList()).items).toHaveLength(0);
+  const { body: task } = await followPost({ ...create, ...ack }).expect(201);
+  const update = {
+    operation: "update",
+    ...task,
+    ...assignment(),
+    action: "Check emergency session controls",
+  };
+  expect((await followPost(update).expect(409)).body.code).toBe(
+    "REVIEWER_UNAVAILABLE"
+  );
+  expect((await followList()).items[0].revision).toBe(task.revision);
+  await reviewer("newpeer");
+  await followPost(update).expect(200);
+  const logs = await db
+    .select()
+    .from(adminActionLogs)
+    .where(eq(adminActionLogs.targetId, task.id));
+  expect(logs).toHaveLength(2);
+  expect(
+    logs.find((row) => row.action === "create_incident_follow_up")?.details
+  ).toMatchObject({ acknowledgedNoReviewer: true });
+  expect(
+    logs.find((row) => row.action === "update_incident_follow_up")?.details
+  ).not.toHaveProperty("acknowledgedNoReviewer");
+  expect(JSON.stringify(logs)).not.toContain(create.action);
+});
+
+it("rechecks coverage when a peer is suspended before submission and still forbids self-approval", async () => {
+  const { actor: peer } = await reviewer("peer");
+  const { incidentId } = (await lockdown().expect(200)).body;
+  const { body: task } = await followPost({
+    operation: "create",
+    incidentId,
+    ...assignment(peer.admin.id),
+    highRisk: true,
+  }).expect(201);
+  expect((await followList(undefined, peer)).owners).toHaveLength(2);
+  await db
+    .update(admins)
+    .set({ suspendedAt: new Date() })
+    .where(eq(admins.id, lead.admin.id));
+  const submit = { ...task, operation: "submit", outcome };
+  expect((await followPost(submit, peer).expect(409)).body.code).toBe(
+    "REVIEWER_UNAVAILABLE"
+  );
+  expect((await followList(undefined, peer)).items[0]).toMatchObject({
+    revision: task.revision,
+    review: null,
+  });
+  const { body: pending } = await followPost(
+    { ...submit, acknowledgeNoReviewer: true },
+    peer
+  ).expect(200);
+  const [item] = (await followList(undefined, peer)).items;
+  expect(item.review).toMatchObject({
+    withoutReviewer: true,
+    canReview: false,
+  });
+  const decision = decisionFor(pending, item.review.id);
+  await followPost(decision, peer).expect(409);
+  await followPost({ ...decision, acknowledgeNoReviewer: true }, peer).expect(
+    400
+  );
+  const { actor: backup } = await reviewer("backup");
+  await followPost(decision, backup).expect(200);
 });

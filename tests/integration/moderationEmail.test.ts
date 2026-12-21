@@ -11,7 +11,7 @@ vi.hoisted(() => {
   vi.stubEnv("RESEND_API_KEY", "re_qa_only");
 });
 import { deliverUrgentAlerts, lastDelivery, mailEnabled, startModerationAlerts } from "../../server/moderationAlerts";
-import { sendReviewTrendAlert, sendReviewerCoverageAlert, sendFollowUpReminder, sendLockdownAlert, sendAccessAlert, sendInactivityWarning, inactivityMailEnabled, sendModerationEmail } from "../../server/emailService";
+import { sendReviewerShortageAlert, sendReviewTrendAlert, sendReviewerCoverageAlert, sendFollowUpReminder, sendLockdownAlert, sendAccessAlert, sendInactivityWarning, inactivityMailEnabled, sendModerationEmail } from "../../server/emailService";
 
 const sent: unknown[] = [];
 const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -343,4 +343,22 @@ it("sends one private weekly trend email to a staff address with both reasons an
   vi.stubEnv("FROM_EMAIL", "");
   await expect(sendReviewTrendAlert("lead@example.com", alert, key)).rejects.toThrow();
   expect(sent).toHaveLength(2);
+});
+
+it("sends private reviewer shortage notices with a distinct subject and delivery key per stage", async () => {
+  const stages = ["warning","critical","escalation","recovered"] as const;
+  for (const stage of stages) {
+    const key = "lockdown/shortage/private-episode/" + stage + "/private-recipient";
+    await sendReviewerShortageAlert("lead@example.com", stage, key);
+    const [url, init] = transport.mock.calls.at(-1)!;
+    expect(new Request(url, init).headers.get("Idempotency-Key")).toBe(key);
+    expect(sent.at(-1)).toMatchObject({to:"lead@example.com",text:expect.stringContaining("Reviewer readiness")});
+  }
+  expect(sent.map(row => (row as {subject:string}).subject)).toEqual([
+    expect.stringContaining("Only one"),expect.stringContaining("Critical"),
+    expect.stringContaining("24 hours"),expect.stringContaining("restored")
+  ]);
+  expect(JSON.stringify(sent)).not.toMatch(/private-|qa-panel|staff@example|https?:/i);
+  await expect(sendReviewerShortageAlert("invalid","warning","key")).rejects.toThrow();
+  expect(sent).toHaveLength(4);
 });

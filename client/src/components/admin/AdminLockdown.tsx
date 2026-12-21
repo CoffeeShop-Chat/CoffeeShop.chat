@@ -1,5 +1,6 @@
 import IncidentFollowUps from "./IncidentFollowUps";
 import ReviewTurnaroundPanel from "./ReviewTurnaroundPanel";
+import ReviewerReadinessPanel from "./ReviewerReadinessPanel";
 import {
   longReviewHours,
   trendThresholds as defaults,
@@ -267,10 +268,17 @@ function LockdownNotices({
 export default function AdminLockdown() {
   const client = useQueryClient();
   const [panel, setPanel] = useState<
-    "reports" | "tasks" | "turnaround" | "escalated" | "uncovered" | "trends"
+    | "reports"
+    | "tasks"
+    | "turnaround"
+    | "escalated"
+    | "uncovered"
+    | "trends"
+    | "readiness"
   >();
   const showReports = panel === "reports";
   const showTasks = panel === "tasks";
+  const showReadiness = panel === "readiness";
   const showTurnaround = panel === "turnaround" || panel === "trends";
   const showEscalations = panel === "escalated";
   const showBlocked = panel === "uncovered";
@@ -514,6 +522,16 @@ export default function AdminLockdown() {
               <Button
                 size="sm"
                 variant="outline"
+                aria-expanded={showReadiness}
+                onClick={() =>
+                  setPanel(showReadiness ? undefined : "readiness")
+                }
+              >
+                {showReadiness ? "Hide readiness" : "Reviewer readiness"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
                 aria-expanded={showTurnaround}
                 onClick={() =>
                   setPanel(showTurnaround ? undefined : "turnaround")
@@ -652,6 +670,7 @@ export default function AdminLockdown() {
             />
           )}
           {showTasks && <IncidentFollowUps />}
+          {showReadiness && <ReviewerReadinessPanel locked={current.active} />}
           {showTurnaround && (
             <ReviewTurnaroundPanel
               weeklyFirst={panel === "trends"}

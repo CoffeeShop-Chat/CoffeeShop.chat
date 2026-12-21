@@ -281,6 +281,13 @@ With staff email configured, an overdue standard task triggers one reminder to i
 4. Choose **Approve completion → Approve and close** to finish the task, or **Request changes → Confirm request for changes** to return it. If the owner has lost access, request changes and then reassign the task.
 5. After a return, the owner can read the review note, address the issues and submit again.
 
+The editor shows how many active super admins with two-step sign-in can review the owner's work. An eligible reviewer can be offline. The person assigning the task can review it if someone else owns and submits it.
+
+If no reviewer is eligible, ask the server operator to arrange a second authorized super admin with two-step sign-in. Select **Recheck availability** to refresh the list without losing your draft. If coverage disappears while you edit, the server leaves the task unchanged and the editor keeps your draft for another attempt.
+
+- **Save without a reviewer** records the assignment. You can still edit the task until submission.
+- **Submit and wait for review** keeps the task open and pauses edits and reassignment. The owner cannot approve it. An eligible independent reviewer can review the submission as soon as coverage returns.
+
 If no second super admin is eligible, the submission stays open and a [coverage alert](#517-reviewer-coverage-alerts) appears. Eligible reviewers receive [escalations](#516-review-escalations) when a submission waits 24 hours. A returned task goes back to the owner for reminders, or to eligible super admins if it needs reassignment.
 
 ### 5.14 Review history
@@ -326,7 +333,7 @@ The panel works with staff email disabled. With email enabled, the server sends 
 
 With staff email configured, the worker checks every minute and sends a coverage notice to each active super admin enrolled in two-step sign-in. A submitter may receive this notice to arrange coverage and still cannot approve their own work. Each submission generates at most one coverage notice per recipient, even if coverage returns and later lapses again. The panel warning returns for every lapse. A resubmission starts a new notification cycle.
 
-The panel works without email. If no active enrolled super admin remains, there is no staff email recipient. The server operator must restore authorized access before staff can act.
+The panel works without email. If no active enrolled super admin remains, the optional [emergency operator alert](#527-emergency-operator-alerts) asks the server operator to restore authorized access.
 
 ### 5.18 Reviewer coverage history
 
@@ -416,6 +423,57 @@ Open **Compare weekly alerts** to see which weeks would gain or lose an alert an
 The comparison uses only data through the end of each week. Seven earlier weeks supply context for the longest coverage rule. They do not contribute to the totals. A slowdown comparison needs enough decisions in both weeks and a positive previous median. Coverage needs tracked wait time in every required week. **Insufficient data** means the preview could not evaluate a rule. Only confirmed triggers count.
 
 You can adjust the draft and compare again. Previewing changes sends no email and leaves the active thresholds unchanged.
+
+### 5.25 Reviewer readiness
+
+Open **Incident follow-ups → Reviewer readiness** as a super admin. The panel checks open high-risk tasks across incidents. **Eligible super admins** counts everyone active with two-step sign-in set up, including you. They can be offline. Each task excludes its owner and anyone who submitted its pending review from the independent reviewer count.
+
+Select a count to inspect the tasks. The lists overlap, so avoid adding the counts together.
+
+- **At-risk tasks** need an eligible owner or have fewer than two independent reviewers. The list excludes blocked reviews and shows the earliest deadlines first.
+- **Awaiting review** includes every pending submission, even those at risk or blocked.
+- **Blocked reviews** shows only submissions waiting without an eligible independent reviewer.
+
+Before changing access, check each person's open tasks and how many submissions and unsubmitted tasks would lose their only reviewer. A second eligible super admin allows independent review of a new assignment. A third provides backup. Emergency suspensions can proceed immediately.
+
+To restore coverage, ask an operator to arrange another authorized super admin with two-step sign-in. Select **Refresh readiness** after any staff change. If an owner lost access, have an independent reviewer return pending work for changes before reassigning it.
+
+### 5.26 Proactive reviewer shortage alerts
+
+The monitor checks at startup and every minute. It looks at the smallest number of independent reviewers available for any open high-risk task or a new assignment. Even with no tasks, a new assignment needs one eligible super admin as owner and two others for review with backup.
+
+- **Warning** means only one independent reviewer is available.
+- **Critical** means an existing or new assignment has no independent reviewer.
+- **Escalation** follows 24 continuous hours below two independent reviewers, measured from first detection. A change between warning and critical keeps the same clock running.
+- **Recovery** means every current and new assignment has at least two independent reviewers. A later shortage starts a new clock.
+
+With staff email configured, eligible super admins receive at most one email per stage per continuous shortage. A simultaneous [blocked-review notice](#517-reviewer-coverage-alerts) also serves as the critical alert. A later loss of the last reviewer can still trigger a critical alert after escalation. Recovery goes only to eligible admins who received a shortage notice. Delivery attempts for recovery stop after 24 hours or when a new shortage begins.
+
+Open **Incident follow-ups → Reviewer readiness → Reviewer shortage history** for the latest ten changes. Expand email counts for acceptance times. The mail provider can accept a message before it reaches an inbox. History continues when email is disabled or no eligible recipient remains. A live roster change may take until the next check to appear in history. Changes that reverse between checks may go unrecorded.
+
+### 5.27 Emergency operator alerts
+
+The monitor checks at startup and every minute for periods with no eligible super admins. It sends the configured operator an alert as soon as it detects one and a single reminder after 24 continuous hours. The clock starts at first detection, independently of any earlier shortage. An operator email grants no permissions.
+
+When the first eligible super admin returns, the operator receives a recovery notice if the current mailbox received an alert or reminder for that period. The team may still need more reviewers. The ordinary shortage monitor continues until independent review has backup.
+
+Open **Incident follow-ups → Reviewer readiness → Emergency operator alerts** to see configuration status and the ten most recent periods without eligible admins. Each entry shows the start and any return time. Email records show when the provider accepted a message, the number of failed attempts and the latest failure time. The monitor records outages even when email is disabled. See [operator setup](../05_operations/02_runbooks.md#rb-11-an-admin-lost-their-phone).
+
+### 5.28 Testing emergency email delivery
+
+As a super admin, open **Incident follow-ups → Reviewer readiness → Emergency operator alerts**. The panel shows the latest provider acceptance and failure times for live alerts across all contacts. Test results refer to the current mailbox. **Test due** appears if that mailbox has no accepted test in the past 30 days. The reminder appears in the panel and sends no automatic mail.
+
+Choose **Test operator email**, check the confirmation and select **Confirm test email**. The server sends one clearly labeled test to the configured operator. Follow the [receipt confirmation steps](#529-confirming-emergency-email-receipt) with the operator. Tests leave reviewer eligibility and emergency notifications unchanged. All super admins share a 15-minute cooldown from the start of each attempt, even if it fails. Lockdown pauses new tests.
+
+**Recent email tests** shows the ten latest attempts across contacts with the requesting administrator, time and result. **Accepted** means the provider accepted the message. **Failed** means the provider did not confirm acceptance. **Unconfirmed** means the send is still in progress or the server could not record its result. Refresh readiness and check the mailbox before repeating an unconfirmed test. The server never retries tests automatically.
+
+### 5.29 Confirming emergency email receipt
+
+1. Ask the operator to locate the expected **[TEST] Emergency operator email check** message. Use a trusted channel to get its eight-character test reference and the full code starting with `RCPT-`. Never request or share a sign-in or backup code.
+2. In **Reviewer readiness → Emergency operator alerts**, match the reference beside **Receipt code**. If two tests overlap, each has a separate code and expiry. Enter the matching code and choose **Confirm receipt**. An eligible super admin can confirm a test that another super admin requested.
+3. Check **Last confirmed receipt** for the current mailbox. **Recent email tests** shows the original provider acceptance time, who requested the test and who confirmed it. A confirmed receipt shows that someone relayed the emailed code. The operator receives no account or permissions.
+
+Each code works once for 30 minutes from recorded provider acceptance. Five incorrect codes across all admins lock that test. **Expired** and **Receipt locked** require a fresh test after the existing send cooldown. Changing the operator mailbox prevents confirmation for the old address. Tests accepted before this feature have no receipt codes. Lockdown pauses confirmations.
 
 ---
 

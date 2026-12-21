@@ -298,3 +298,36 @@ it("withholds CSV data if the transaction recording the export rolls back", asyn
     failure.mockRestore();
   }
 });
+
+it("exports emergency mail test outcomes without contact identifiers", async () => {
+  const id = randomUUID();
+  await db.execute(sql`INSERT INTO reviewer_emergency_tests(id,recipient_hash,outcome,finished_at)
+    VALUES (${id},'private-contact-hash','accepted',now())`);
+  await db.insert(adminActionLogs).values({
+    id,
+    adminId: lead.admin.userId,
+    targetId: id,
+    targetType: "emergency_test",
+    action: "test_reviewer_emergency_mail",
+    createdAt: new Date("2025-03-01T12:00:00Z"),
+  });
+  await db.insert(adminActionLogs).values({
+    adminId: lead.admin.userId,
+    targetId: id,
+    targetType: "emergency_test",
+    action: "confirm_reviewer_emergency_mail",
+    details: { outcome: "confirmed", private: "private-receipt" },
+    createdAt: new Date("2025-03-01T12:05:00Z"),
+  });
+  const result = await download().expect(200);
+  expect(result.text).toContain(
+    '"confirm_reviewer_emergency_mail","emergency_test","' +
+      id +
+      '","confirmed"'
+  );
+  expect(result.text).not.toContain("private-receipt");
+  expect(result.text).toContain(
+    '"test_reviewer_emergency_mail","emergency_test","' + id + '","accepted"'
+  );
+  expect(result.text).not.toContain("private-contact-hash");
+});

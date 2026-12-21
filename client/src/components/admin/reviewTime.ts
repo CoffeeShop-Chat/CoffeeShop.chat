@@ -1,6 +1,7 @@
 import { longReviewHours, type ReviewQueue } from "@shared/incidentFollowUps";
 
 export const queueTitles: Record<ReviewQueue, string> = {
+  atRisk: "At-risk follow-ups · Earliest deadline first",
   pending: "Pending reviews · Oldest first",
   escalated: "Escalated reviews · Oldest first",
   uncovered: "Blocked reviews · Oldest first",

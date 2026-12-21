@@ -48,6 +48,39 @@ export async function addSafetyTables() {
       CREATE UNIQUE INDEX IF NOT EXISTS incident_follow_up_pending_idx ON incident_follow_up_reviews(task_id)
         WHERE decision IS NULL;
       CREATE INDEX IF NOT EXISTS incident_follow_up_history_idx ON incident_follow_up_reviews(task_id,submitted_at);
+      CREATE TABLE IF NOT EXISTS reviewer_emergency_tests (
+        id uuid PRIMARY KEY, recipient_hash text NOT NULL,
+        started_at timestamptz NOT NULL DEFAULT statement_timestamp(), finished_at timestamptz,
+        outcome text NOT NULL DEFAULT 'unconfirmed',
+        CONSTRAINT emergency_test_result CHECK (outcome IN ('unconfirmed','accepted','failed'))
+      );
+      ALTER TABLE reviewer_emergency_tests
+        ADD COLUMN IF NOT EXISTS receipt_hash text,
+        ADD COLUMN IF NOT EXISTS receipt_expires_at timestamptz,
+        ADD COLUMN IF NOT EXISTS receipt_attempts integer NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS confirmed_at timestamptz,
+        ADD COLUMN IF NOT EXISTS confirmed_by uuid REFERENCES users(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS emergency_test_time_idx ON reviewer_emergency_tests(started_at,id);
+      CREATE TABLE IF NOT EXISTS reviewer_emergencies (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), started_at timestamptz NOT NULL DEFAULT now(),
+        restored_at timestamptz
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS reviewer_emergency_open_idx ON reviewer_emergencies ((true)) WHERE restored_at IS NULL;
+      CREATE INDEX IF NOT EXISTS reviewer_emergency_start_idx ON reviewer_emergencies(started_at,id);
+      CREATE TABLE IF NOT EXISTS reviewer_emergency_mail (
+        emergency_id uuid NOT NULL REFERENCES reviewer_emergencies(id) ON DELETE CASCADE,
+        stage text NOT NULL, recipient_hash text NOT NULL, claimed_at timestamptz NOT NULL DEFAULT now(),
+        sent_at timestamptz, failures integer NOT NULL DEFAULT 0, last_failed_at timestamptz,
+        PRIMARY KEY(emergency_id,stage,recipient_hash),
+        CONSTRAINT reviewer_emergency_stage CHECK (stage IN ('alert','reminder','recovery'))
+      );
+      CREATE TABLE IF NOT EXISTS reviewer_shortage_events (
+        id serial PRIMARY KEY, episode uuid NOT NULL, started_at timestamptz NOT NULL,
+        occurred_at timestamptz NOT NULL DEFAULT now(), level text NOT NULL,
+        escalated boolean NOT NULL, eligible integer NOT NULL,
+        sent_at timestamptz[] NOT NULL DEFAULT '{}'::timestamptz[],
+        CONSTRAINT reviewer_shortage_level CHECK (level IN ('warning','critical','recovered'))
+      );
       ${reviewCoverageMigration}
       CREATE INDEX IF NOT EXISTS incident_follow_ups_incident_idx ON incident_follow_ups(incident_id);
       CREATE INDEX IF NOT EXISTS incident_follow_ups_due_idx ON incident_follow_ups(due_at,id) WHERE completed_at IS NULL;

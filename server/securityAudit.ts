@@ -47,6 +47,8 @@ function events({ from, to, administrator, source }: AuditFilters) {
  'actions' AS source,l.action,l.target_type,l.target_id,
  CASE
   WHEN l.action='manage_moderator_sessions' AND l.details->>'action' IN ('revoke','revoke_all','suspend','restore') THEN l.details->>'action'
+  WHEN l.action='confirm_reviewer_emergency_mail' AND l.details->>'outcome' IN ('confirmed','incorrect','locked') THEN l.details->>'outcome'
+  WHEN l.action='test_reviewer_emergency_mail' THEN (SELECT outcome FROM reviewer_emergency_tests WHERE id=l.id)
   WHEN l.action='review_admin_sign_in' AND l.details->>'outcome' IN ('expected','concern') THEN l.details->>'outcome'
   WHEN l.action='decide_sensitive_access' AND l.details->>'decision' IN ('approved','rejected','withdrawn') THEN l.details->>'decision'
  END AS outcome,

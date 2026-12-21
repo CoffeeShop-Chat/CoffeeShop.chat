@@ -15,6 +15,7 @@ import type { AccessActor } from "./accessRequests";
 import { escalatedFor, withoutReviewer } from "./reviewEscalation";
 import { coverageJoin, coverageTotals } from "./reviewCoverage";
 import { reviewTrends } from "./reviewTrends";
+import { readinessTasks, atRisk } from "./reviewerReadiness";
 
 export const reviewDays = z.enum(turnaroundPeriods).default("30");
 const query = z.object({ days: reviewDays }).strict();
@@ -49,6 +50,10 @@ export function reviewQueueRows(
   days: number,
   actor: AccessActor
 ) {
+  if (queue === "atRisk")
+    return sql`WITH ${readinessTasks}
+      SELECT task_id, cardinality(candidates) AS "eligibleReviewers"
+      FROM work WHERE ${atRisk}`;
   if (queue === "pending" || queue === "escalated" || queue === "uncovered") {
     const condition = {
       pending: sql`true`,

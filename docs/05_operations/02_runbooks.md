@@ -198,6 +198,25 @@ Full procedure, off-machine location, rotation, and the periodic restore drill a
 
 **When to use:** an admin cannot produce a code from their authenticator app.
 
+**Check reviewer coverage before planned changes.** A two-step reset temporarily removes review eligibility. For resets, suspensions, demotions or removals, run this read-only check inside the app container with the target admin's email.
+
+```bash
+npx tsx scripts/checkReviewerCoverage.ts --email admin@example.org
+```
+
+Check the number of pending reviews that would be blocked, upcoming tasks losing their only reviewer and tasks needing a new owner. Some tools hide PostgreSQL warnings. If a change is urgent, proceed immediately. Arrange an authorized replacement if needed and check [Reviewer readiness](../07_business_process/02_user_and_admin_management.md#525-reviewer-readiness) after the change.
+
+**If shortage emails are missing**, check [Reviewer shortage history](../07_business_process/02_user_and_admin_management.md#526-proactive-reviewer-shortage-alerts), `RESEND_API_KEY` and `FROM_EMAIL`. If no eligible admins remain, use the usual access recovery process. Check the worker logs for delivery failures before changing mail settings.
+
+**Emergency operator setup**
+
+1. Set `REVIEWER_EMERGENCY_EMAIL` to one monitored operator mailbox in the server environment. Configure the same address on every app instance, with `RESEND_API_KEY` and a verified `FROM_EMAIL`. Leave it unset to disable operator mail. The worker never substitutes `MODERATION_ALERT_EMAIL`.
+2. Apply the updated environment to all app instances. Inside the app container run `npm run moderation:mail` without arguments. The `reviewerEmergency` field should show `ready`. The check prints no address and sends nothing. `unset`, `invalid` and `mailDisabled` indicate missing contact, malformed address or unavailable staff email respectively.
+3. Review [Emergency operator alerts](../07_business_process/02_user_and_admin_management.md#527-emergency-operator-alerts). On startup an existing outage can trigger email immediately. Only the current stage is sent. Failed sends retry after five minutes while still relevant. Recovery retries end after 24 hours or when a new outage begins.
+4. When a super admin is available, arrange a [test email](../07_business_process/02_user_and_admin_management.md#528-testing-emergency-email-delivery) after setup or a mailbox change. Use the [test reference and receipt code](../07_business_process/02_user_and_admin_management.md#529-confirming-emergency-email-receipt) within 30 minutes to confirm delivery. If an accepted message is missing, check the provider's delivery log and the receiving mailbox's spam filters. The moderation queue test command targets a separate setting.
+
+**Recover sign-in after losing a phone**
+
 1. **They still have a backup code:** they sign in with it ("Use a backup code instead"). Moving to a new phone in **Security** needs a code from the old app, so if the old phone is gone for good, continue with step 2 to set the step up afresh.
 2. **No app and no backup codes:** on the server, inside the app container (whoever can run this can already read the database):
 

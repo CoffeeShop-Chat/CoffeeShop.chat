@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import { withoutReviewer } from "../reviewEscalation";
+import { activeSuper } from "../accessRequests";
+import { readinessTasks } from "../reviewerReadiness";
 
 // Installed inside addSafetyTables' startup transaction. Staff eligibility can
 // also change outside the app (e.g. operator tools), so record changes at source.
@@ -52,6 +54,37 @@ export const reviewCoverageMigration = sql`
     END IF;
     RETURN NULL;
   END $track$;
+
+  -- Operators may change the roster directly. Warn in their SQL session
+  -- without exposing task content or vetoing an emergency change.
+  CREATE OR REPLACE FUNCTION warn_incident_reviewer_loss()
+  RETURNS trigger LANGUAGE plpgsql AS $warn$
+  DECLARE
+    pending_count integer;
+    upcoming_count integer;
+  BEGIN
+    IF TG_OP = 'UPDATE' THEN
+      IF ${activeSuper(sql`NEW`)} THEN RETURN NEW; END IF;
+    END IF;
+    BEGIN
+      WITH ${readinessTasks}
+      SELECT count(*) FILTER (WHERE waiting), count(*) FILTER (WHERE NOT waiting AND assigned)
+      INTO pending_count, upcoming_count FROM work WHERE candidates=ARRAY[OLD.id];
+      IF pending_count + upcoming_count > 0 THEN
+        RAISE WARNING 'This change removes the only independent reviewer. Pending reviews affected: %. Unsubmitted tasks affected: %. Arrange another eligible super admin.', pending_count, upcoming_count;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'Could not check independent reviewer coverage. Check reviewer readiness after the change.';
+    END;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END $warn$;
+
+  DROP TRIGGER IF EXISTS incident_reviewer_loss_warning ON admins;
+  CREATE TRIGGER incident_reviewer_loss_warning
+    BEFORE DELETE OR UPDATE OF role,suspended_at,two_step_enabled_at ON admins
+    FOR EACH ROW WHEN (${activeSuper(sql`OLD`)})
+    EXECUTE FUNCTION warn_incident_reviewer_loss();
 
   DROP TRIGGER IF EXISTS incident_coverage_staff ON admins;
   CREATE TRIGGER incident_coverage_staff

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  FollowUpPage,
-  IncidentFollowUp,
-  ReviewPeriod,
-  ReviewQueue,
+import {
+  reviewerUnavailable,
+  type FollowUpPage,
+  type IncidentFollowUp,
+  type ReviewPeriod,
+  type ReviewQueue,
 } from "@shared/incidentFollowUps";
 import { reviewDuration, queueTitles } from "./reviewTime";
 import { apiRequest } from "@/lib/queryClient";
@@ -103,9 +104,18 @@ export default function IncidentFollowUps({
     editing?.operation === "create" || editing?.operation === "update";
   const reviewing = editing?.operation === "review";
   const submitting = editing?.operation === "submit";
+  const checkCoverage = (assigning && highRisk) || submitting;
+  const ownerId = submitting ? task?.ownerId : owner;
+  const ownerEligible = data?.owners.some((o) => o.id === ownerId);
+  // Only the owner can submit. The administrator creating the assignment
+  // can still review it when they choose a different owner.
+  const reviewers = Math.max(0, (data?.owners.length ?? 0) - 1);
+  const uncovered = checkCoverage && reviewers === 0;
   const labels = editing && editorLabels(editing.operation, decision);
   const changedDeadline = !task || due !== localInput(task.dueAt);
   const ready =
+    (!checkCoverage ||
+      (ownerEligible && !query.isError && !query.isFetching)) &&
     note.trim().length >= 10 &&
     (!reviewing ||
       (task?.review?.canReview &&
@@ -117,7 +127,7 @@ export default function IncidentFollowUps({
         note.trim() !== task.action ||
         owner !== task.ownerId ||
         changedDeadline) &&
-        owner &&
+        ownerEligible &&
         due &&
         (!changedDeadline || Date.parse(due) > Date.now())));
   function edit(next?: Editor) {
@@ -138,6 +148,7 @@ export default function IncidentFollowUps({
     setError("");
     const body = {
       operation: editing.operation,
+      ...(uncovered && { acknowledgeNoReviewer: true }),
       ...(task ? { id: task.id, revision: task.revision } : { incidentId }),
       ...(reviewing
         ? {
@@ -171,6 +182,19 @@ export default function IncidentFollowUps({
         }),
       ]);
     } catch (err) {
+      if (
+        err instanceof Error &&
+        "code" in err &&
+        err.code === reviewerUnavailable
+      ) {
+        // Coverage changed while the editor was open. No write occurred.
+        // Keep all fields and require a fresh, deliberate action.
+        setError(
+          "Reviewer availability changed. Check the draft before continuing."
+        );
+        await query.refetch();
+        return;
+      }
       const msg = err instanceof Error ? err.message : "";
       if (msg.startsWith("409:")) {
         edit();
@@ -234,7 +258,7 @@ export default function IncidentFollowUps({
         </p>
       )}
       {result && <p role="status">{result}</p>}
-      {query.isError ? (
+      {query.isError && !(editing && data) ? (
         <p role="alert">Unable to load follow-ups. Refresh to retry.</p>
       ) : !data ? (
         <p role="status">Loading tasks…</p>
@@ -316,7 +340,7 @@ export default function IncidentFollowUps({
                 <select
                   className="mt-1 h-10 w-full rounded-md border bg-background px-2"
                   disabled={busy}
-                  value={owner}
+                  value={ownerEligible ? owner : ""}
                   onChange={(e) => setOwner(e.target.value)}
                 >
                   <option value="">Choose a super admin</option>
@@ -343,20 +367,81 @@ export default function IncidentFollowUps({
               )}
             </div>
           )}
-          {((assigning && highRisk) || submitting) &&
-            data.owners.length < 2 && (
-              <p role="status">
-                This task will stay open until another super admin is eligible
-                to review it.
-              </p>
-            )}
+          {checkCoverage && (
+            <section
+              aria-label="Reviewer availability"
+              className="space-y-2 rounded-md border bg-muted p-3"
+            >
+              <div role="status" className="space-y-1">
+                {query.isFetching ? (
+                  <p>Checking reviewer availability…</p>
+                ) : query.isError ? (
+                  <p>
+                    Could not check reviewer availability. Your draft is still
+                    here. Recheck before continuing.
+                  </p>
+                ) : ownerId && !ownerEligible ? (
+                  <p>
+                    {submitting
+                      ? "You are no longer eligible to submit this task. Cancel and refresh the task list."
+                      : "The previous owner is no longer eligible. Choose another owner."}
+                  </p>
+                ) : uncovered ? (
+                  <>
+                    <p className="font-semibold text-destructive">
+                      No independent reviewer is eligible
+                    </p>
+                    <p>
+                      The owner cannot approve their own work. This task will
+                      stay open until another super admin can review it.
+                    </p>
+                    {submitting && (
+                      <p>
+                        Submitting also pauses edits and reassignment until
+                        review.
+                      </p>
+                    )}
+                    <p>
+                      Ask the server operator to arrange a second authorized
+                      super admin with two-step sign-in, then recheck
+                      availability.
+                    </p>
+                  </>
+                ) : (
+                  <p>
+                    {reviewers} eligible independent{" "}
+                    {reviewers === 1 ? "reviewer" : "reviewers"} excluding the
+                    owner. Reviewers can be offline.
+                  </p>
+                )}
+              </div>
+              <Button
+                size="sm"
+                type="button"
+                variant="outline"
+                disabled={busy || query.isFetching}
+                onClick={() => {
+                  setError("");
+                  void query.refetch();
+                }}
+              >
+                Recheck availability
+              </Button>
+            </section>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
               disabled={busy || !ready}
               onClick={() => void save()}
             >
-              {busy ? "Saving…" : labels?.confirm}
+              {busy
+                ? "Saving…"
+                : uncovered && !query.isError && !query.isFetching
+                ? submitting
+                  ? "Submit and wait for review"
+                  : "Save without a reviewer"
+                : labels?.confirm}
             </Button>
             <Button
               size="sm"
@@ -388,6 +473,17 @@ export default function IncidentFollowUps({
                   </p>
                 )}
                 <p className="whitespace-pre-wrap font-medium">{t.action}</p>
+                {t.eligibleReviewers != null && (
+                  <p className="font-medium text-warn-text">
+                    {!t.ownerEligible
+                      ? t.review?.decision === null
+                        ? "Owner unavailable. Return the submission for reassignment."
+                        : "Choose an eligible owner, then recheck coverage."
+                      : t.eligibleReviewers === 0
+                      ? "No independent reviewer available for submission."
+                      : "Only one independent reviewer. No backup available."}
+                  </p>
+                )}
                 {t.reviewSeconds != null && (
                   <p className="font-semibold">
                     {filter?.queue === "slowApprovals"

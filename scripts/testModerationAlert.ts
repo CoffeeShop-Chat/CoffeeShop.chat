@@ -1,9 +1,9 @@
 import "dotenv/config";
-import { moderationMailStatus, sendModerationEmail } from "../server/emailService";
+import { moderationMailStatus, reviewerEmergencyContact, sendModerationEmail } from "../server/emailService";
 
 // Deliberately separate from the worker. A test must never claim a real case.
 const status = moderationMailStatus();
-console.table(status);
+console.table({ ...status, reviewerEmergency: reviewerEmergencyContact().status });
 const args = process.argv.slice(2);
 if (args.length === 0) {
   console.log("Configuration check only. No email sent.");

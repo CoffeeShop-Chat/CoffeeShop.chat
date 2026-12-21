@@ -113,9 +113,14 @@ export async function cleanupSafetyState() {
   await storage.deleteExpiredAdminSessions();
   await db.execute(sql`UPDATE admin_sign_in_alerts SET browser_hash=NULL
     WHERE browser_hash IS NOT NULL AND signed_in_at <= now() - make_interval(days => ${browserRecognitionDays}::integer)`);
+  await db.execute(sql`UPDATE reviewer_emergency_tests SET receipt_hash=NULL
+    WHERE receipt_hash IS NOT NULL AND receipt_expires_at<=now()`);
   await db.execute(sql`DELETE FROM chat_dismissals WHERE dismissed_at < now() - interval '7 days'`);
   await db.execute(sql`DELETE FROM moderation_deliveries d
     WHERE claimed_at < now() - interval '30 days'
+      AND NOT EXISTS (SELECT FROM (SELECT episode,level,occurred_at FROM reviewer_shortage_events ORDER BY id DESC LIMIT 1) latest
+        WHERE d.key LIKE 'lockdown/shortage/%' AND latest.episode::text=split_part(d.key,'/',3)
+          AND (latest.level<>'recovered' OR latest.occurred_at>now()-interval '24 hours'))
       AND NOT EXISTS (SELECT FROM incident_follow_ups t WHERE t.completed_at IS NULL
         AND d.key LIKE 'lockdown/followup/%' AND t.id::text=split_part(d.key,'/',3))
       AND NOT EXISTS (SELECT FROM moderation_corrections c WHERE ${activeCorrection} AND d.key='correction/' || c.id)

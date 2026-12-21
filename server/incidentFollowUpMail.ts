@@ -1,5 +1,11 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
+import { refreshReviewerEmergency } from "./reviewerEmergency";
+import {
+  recordReviewerShortage,
+  shortageCandidates,
+} from "./reviewerShortages";
+import type { ShortageNotice } from "@shared/incidentFollowUps";
 import { activeSuper } from "./accessRequests";
 import {
   reviewTrendAlert,
@@ -11,6 +17,7 @@ import { readTrendSettings, trendSettingValue } from "./reviewTrendSettings";
 import {
   sendFollowUpReminder,
   sendReviewerCoverageAlert,
+  sendReviewerShortageAlert,
   sendReviewTrendAlert,
   staffMailEnabled,
 } from "./emailService";
@@ -56,10 +63,11 @@ const coverage = sql`
 
 async function deliver(
   candidates: SQL,
-  sendIfCurrent: (current: SQL) => Promise<boolean>
+  sendIfCurrent: (current: SQL) => Promise<boolean | Date>,
+  auditShortage = false
 ) {
   const { rows } = await db.execute<{
-    id: string;
+    id: string | number;
     key: string;
     recipient_id: string;
   }>(sql`
@@ -80,9 +88,17 @@ async function deliver(
     const current = sql`SELECT * FROM (${candidates}) current_task
       WHERE id=${claim.id} AND recipient_id=${claim.recipient_id} AND key=${claim.key}`;
     try {
-      if (!(await sendIfCurrent(current))) continue;
+      const sent = await sendIfCurrent(current);
+      if (!sent) continue;
+      const stamp = sql`UPDATE moderation_deliveries
+        SET sent_at=${sent instanceof Date ? sent : sql`now()`}
+        WHERE key=${claim.key} AND sent_at IS NULL`;
       await db.execute(
-        sql`UPDATE moderation_deliveries SET sent_at=now() WHERE key=${claim.key}`
+        auditShortage
+          ? sql`WITH delivered AS (${stamp} RETURNING sent_at)
+            UPDATE reviewer_shortage_events SET sent_at=array_append(reviewer_shortage_events.sent_at,delivered.sent_at::timestamptz)
+            FROM delivered WHERE id=${claim.id}`
+          : stamp
       );
     } catch {
       failed = true;
@@ -129,6 +145,52 @@ export function deliverReviewerCoverageAlerts(
     await send(row.email, row.key);
     return true;
   });
+}
+
+export async function refreshReviewerShortages(
+  send?: typeof sendReviewerShortageAlert,
+  sendBlocked?: typeof sendReviewerCoverageAlert
+) {
+  // Finish per-submission sends before crediting them to this transition.
+  // Both checks must run even if one of the two fails.
+  const [recorded, blocked] = await Promise.allSettled([
+    recordReviewerShortage(),
+    sendBlocked && deliverReviewerCoverageAlerts(sendBlocked),
+  ]);
+  if (recorded.status === "rejected") throw recorded.reason;
+  if (blocked.status === "rejected")
+    console.error(
+      "[moderation] Blocked review notification failed, will retry"
+    );
+  if (!send) return;
+  return deliver(
+    shortageCandidates,
+    async (current) => {
+      // A newly blocked submission already tells its recipients to arrange
+      // coverage. Credit that notice instead of sending a second critical email.
+      const {
+        rows: [row],
+      } = await db.execute<{
+        key: string;
+        email: string;
+        stage: ShortageNotice;
+        covered_at: string | null;
+        outstanding: boolean;
+      }>(sql`SELECT c.*, recent.* FROM (${current}) c
+      LEFT JOIN LATERAL (
+        SELECT max(d.sent_at) FILTER (WHERE d.sent_at >= c.notify_at - interval '1 minute') AS covered_at,
+          bool_or(d.sent_at IS NULL) AS outstanding
+        FROM (${coverage}) b LEFT JOIN moderation_deliveries d USING(key)
+        WHERE c.stage='critical' AND b.recipient_id=c.recipient_id
+      ) recent ON true`);
+      if (!row) return false;
+      if (row.covered_at) return new Date(row.covered_at);
+      if (row.outstanding) return false;
+      await send(row.email, row.stage, row.key);
+      return true;
+    },
+    true
+  );
 }
 
 // Cache the eight aggregate rows, so a threshold edit can take effect on
@@ -199,15 +261,19 @@ function startReviewTrends() {
 
 export function startFollowUpReminders() {
   startReviewTrends();
-  if (!staffMailEnabled()) return;
+  const enabled = staffMailEnabled();
   let busy = false;
   const run = async () => {
     if (busy) return;
     busy = true;
     try {
       const runs = await Promise.allSettled([
-        deliverFollowUpReminders(sendFollowUpReminder),
-        deliverReviewerCoverageAlerts(sendReviewerCoverageAlert),
+        refreshReviewerEmergency(),
+        enabled && deliverFollowUpReminders(sendFollowUpReminder),
+        refreshReviewerShortages(
+          enabled ? sendReviewerShortageAlert : undefined,
+          enabled ? sendReviewerCoverageAlert : undefined
+        ),
       ]);
       if (runs.some((result) => result.status === "rejected"))
         console.error(

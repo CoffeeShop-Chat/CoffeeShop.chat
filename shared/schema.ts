@@ -4,7 +4,7 @@ import {
   AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, BANGLADESH_DISTRICTS,
 } from './constants';
 import type { Country, City } from './constants';
-import { check, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
+import { check, serial, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -751,6 +751,59 @@ export const incidentFollowUpReviews = pgTable("incident_follow_up_reviews", {
   index("incident_follow_up_history_idx").on(table.taskId, table.submittedAt),
   check("incident_follow_up_independent", sql`submitted_by <> reviewed_by`),
   check("incident_follow_up_decision", sql`decision IN ('approve','changes')`),
+]);
+
+// The test ID also identifies its admin action. Erasing the actor's audit
+// record must not reset the shared mail cooldown.
+export const reviewerEmergencyTests = pgTable("reviewer_emergency_tests", {
+  id: uuid("id").primaryKey(),
+  recipientHash: text("recipient_hash").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().default(sql`statement_timestamp()`),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  receiptHash: text("receipt_hash"),
+  receiptExpiresAt: timestamp("receipt_expires_at", { withTimezone: true }),
+  receiptAttempts: integer("receipt_attempts").notNull().default(0),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
+  outcome: text("outcome").notNull().default("unconfirmed"),
+}, table => [
+  index("emergency_test_time_idx").on(table.startedAt, table.id),
+  check("emergency_test_result", sql`outcome IN ('unconfirmed','accepted','failed')`),
+]);
+
+export const reviewerEmergencies = pgTable("reviewer_emergencies", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  restoredAt: timestamp("restored_at", { withTimezone: true }),
+}, table => [
+  uniqueIndex("reviewer_emergency_open_idx").on(sql`(true)`).where(sql`restored_at IS NULL`),
+  index("reviewer_emergency_start_idx").on(table.startedAt, table.id),
+]);
+
+export const reviewerEmergencyMail = pgTable("reviewer_emergency_mail", {
+  emergencyId: uuid("emergency_id").notNull().references(() => reviewerEmergencies.id, { onDelete: "cascade" }),
+  stage: text("stage").notNull(),
+  recipientHash: text("recipient_hash").notNull(),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  failures: integer("failures").notNull().default(0),
+  lastFailedAt: timestamp("last_failed_at", { withTimezone: true }),
+}, table => [
+  primaryKey({ columns: [table.emergencyId, table.stage, table.recipientHash] }),
+  check("reviewer_emergency_stage", sql`stage IN ('alert','reminder','recovery')`),
+]);
+
+export const reviewerShortageEvents = pgTable("reviewer_shortage_events", {
+  id: serial("id").primaryKey(),
+  episode: uuid("episode").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+  level: text("level").notNull(),
+  escalated: boolean("escalated").notNull(),
+  eligible: integer("eligible").notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).array().notNull().default(sql`'{}'::timestamptz[]`),
+}, table => [
+  check("reviewer_shortage_level", sql`level IN ('warning','critical','recovered')`),
 ]);
 
 export const incidentReviewCoverage = pgTable("incident_review_coverage", {
@@ -1716,6 +1769,9 @@ export const ADMIN_ACTIONS = [
   "view_incident_follow_ups",
   "view_incident_follow_up_reviews",
   "view_incident_review_turnaround",
+  "confirm_reviewer_emergency_mail",
+  "test_reviewer_emergency_mail",
+  "view_reviewer_readiness",
   "view_incident_weekly_reviews",
   "create_incident_follow_up",
   "update_incident_follow_up",

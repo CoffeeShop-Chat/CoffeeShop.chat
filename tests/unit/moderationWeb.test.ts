@@ -3383,3 +3383,402 @@ it("retries weekly threshold history, pages and drops closed history", async () 
   await historyClick("Close history");
   expect(container.textContent).not.toContain("Changed by Jordan");
 });
+
+it("warns before creating a high-risk follow-up and only acknowledges the gap through the explicit save action", async () => {
+  api.mockImplementation(async (method: string, url: string) => {
+    if (method === "POST") return Response.json({ id: "task" });
+    if (url === lockdownPath) return Response.json(unlocked);
+    if (url.startsWith(followUpPath))
+      return Response.json({ items: [], owners: [taskOwners[0]], more: false });
+    return Response.json({
+      report: {
+        id: "incident",
+        state: "expired",
+        startedAt: taskItem.incidentAt,
+        until: taskItem.dueAt,
+        extensions: 0,
+        sessions: 1,
+        pending: 0,
+        moderators: 1,
+        blocked: {},
+        recovery: {},
+      },
+      more: false,
+    });
+  });
+  await render(React.createElement(AdminLockdown));
+  await qualityWait();
+  await historyClick("Incident reports");
+  await historyClick("Manage follow-ups");
+  await historyClick("Add follow-up");
+  await auditInput(container.querySelector("textarea")!, taskItem.action);
+  await auditInput(container.querySelector("select")!, "me");
+  await auditInput(accessInput("Deadline"), "2099-01-01T10:30");
+  expect(button("Recheck availability")).toBeUndefined();
+  await act(async () => accessInput("High risk").click());
+  expect(container.textContent).toContain(
+    "No independent reviewer is eligible"
+  );
+  expect(container.textContent).toContain("two-step sign-in");
+  expect(button("Save follow-up")).toBeUndefined();
+  expect(api.mock.calls.some(([method]) => method === "POST")).toBe(false);
+  await historyClick("Save without a reviewer");
+  expect(api).toHaveBeenCalledWith(
+    "POST",
+    followUpPath,
+    expect.objectContaining({
+      operation: "create",
+      highRisk: true,
+      ownerId: "me",
+      acknowledgeNoReviewer: true,
+    })
+  );
+});
+
+it("preserves the high-risk draft on a failed roster check and clears the warning once a peer is eligible", async () => {
+  const owners = taskOwners.slice(0, 1);
+  await openHighRiskTask({ highRisk: false }, false, owners);
+  await historyClick("Edit follow-up");
+  await act(async () => accessInput("High risk").click());
+  const text = "Check the recovery session record";
+  await auditInput(container.querySelector("textarea")!, text);
+  api.mockRejectedValueOnce(new Error("503: offline"));
+  await historyClick("Recheck availability");
+  expect(container.textContent).toContain(
+    "Could not check reviewer availability"
+  );
+  expect(button("Save follow-up")!.disabled).toBe(true);
+  expect(container.querySelector("textarea")!.value).toBe(text);
+  owners.push(taskOwners[1]);
+  await historyClick("Recheck availability");
+  expect(container.textContent).toContain("1 eligible independent reviewer");
+  expect(button("Save without a reviewer")).toBeUndefined();
+  await historyClick("Save follow-up");
+  expect(api).toHaveBeenCalledWith("POST", followUpPath, {
+    operation: "update",
+    highRisk: true,
+    ownerId: "me",
+    action: text,
+    dueAt: taskItem.dueAt,
+    id: taskItem.id,
+    revision: taskItem.revision,
+  });
+});
+
+it("keeps a submission after late reviewer loss and never retries the write automatically", async () => {
+  const owners = [...taskOwners];
+  await openHighRiskTask({}, false, owners);
+  await historyClick("Submit for review");
+  const outcome = "Reviewed all session removals";
+  await auditInput(container.querySelector("textarea")!, outcome);
+  owners.pop();
+  api.mockRejectedValueOnce(
+    Object.assign(new Error("409: No independent reviewer"), {
+      code: "REVIEWER_UNAVAILABLE",
+    })
+  );
+  await historyClick("Confirm submission");
+  expect(container.textContent).toContain("Reviewer availability changed");
+  expect(container.textContent).toContain("pauses edits and reassignment");
+  expect(container.querySelector("textarea")!.value).toBe(outcome);
+  expect(api.mock.calls.filter(([method]) => method === "POST")).toHaveLength(
+    1
+  );
+  await historyClick("Submit and wait for review");
+  expect(api).toHaveBeenCalledWith("POST", followUpPath, {
+    operation: "submit",
+    id: taskItem.id,
+    revision: taskItem.revision,
+    outcome,
+    acknowledgeNoReviewer: true,
+  });
+});
+
+const readinessPath = followUpPath + "/readiness";
+const readinessSnapshot = {
+  asOf: "2026-12-21T12:00:00Z",
+  staffMailEnabled: true,
+  emergencyStatus: "ready",
+  emergencies: [{
+    startedAt: "2026-12-16T12:00:00Z", restoredAt: "2026-12-17T15:00:00Z",
+    notices: [
+      {stage:"alert",sentAt:"2026-12-16T12:05:00Z",failures:1,lastFailedAt:"2026-12-16T12:00:01Z"},
+      {stage:"reminder",sentAt:"2026-12-17T12:00:00Z",failures:0,lastFailedAt:null},
+      {stage:"recovery",sentAt:"2026-12-17T15:00:10Z",failures:0,lastFailedAt:null}
+    ]
+  }],
+  shortages: [{
+    level: "warning", escalated: true, eligible: 2,
+    startedAt: "2026-12-20T12:00:00Z", occurredAt: "2026-12-21T12:00:00Z",
+    sentAt: ["2026-12-21T12:00:05Z", "2026-12-21T12:00:07Z"]
+  }],
+  pending: 1,
+  atRisk: 2,
+  blocked: 0,
+  reviewers: [
+    {
+      username: "Jordan",
+      mine: true,
+      owned: 2,
+      solePending: 0,
+      soleUpcoming: 0,
+    },
+    { username: "Sam", mine: false, owned: 0, solePending: 1, soleUpcoming: 1 },
+  ],
+};
+it("shows reviewer readiness on demand, warns about sole reviewers and opens at-risk tasks", async () => {
+  api.mockImplementation(async (_method: string, url: string) => {
+    if (url === lockdownPath)
+      return Response.json({
+        ...unlocked,
+        followUps: { open: 2, awaitingReview: 1 },
+      });
+    if (url === readinessPath) return Response.json(readinessSnapshot);
+    if (url === followUpPath + "?offset=0&queue=atRisk")
+      return Response.json({
+        items: [{ ...taskItem, highRisk: true, eligibleReviewers: 1 }],
+        owners: taskOwners,
+        more: false,
+      });
+    throw new Error("Unexpected query");
+  });
+  await render(React.createElement(AdminLockdown));
+  await qualityWait();
+  expect(api.mock.calls.some(([, url]) => url === readinessPath)).toBe(false);
+  await historyClick("Reviewer readiness");
+  expect(container.textContent).toContain("Jordan (you)");
+  expect(container.textContent).toContain("Reviewer shortage history");
+  expect(container.textContent).toContain("Emergency operator alerts · Configured");
+  expect(container.textContent).toContain("1 failed attempt");
+  expect(container.textContent).toContain("First admin returned");
+  expect(container.textContent).toContain("24-hour reminder");
+  expect(container.textContent).toContain("Recovery notice");
+  expect(container.querySelector('time[datetime="2026-12-17T15:00:10Z"]')).toBeTruthy();
+  expect(container.textContent).toContain("No backup reviewer · Escalated");
+  expect(container.textContent).toContain("2 emails accepted");
+  expect(container.querySelector('time[datetime="2026-12-21T12:00:07Z"]')).toBeTruthy();
+  expect(container.textContent).toContain("1 pending review would be blocked");
+  expect(container.textContent).toContain("1 unsubmitted task would lose");
+  expect(container.textContent).toContain("Emergency action can still proceed");
+  expect(button("Blocked reviews")?.disabled).toBe(true);
+  await historyClick("At-risk tasks");
+  expect(container.textContent).toContain("Only one independent reviewer");
+  await historyClick("Edit follow-up");
+  expect(button("Refresh readiness")!.disabled).toBe(true);
+  expect(button("Awaiting review")!.disabled).toBe(true);
+  await historyClick("Cancel");
+  expect(button("Refresh readiness")!.disabled).toBe(false);
+  expect(api.mock.calls.every(([method]) => method === "GET")).toBe(true);
+});
+it("keeps reviewer readiness available on a single-admin team and hides stale staff data on refresh failure", async () => {
+  let offline = false;
+  let recovered = false;
+  api.mockImplementation(async (_method: string, url: string) => {
+    if (url === lockdownPath)
+      return Response.json({ ...unlocked, followUps: { open: 0 } });
+    if (url === readinessPath) {
+      if (offline) throw new Error("503: unavailable");
+      return Response.json(
+        recovered
+          ? readinessSnapshot
+          : {
+              ...readinessSnapshot,
+              staffMailEnabled: false,
+              emergencyStatus: "unset",
+              emergencies: [],
+              shortages: [],
+              pending: 0,
+              atRisk: 0,
+              reviewers: [{ ...readinessSnapshot.reviewers[0], owned: 0 }],
+            }
+      );
+    }
+    throw new Error("Unexpected query");
+  });
+  await render(React.createElement(AdminLockdown));
+  await qualityWait();
+  await historyClick("Reviewer readiness");
+  expect(container.textContent).toContain("No independent review is possible");
+  expect(container.textContent).toContain("Restore coverage");
+  expect(container.textContent).toContain("Staff email is disabled");
+  expect(container.textContent).toContain("No shortages recorded yet");
+  expect(container.textContent).toContain("No contact set");
+  expect(container.textContent).toContain("configure a monitored emergency mailbox");
+  expect(container.textContent).toContain("complete two-step sign-in");
+  offline = true;
+  await historyClick("Refresh readiness");
+  expect(container.textContent).toContain("Unable to check reviewer readiness");
+  expect(container.textContent).not.toContain("Jordan (you)");
+  offline = false;
+  recovered = true;
+  await historyClick("Refresh readiness");
+  expect(container.textContent).toContain("1 pending review would be blocked");
+  expect(container.textContent).not.toContain(
+    "No independent review is possible"
+  );
+});
+
+const testEmailUrl = readinessPath + "/test-email";
+async function openEmergencyMailTest(mode: "success" | "failure" | "locked") {
+  let attempted = false;
+  api.mockImplementation(async (method: string, url: string) => {
+    if (url === lockdownPath)
+      return Response.json({
+        ...(mode === "locked" ? locked : unlocked),
+        followUps: { open: 0 },
+      });
+    if (url === testEmailUrl && method === "POST") {
+      attempted = true;
+      if (mode === "failure")
+        throw Object.assign(new Error("provider error mail@example.org"), {
+          status: 502,
+        });
+      return Response.json({ outcome: "accepted" });
+    }
+    if (url === readinessPath) {
+      const accepted = attempted && mode === "success";
+      return Response.json({
+        ...readinessSnapshot,
+        emergencyHealth: {
+          lastAlertAcceptedAt: "2026-12-17T15:00:10Z",
+          lastAlertFailedAt: "2026-12-16T12:00:01Z",
+          lastTestAcceptedAt: accepted ? "2026-12-21T12:00:01Z" : null,
+          lastTestFailedAt:
+            attempted && !accepted ? "2026-12-21T12:00:01Z" : null,
+          due: !accepted,
+          retryAt: attempted ? "2026-12-21T12:15:00Z" : null,
+          tests: attempted
+            ? [
+                {
+                  administrator: "Casey",
+                  startedAt: readinessSnapshot.asOf,
+                  finishedAt: "2026-12-21T12:00:01Z",
+                  outcome: accepted ? "accepted" : "failed",
+                },
+              ]
+            : [],
+        },
+      });
+    }
+    throw new Error("Unexpected request");
+  });
+  await render(React.createElement(AdminLockdown));
+  await qualityWait();
+  await historyClick("Reviewer readiness");
+}
+it("confirms a synthetic operator email once and refreshes acceptance, actor and cooldown", async () => {
+  await openEmergencyMailTest("success");
+  expect(container.textContent).toContain("Test due");
+  expect(container.textContent).toContain("Test every 30 days");
+  expect(container.textContent).toContain("No tests recorded");
+  await historyClick("Test operator email");
+  expect(container.textContent).toContain("15 minutes");
+  await historyClick("Cancel test");
+  expect(api.mock.calls.every(([method]) => method === "GET")).toBe(true);
+  await historyClick("Test operator email");
+  await historyClick("Confirm test email");
+  expect(api.mock.calls.filter(([method]) => method === "POST")).toEqual([
+    ["POST", testEmailUrl, { confirmed: true }],
+  ]);
+  expect(container.textContent).toContain("The provider accepted the test");
+  expect(container.textContent).toContain("Casey");
+  expect(container.textContent).toContain("Next test available");
+  expect(container.textContent).not.toContain("Test due");
+  expect(button("Test operator email")).toBeUndefined();
+});
+it("shows test failure without disclosing provider details or repeating the send", async () => {
+  await openEmergencyMailTest("failure");
+  await historyClick("Test operator email");
+  await historyClick("Confirm test email");
+  expect(container.textContent).toContain(
+    "Test delivery could not be confirmed"
+  );
+  expect(container.textContent).not.toContain("mail@example.org");
+  expect(container.textContent).toContain("Test due");
+  expect(container.textContent).toContain("Next test available");
+  await historyClick("Refresh readiness");
+  expect(api.mock.calls.filter(([method]) => method === "POST")).toHaveLength(
+    1
+  );
+});
+it("keeps operator mail history readable and tests unavailable during lockdown", async () => {
+  await openEmergencyMailTest("locked");
+  expect(container.textContent).toContain(
+    "Email tests are paused during lockdown"
+  );
+  expect(button("Test operator email")).toBeUndefined();
+  expect(container.textContent).toContain("Recent email tests");
+});
+
+it("matches receipt codes to the test reference, clears errors and shows confirmation attribution", async () => {
+  const testId = "b13daaaa-88ca-4feb-8019-cee78e189500";
+  const receiptUrl = readinessPath + "/confirm-receipt";
+  const code = "RCPT-ABCD-EFGH-JKLM-NPQR";
+  let attempts = 0,
+    confirmed = false;
+  api.mockImplementation(async (method: string, url: string, data?: any) => {
+    if (url === lockdownPath)
+      return Response.json({ ...unlocked, followUps: { open: 0 } });
+    if (url === receiptUrl && method === "POST") {
+      attempts++;
+      if (data.code !== code)
+        throw Object.assign(new Error("private provider text"), {
+          status: 422,
+        });
+      confirmed = true;
+      return Response.json({ outcome: "confirmed" });
+    }
+    if (url === readinessPath)
+      return Response.json({
+        ...readinessSnapshot,
+        emergencyHealth: {
+          lastAlertAcceptedAt: null,
+          lastAlertFailedAt: null,
+          lastTestAcceptedAt: readinessSnapshot.asOf,
+          lastTestFailedAt: null,
+          lastConfirmedAt: confirmed ? "2026-12-21T12:02:00Z" : null,
+          retryAt: "2026-12-21T12:15:00Z",
+          due: false,
+          tests: [
+            {
+              id: testId,
+              startedAt: readinessSnapshot.asOf,
+              finishedAt: readinessSnapshot.asOf,
+              outcome: confirmed ? "confirmed" : "accepted",
+              administrator: "Casey",
+              attemptsRemaining: confirmed ? null : 5 - attempts,
+              receiptExpiresAt: "2026-12-21T12:30:00Z",
+              confirmedAt: confirmed ? "2026-12-21T12:02:00Z" : null,
+              confirmedBy: confirmed ? "Jordan" : null,
+            },
+          ],
+        },
+      });
+    throw new Error("Unexpected request");
+  });
+  await render(React.createElement(AdminLockdown));
+  await qualityWait();
+  await historyClick("Reviewer readiness");
+  const input = () =>
+    container.querySelector<HTMLInputElement>("#receipt-" + testId);
+  expect(container.textContent).toContain("Receipt code · B13DAAAA");
+  expect(container.textContent).toContain("5 attempts left");
+  expect(button("Confirm receipt")!.disabled).toBe(true);
+  await auditInput(input()!, "123456");
+  expect(button("Confirm receipt")!.disabled).toBe(true);
+  await auditInput(input()!, "RCPT-ABCD-EFGH-JKLM-NPQS");
+  await historyClick("Confirm receipt");
+  expect(container.textContent).toContain("Incorrect receipt code");
+  expect(container.textContent).toContain("4 attempts left");
+  expect(input()!.value).toBe("");
+  expect(container.textContent).not.toContain("private provider text");
+  await auditInput(input()!, code);
+  await historyClick("Confirm receipt");
+  expect(api).toHaveBeenCalledWith("POST", receiptUrl, { testId, code });
+  expect(attempts).toBe(2);
+  expect(input()).toBeNull();
+  expect(container.textContent).toContain("Confirmed by Jordan");
+  expect(container.textContent).not.toContain(code);
+  expect(container.textContent).not.toContain("Incorrect receipt code");
+  expect(button("Test operator email")).toBeUndefined();
+});

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   reviewPageSize,
+  reviewerUnavailable,
   reviewQueues,
   type FollowUpPage,
   type FollowUpReview,
@@ -54,6 +55,7 @@ const note = z
   .refine((v) => v.length >= 10 && /[\p{L}\p{N}]/u.test(v));
 const assignment = {
   highRisk: z.boolean().optional(),
+  acknowledgeNoReviewer: z.literal(true).optional(),
   action: note,
   ownerId: uuid,
   dueAt: z.iso.datetime().transform((value) => new Date(value)),
@@ -77,7 +79,12 @@ const command = z.discriminatedUnion("operation", [
     })
     .strict(),
   z
-    .object({ operation: z.literal("submit"), ...existing, outcome: note })
+    .object({
+      operation: z.literal("submit"),
+      ...existing,
+      outcome: note,
+      acknowledgeNoReviewer: z.literal(true).optional(),
+    })
     .strict(),
   z
     .object({ operation: z.literal("complete"), ...existing, outcome: note })
@@ -101,7 +108,9 @@ export async function listFollowUps(req: Request, res: Response) {
     "incidentId" in parsed.data ? parsed.data.incidentId : undefined;
   const filter = "queue" in parsed.data ? parsed.data : undefined;
   const metric =
-    filter?.queue === "repeated"
+    filter?.queue === "atRisk"
+      ? sql`q."eligibleReviewers"`
+      : filter?.queue === "repeated"
       ? sql`q."changeRequests"`
       : sql`q."reviewSeconds"`;
   const actor = req.admin!;
@@ -159,7 +168,9 @@ export async function listFollowUps(req: Request, res: Response) {
         LEFT JOIN users reviewer ON reviewer.id=r.reviewed_by
         LEFT JOIN users creator ON creator.id=t.created_by LEFT JOIN users closer ON closer.id=t.completed_by
         ${
-          filter
+          filter?.queue === "atRisk"
+            ? sql`ORDER BY t.due_at, t.id`
+            : filter
             ? sql`ORDER BY ${metric} DESC, t.id`
             : sql`WHERE ${
                 incidentId
@@ -277,15 +288,23 @@ export async function changeFollowUp(req: Request, res: Response) {
     const result = await db.transaction(async (tx) => {
       const ownerId = "ownerId" in input ? input.ownerId : actor.id;
       const reviewingTask = input.operation === "review" ? input.id : null;
+      // An eligible assigner can review another owner's work. For a self-
+      // assignment or submission, also lock the eligible peer roster. An
+      // update may inherit high risk even when the field is omitted.
+      const checkPeers =
+        ownerId === actor.id &&
+        (input.operation === "submit" ||
+          input.operation === "update" ||
+          (input.operation === "create" && input.highRisk === true));
       // Hold the staff rows through commit so a concurrent suspension cannot
       // assign a task to an ineligible account. Keep lock order deterministic.
       const { rows: staff } = await tx.execute<{
         id: string;
         user_id: string;
       }>(sql`
-        SELECT a.id,a.user_id FROM admins a WHERE (a.id IN (${
-          actor.id
-        },${ownerId}) OR a.id=(SELECT owner_id FROM incident_follow_ups WHERE id=${reviewingTask}::uuid))
+        SELECT a.id,a.user_id FROM admins a WHERE (${checkPeers}::boolean OR a.id IN (${
+        actor.id
+      },${ownerId}) OR a.id=(SELECT owner_id FROM incident_follow_ups WHERE id=${reviewingTask}::uuid))
         AND ${activeSuper(sql`a`)}
         ORDER BY a.id FOR SHARE`);
       if (
@@ -318,6 +337,7 @@ export async function changeFollowUp(req: Request, res: Response) {
         : undefined;
       let task: Task;
       let reviewId = pending?.id;
+      const noReviewer = checkPeers && !staff.some((a) => a.id !== ownerId);
       if (input.operation === "review") {
         if (
           !previous ||
@@ -355,6 +375,8 @@ export async function changeFollowUp(req: Request, res: Response) {
         )
           return;
         if (input.operation === "submit") {
+          if (noReviewer && !input.acknowledgeNoReviewer)
+            return reviewerUnavailable;
           const {
             rows: [submission],
           } = await tx.execute<{ id: string }>(sql`
@@ -375,6 +397,8 @@ export async function changeFollowUp(req: Request, res: Response) {
       } else {
         if (previous?.high_risk && input.highRisk === false) return;
         const highRisk = input.highRisk ?? previous?.high_risk ?? false;
+        if (highRisk && noReviewer && !input.acknowledgeNoReviewer)
+          return reviewerUnavailable;
         const due = input.dueAt.toISOString();
         const unchanged =
           previous && new Date(previous.due_at).toISOString() === due;
@@ -419,6 +443,7 @@ export async function changeFollowUp(req: Request, res: Response) {
           incidentId: task.incident_id,
           revision: task.revision,
           highRisk: task.high_risk,
+          ...(task.high_risk && noReviewer && { acknowledgedNoReviewer: true }),
           reviewId,
           decision: input.operation === "review" ? input.decision : undefined,
           ownerId: task.owner_id,
@@ -430,6 +455,12 @@ export async function changeFollowUp(req: Request, res: Response) {
       });
       return { id: task.id, revision: task.revision };
     });
+    if (result === reviewerUnavailable)
+      return res.status(409).json({
+        code: reviewerUnavailable,
+        message:
+          "No independent reviewer is eligible. Check availability before continuing.",
+      });
     if (result === "deadline")
       return res.status(400).json({ message: "Choose a future deadline." });
     if (!result)
