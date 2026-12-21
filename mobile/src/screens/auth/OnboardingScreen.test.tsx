@@ -1,4 +1,5 @@
 import React from 'react';
+import {Platform} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import {PaperProvider} from 'react-native-paper';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
@@ -89,4 +90,16 @@ describe('OnboardingScreen — the server line', () => {
     });
     expect(mockNavigate).toHaveBeenCalledWith('ChooseServer');
   });
+});
+
+it('renders the two iOS welcome icons without the icon font', async () => {
+  const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    const tree = await mount({rule: 'open'});
+    for (const testID of ['welcome-coffee-icon', 'welcome-login-icon']) {
+      expect(tree.root.findAllByProps({testID}).length).toBeGreaterThan(0);
+    }
+  } finally {
+    ios.restore();
+  }
 });

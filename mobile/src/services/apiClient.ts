@@ -3,7 +3,17 @@ import CookieManager from '@react-native-cookies/cookies';
 import * as Keychain from 'react-native-keychain';
 import {Platform} from 'react-native';
 import {getActiveServer} from './serverStore';
-import {csrfKeychainService} from '../utils/serverAddress';
+import {csrfKeychainService, serverHost} from '../utils/serverAddress';
+
+// Older Android builds used CookieManager.set, which added Domain even
+// for host-only sessions. Android stores those two cookie scopes separately.
+async function expireAndroidDomainCookie(server: string, name: string) {
+  const domain = serverHost(server).replace(/:\d+$/, '');
+  await CookieManager.setFromResponse(
+    server,
+    `${name}=; Domain=${domain}; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
+  );
+}
 
 /**
  * Talks to the ACTIVE server (services/serverStore.ts). Sign-in data is kept
@@ -85,9 +95,12 @@ class ApiClient {
   }
 
   /**
-   * Get cookies and format as Cookie header string
+   * Android needs an explicit Cookie header. With credentials included,
+   * RCTNetworking on iOS sets Cookie from the native store, then appends
+   * supplied headers. A second copy corrupts the session value.
    */
   async getCookieHeader(server: string = getActiveServer()): Promise<string> {
+    if (Platform.OS === 'ios') return '';
     try {
       const cookies = await CookieManager.get(server);
       const cookieString = Object.entries(cookies)
@@ -115,8 +128,12 @@ class ApiClient {
         for (const cookie of cookies) {
           const [nameValue] = cookie.split(';');
           const [name, value] = nameValue.split('=');
-          if (name.trim() === 'signupBudget') {
-            // Preserve the server's one-hour expiry and signup-only path.
+          // Let the native store preserve expiry, security flags and scope.
+          const key = name.trim();
+          if (key === 'sessionToken' || key === 'signupBudget') {
+            if (key === 'sessionToken' && Platform.OS === 'android') {
+              await expireAndroidDomainCookie(server, key);
+            }
             await CookieManager.setFromResponse(server, cookie.trim());
             continue;
           }
@@ -161,7 +178,7 @@ class ApiClient {
       headers['Content-Type'] = 'application/json';
     }
 
-    // CRITICAL: Manually add Cookie header (React Native doesn't do this automatically!)
+    // On iOS the native cookie jar also handles the signup-only path.
     const cookieString = await this.getCookieHeader(
       endpoint === '/api/users/anonymous' ? url : server,
     );
@@ -215,7 +232,7 @@ class ApiClient {
         method,
         headers,
         body: data ? JSON.stringify(data) : undefined,
-        credentials: 'include', // Include for CORS, but cookies need manual management
+        credentials: 'include',
         signal,
       });
 
@@ -344,6 +361,7 @@ class ApiClient {
           server,
           `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
         );
+        await expireAndroidDomainCookie(server, name);
       }
     }
   }

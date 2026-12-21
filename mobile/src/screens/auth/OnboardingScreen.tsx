@@ -1,5 +1,5 @@
 import React, {useState, useEffect} from 'react';
-import {View, StyleSheet, ScrollView} from 'react-native';
+import {Platform, View, StyleSheet, ScrollView} from 'react-native';
 import {
   Button,
   Text,
@@ -13,6 +13,27 @@ import {welcomeNote} from '@utils/joinPolicy';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {useServer} from '@contexts/ServerContext';
 import {serverHost} from '@utils/serverAddress';
+
+// Render these two iOS controls without relying on icon-font loading at launch.
+function CoffeeIcon({color, size}: {color: string; size: number}) {
+  return (
+    <View testID="welcome-coffee-icon" accessible={false} style={[styles.icon, {transform: [{scale: size / 20}]}]}>
+      <View style={[styles.cupHandle, {borderColor: color}]} />
+      <View style={[styles.cup, {backgroundColor: color}]} />
+      <View style={[styles.saucer, {backgroundColor: color}]} />
+    </View>
+  );
+}
+
+function LoginIcon({color, size}: {color: string; size: number}) {
+  return (
+    <View testID="welcome-login-icon" accessible={false} style={[styles.icon, {transform: [{scale: size / 20}]}]}>
+      <View style={[styles.door, {borderColor: color}]} />
+      <View style={[styles.arrow, {backgroundColor: color}]} />
+      <View style={[styles.arrowhead, {borderColor: color}]} />
+    </View>
+  );
+}
 
 export function OnboardingScreen() {
   const theme = useAppTheme();
@@ -80,7 +101,7 @@ export function OnboardingScreen() {
               onPress={handleStartBrewing}
               style={styles.ctaButton}
               contentStyle={styles.ctaContent}
-              icon="coffee">
+              icon={Platform.OS === 'ios' ? CoffeeIcon : 'coffee'}>
               Start Brewing Connections
             </Button>
             <Text
@@ -113,7 +134,7 @@ export function OnboardingScreen() {
               mode="outlined"
               onPress={() => navigation.navigate('Login' as never)}
               style={styles.button}
-              icon="login">
+              icon={Platform.OS === 'ios' ? LoginIcon : 'login'}>
               Log In
             </Button>
             <Button
@@ -153,6 +174,27 @@ export function OnboardingScreen() {
 }
 
 const styles = StyleSheet.create({
+  icon: {width: 20, height: 20},
+  cup: {
+    position: 'absolute', left: 2, top: 3, width: 13, height: 12,
+    borderBottomLeftRadius: 4, borderBottomRightRadius: 4,
+  },
+  cupHandle: {
+    position: 'absolute', right: 1, top: 3, width: 8, height: 8,
+    borderWidth: 2, borderRadius: 3,
+  },
+  saucer: {
+    position: 'absolute', left: 1, bottom: 2, width: 15, height: 2, borderRadius: 1,
+  },
+  door: {
+    position: 'absolute', right: 1, top: 1, width: 10, height: 18,
+    borderWidth: 2, borderLeftWidth: 0, borderRadius: 2,
+  },
+  arrow: {position: 'absolute', left: 1, top: 9, width: 11, height: 2},
+  arrowhead: {
+    position: 'absolute', top: 6, left: 5, width: 8, height: 8,
+    borderTopWidth: 2, borderRightWidth: 2, transform: [{rotate: '45deg'}],
+  },
   container: {
     flex: 1,
   },
