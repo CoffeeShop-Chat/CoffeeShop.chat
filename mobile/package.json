@@ -26,7 +26,7 @@
     "react-native-geolocation-service": "^5.3.1",
     "react-native-gesture-handler": "^2.29.1",
     "react-native-image-picker": "^8.2.1",
-    "react-native-keychain": "^10.0.0",
+    "react-native-keychain": "11.0.0",
     "react-native-markdown-display": "^7.0.2",
     "react-native-nitro-modules": "^0.31.10",
     "react-native-paper": "^5.14.5",
@@ -58,6 +58,13 @@
     "typescript": "^5.8.3"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19.4"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "1.14.7",
+    "react-native-markdown-display": {
+      "markdown-it": "14.3.3"
+    },
+    "fast-xml-parser": "5.12.1"
   }
 }

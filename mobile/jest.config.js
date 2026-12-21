@@ -13,7 +13,7 @@ module.exports = {
   // "Cannot use import statement outside a module" failure without this entry.
   // The safe-area package's official Jest mock also ships as ESM.
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-audio-recorder-player|react-native-nitro-modules|react-native-vector-icons|react-native-safe-area-context|@react-navigation)/)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-audio-recorder-player|react-native-nitro-modules|react-native-vector-icons|react-native-markdown-display|react-native-fit-image|react-native-safe-area-context|@react-navigation)/)',
   ],
   moduleNameMapper: {
     // react-native-paper `require()`s PNGs (e.g. Appbar's back chevron). Paper

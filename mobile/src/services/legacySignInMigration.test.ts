@@ -1,3 +1,4 @@
+import * as Keychain from 'react-native-keychain';
 const mockStore = new Map<string, string>();
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -16,6 +17,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 const mockKeychain: Record<string, string> = {};
 let mockKeychainBroken = false;
 jest.mock('react-native-keychain', () => ({
+  STORAGE_TYPE: {AES_GCM_NO_AUTH: 'KeystoreAESGCM_NoAuth'},
   getGenericPassword: jest.fn(async ({service}: {service: string}) => {
     if (mockKeychainBroken) {
       throw new Error('keystore unavailable');
@@ -54,6 +56,11 @@ describe('migrateLegacySignIn', () => {
 
     expect(mockStore.get('user:coffeeshop.chat')).toBe(cachedUser);
     expect(mockStore.has('user')).toBe(false);
+    expect(Keychain.setGenericPassword).toHaveBeenCalledWith(
+      'csrf_token',
+      'old-csrf',
+      expect.objectContaining({storage: 'KeystoreAESGCM_NoAuth'}),
+    );
     expect(mockKeychain).toEqual({'csrf_token:coffeeshop.chat': 'old-csrf'});
     expect(mockStore.get('@signin_per_server_v1')).toBe('1');
   });
