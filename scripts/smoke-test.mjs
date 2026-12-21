@@ -5,7 +5,7 @@
  * PASS/FAIL table. Reads fixtures from env. Use dedicated, enrolled test accounts.
  * Set ADMIN_EMAIL, ADMIN_PASS, ADMIN_TOTP_SECRET and the corresponding MOD_* values.
  */
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:5001';
@@ -84,7 +84,7 @@ async function main() {
   const create = await req('POST', '/api/users/anonymous', {
     body: {
       // username is length-capped server-side (~15 chars); keep it short + random
-      username: 'Smk' + Math.random().toString(36).slice(2, 9),
+      username: 'Smk' + randomBytes(4).toString('hex'),
       ageRange: '25-34', gender: 'Non-binary', bio: 'smoke',
       interests: ['Technology', 'Music'],
       latitude: 40.7128, longitude: -74.006, country: 'United States', city: 'New York',

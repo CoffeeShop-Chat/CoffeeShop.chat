@@ -11,9 +11,11 @@ export function generateUsername(): string {
     "Raven", "Leopard", "Whale", "Turtle", "Butterfly", "Spider", "Snake", "Deer"
   ];
   
-  const adjective = adjectives[Math.floor(Math.random() * adjectives.length)];
-  const noun = nouns[Math.floor(Math.random() * nouns.length)];
-  const number = Math.floor(Math.random() * 100);
+  // These values only suggest a public display name.
+  const picks = crypto.getRandomValues(new Uint32Array(3));
+  const adjective = adjectives[picks[0] % adjectives.length];
+  const noun = nouns[picks[1] % nouns.length];
+  const number = picks[2] % 100;
   
   const base = `${adjective}${noun}${number}`;
   // Ensure username is max 15 characters

@@ -6,7 +6,7 @@
  */
 import { db } from '../server/db';
 import { users, userInterests, posts, postComments, messages, anonymousSessions } from '../shared/schema';
-import { randomUUID } from 'crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 
 // Split the demo crowd across two Bangladeshi cities so a viewer in either
 // gets a populated local feed. Posts inherit the author's coordinates.
@@ -15,7 +15,7 @@ const CITY: Record<string, { lat: number; lng: number }> = {
   Chattogram: { lat: 22.3569, lng: 91.7832 },
 };
 const cityFor = (i: number) => (i < 15 ? 'Dhaka' : 'Chattogram'); // first 15 → Dhaka, rest → Chattogram
-const jitter = () => (Math.random() - 0.5) * 0.1; // ~±0.05° ≈ within ~5 km (stays in-city)
+const jitter = () => randomInt(-50_000, 50_001) / 1_000_000; // ~±0.05° ≈ within ~5 km (stays in-city)
 
 const MOCK = [
   { username: 'QuietPenguin', ageRange: '25-34', gender: 'Non-binary', bio: 'Quiet talkers, sharp opinions on espresso.', interests: ['Music', 'Philosophy', 'Photography'] },
@@ -106,8 +106,8 @@ async function main() {
         isRegistered: false,
         lastActive: new Date(),           // makes them "active now"
         createdAt: new Date(),
-        averageRating: 4 + Math.floor(Math.random() * 2),
-        ratingCount: 1 + Math.floor(Math.random() * 20),
+        averageRating: randomInt(4, 6),
+        ratingCount: randomInt(1, 21),
       });
       await db.insert(userInterests).values(m.interests.map((interest) => ({ id: randomUUID(), userId: id, interest })));
       console.log(`  ✓ ${m.username}  (${city}; ${m.interests.join(', ')})`);
