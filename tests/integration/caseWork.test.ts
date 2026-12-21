@@ -131,13 +131,21 @@ it("serializes competing claims and decisions and keeps activity free of notes, 
     .set(a.headers)
     .expect(200);
   expect(activity.headers["cache-control"]).toBe("no-store");
-  expect(activity.body.events.map((e: any) => e.event)).toEqual(
+  // Both decisions race. Restricting for a first spam report overrides
+  // the recommended warning, which changes the review's activity label.
+  const warned = decisions[0].status === 200;
+  const events = activity.body.events.map((e: any) => e.event);
+  expect(events).toEqual(
     expect.arrayContaining([
       "Claimed case",
       "Renewed claim",
       "Released case",
-      "Completed review",
+      warned ? "Issued warning" : "Applied restriction",
+      warned ? "Completed review" : "Overrode guidance",
     ])
+  );
+  expect(events).not.toContain(
+    warned ? "Applied restriction" : "Issued warning"
   );
   expect(activity.body.events.some((e: any) => e.actor === "first_staff")).toBe(
     true

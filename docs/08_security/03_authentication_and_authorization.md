@@ -88,14 +88,115 @@ The `admins` table (`shared/schema.ts`) holds:
 2. Check `lockedUntil`.
 3. Verify password with bcrypt.
 4. On failure: increment `failedLoginAttempts`; lock if ≥ 5.
-5. On success: reset attempts, update `lastLogin`, create a row in `adminSessions` with a **24-hour** expiry, set `adminSessionToken` as an `httpOnly`, `sameSite=strict` cookie.
+5. On password success, set a ten-minute pending cookie. Require authenticator enrollment, a fresh app code or a single-use backup code. After verification, replace the token, reset failed attempts, update `lastLogin` and grant a session lasting at most 24 hours with a 30-minute idle timeout.
 6. Return `mustChangePassword` flag — the client enforces the password-change gate.
 
 ### Admin session validation (`requireAdmin` middleware, `server/adminAuth.ts`)
 
 - Reads `adminSessionToken` cookie.
 - Looks up the session in `adminSessions`; returns 401 if missing or expired and clears the cookie.
-- Attaches `req.admin = { id, userId, role }` for downstream middleware.
+- Rejects pending sessions with 401. Attaches `req.admin = { id, userId, role, permissions }` for completed sessions.
+- `requireAccess` checks the required tool against the current grants. See [Moderator access](../07_business_process/01_moderation_workflow.md#210-moderator-access).
+
+### Emergency administrator lockdown
+
+The [lockdown control](../07_business_process/02_user_and_admin_management.md#58-emergency-administrator-lockdown) stores a shared deadline and revision in `server_settings`. Database time determines whether lockdown applies. Visible panels refresh every 30 seconds. Each change requires a super admin, CSRF protection, a fresh authenticator code, a reason and explicit confirmation. A transaction serializes changes and records the actor, reason, deadlines, revision and number of sessions ended. Automatic expiry requires no scheduled job or manual release.
+
+Starting lockdown rotates moderator access revisions and deletes moderator sessions in the same transaction. Once committed, revoked cookies cannot authorize new requests. Moderator eligibility checks also cover sign-in and assignments. Previously authorized operations may finish. Lockdown does not undo earlier actions or remove information already displayed.
+
+Authenticated admin writes default to HTTP 423 (`ADMIN_LOCKDOWN`) during the freeze. The exceptions in `server/lockdownPolicy.ts` cover incident response, session maintenance and account security. The approval transaction allows only emergency reviews while locked. Other decisions return 409. Check the policy and add tests when introducing an emergency operation or a new admin route outside `requireAdmin`.
+
+### Lockdown incident reports
+
+The startup migration creates `admin_lockdown_incidents`. Activation records session counts and a stable incident ID in the same transaction as revocation. The ID survives extensions and release. The deadline closes the report automatically. Lockdowns already active during the upgrade remain enforced without creating a partial report.
+
+[Report reads](../07_business_process/02_user_and_admin_management.md#59-lockdown-incident-reports) require a super-admin session, disable caching and commit a `view_lockdown_incident` entry before returning data. The server groups selected audit actions from activation up to, but excluding, release or expiry. The counts can change if underlying audit records are erased. Only the initiating and releasing administrators' current usernames appear, with a fallback for removed accounts.
+
+Rejected requests increment fixed categories on the incident observed during authorization. Some rejections occur before CSRF validation. The counters omit requester identities, request bodies, URLs, reasons and credentials. A failed counter update logs a generic error and the request stays blocked.
+
+### Lockdown notifications
+
+The startup migration adds `admin_lockdown_alerts` and schedules expiry for any ongoing incident. The lockdown transaction records each change, replaces scheduled expiry on extension and removes it on early release. Database time controls visibility. Blocked-request counters share an incident row lock with spike detection. Only the nine most recent request timestamps and last spike time are needed for the rolling check.
+
+The [live notices](../07_business_process/02_user_and_admin_management.md#510-lockdown-notifications) use a separate admin-only server-sent event stream. Each server with subscribers checks the latest visible event every three seconds. The stream revalidates the session and super-admin role before each signal or heartbeat. The signal contains only a refresh instruction. The status endpoint supplies the latest five events within 24 hours. Allow streaming without proxy buffering and keep the existing status poll enabled.
+
+Staff email uses `RESEND_API_KEY` and a verified `FROM_EMAIL`. Lockdown mail goes to individual staff addresses independently of `MODERATION_ALERT_EMAIL`. The worker wakes after a committed change or spike and checks every 15 seconds for expirations and missed work. It claims each event and recipient pair once across workers, rechecks the current role, suspension, two-step enrollment and address before sending, and reuses the same provider delivery key on retries. Failed claims are eligible again after five minutes. Events older than one hour are excluded from email. No private panel URL, member data, recipient list, incident reason or request details appear in the message body.
+
+### Lockdown alert acknowledgment
+
+New start and spike events store an acknowledgment deadline 15 minutes after the event. The startup migration leaves historical events informational. The panel tracks outstanding work independently of the recent history limit. Server-sent refresh signals cover changes to pending and overdue counts.
+
+The [acknowledgment action](../07_business_process/02_user_and_admin_management.md#511-acknowledging-critical-lockdown-alerts) requires a completed super-admin session, current two-step enrollment, CSRF validation and explicit confirmation. The first accepted update records the acting user and database time and writes an `acknowledge_lockdown_alert` audit event in the same transaction. A deleted account cannot reopen an alert because acknowledgment status uses the timestamp.
+
+Once a critical alert is due, the worker replaces any unsent initial notice with a reminder. It uses a distinct delivery key per event and recipient and checks the acknowledgment again immediately before delivery. Only active super admins enrolled by the reminder deadline are eligible. Reminders use the existing five-minute retry lease and one-hour email window measured from the original event. The window does not expire the panel task.
+
+### Incident follow-ups
+
+[Follow-up tasks](../07_business_process/02_user_and_admin_management.md#512-incident-follow-ups) require a signed-in super admin. The startup migration creates `incident_follow_ups` with a link to the original incident. Writes require CSRF protection and an active, two-step-enrolled super admin. The server verifies owner eligibility and locks the staff and task rows during changes. It checks the task revision and permits only the assigned owner to record completion. Completed tasks stay closed. Identical open action text within an incident is rejected regardless of capitalization.
+
+The server audits list views and mutations. Task text, completion notes and review notes stay out of the audit metadata and reminder emails. The worker checks deadlines and pending review age every minute using database time. It claims individual deliveries and rechecks ownership, eligibility, deadline and completion before sending. Failed deliveries can retry after five minutes with the same delivery key. Open tasks retain their delivery records across the 30-day cleanup. A message already submitted to the provider may still arrive after completion.
+
+For [high-risk corrective actions](../07_business_process/02_user_and_admin_management.md#513-independent-review-of-high-risk-follow-ups), the server rejects downgrades and direct completion. Each owner submission creates a row in `incident_follow_up_reviews`. A partial unique index permits one pending submission per task. Pending work cannot be edited, reassigned or resubmitted. The reviewer must be an eligible super admin distinct from both the owner account and the submitting user. There is no single-admin override.
+
+The server checks the task revision and submission ID under lock. Approval also requires the submitter to remain the eligible owner. A reviewer may still request changes when the owner loses access. The decision, task update and audit event commit together. The audit records the submission ID and decision. The server calculates [personal escalations](../07_business_process/02_user_and_admin_management.md#516-review-escalations) from open high-risk submissions pending for at least 24 elapsed hours. It checks the current reviewer’s enrollment, role, suspension status and independence from the owner and submitter. The panel requires no email configuration.
+
+The worker uses the earlier of the task deadline and the escalation time to choose the email and order deliveries. Both triggers share the existing delivery key for the task, submission, review stage, frozen deadline and recipient. Workers claim that key atomically and reuse it for provider retries. The worker rechecks the pending submission and reviewer eligibility before sending each message. A decision invalidates unsent review reminders, and a new submission receives a distinct key.
+
+[Reviewer coverage alerts](../07_business_process/02_user_and_admin_management.md#517-reviewer-coverage-alerts) check the current staff roster for each pending high-risk submission. The count, blocked list and email worker use the same eligibility check. Coverage notices go only to active, two-step-enrolled super admins, including a submitter who needs to arrange coverage. They contain no names, task details, notes or panel URLs. They grant no review rights.
+
+Coverage notices have a separate delivery key per task, submission and recipient. The worker rechecks eligibility and the absence of an independent reviewer before each delivery. Restoring coverage stops unsent notices while leaving the submission and the normal reminder schedule intact. Coverage is computed from live records. Reviewers remain eligible while offline.
+
+Only super admins can read [review history](../07_business_process/02_user_and_admin_management.md#514-review-history), including after closure. Each page request checks the task revision under a shared lock. The server records `view_incident_follow_up_reviews` with the actor, task, revision, offset and returned count. It withholds the page if the audit transaction fails. Responses use `no-store` and the panel drops inactive history pages from the query cache.
+
+The [turnaround report](../07_business_process/02_user_and_admin_management.md#515-review-turnaround) is available only to super admins. It returns aggregate counts, durations and the reporting period. It excludes names, task IDs and notes. Each read records `view_incident_review_turnaround` and the selected number of days. If the audit transaction fails, the server withholds the report. Opening a matching task list makes a separate audited request for follow-ups, including the queue and period in the audit metadata. These reads use `no-store` and leave the existing approval rules unchanged.
+
+The startup migration creates `incident_review_coverage` for [reviewer coverage history](../07_business_process/02_user_and_admin_management.md#518-reviewer-coverage-history). PostgreSQL triggers record intervals in the same transaction as a submission, decision or change to staff eligibility. The roster trigger checks additions, removals and changes to role, linked user, suspension or two-step enrollment. Intervals store the review reference, timestamps and whether any independent reviewer was eligible. They contain no reviewer identities or session activity. Pending reviews start tracking at migration time. Earlier waits remain untracked. History and turnaround reads use the same super-admin restrictions and audits described above.
+
+Only super admins can open [weekly review lists](../07_business_process/02_user_and_admin_management.md#520-investigating-a-weekly-trend). The server validates each requested week against the eight complete UTC weeks in the chart. The read-only response includes task actions, submission references and timing information. It omits staff names, submission text and review notes. Opening the history performs the separate revision check and audited history read described above.
+
+Each weekly list request that returns data, including an empty page, records `view_incident_weekly_reviews` with the actor, week start, metric, offset and returned count. An audit failure withholds the page. Responses use `no-store` and inactive pages are removed from the query cache.
+
+The [weekly review alert](../07_business_process/02_user_and_admin_management.md#521-weekly-review-alerts) worker reads eight completed UTC weeks on startup and every five minutes. Each server caches the eight aggregate rows in memory. Status requests evaluate these aggregates using the current [weekly thresholds](../07_business_process/02_user_and_admin_management.md#522-configuring-weekly-alert-thresholds). A failed check leaves the last successful result available until the week rolls over. The next successful check replaces it. Opening the comparison still requires the audited turnaround read. The [threshold preview](../07_business_process/02_user_and_admin_management.md#524-previewing-weekly-alert-impact) runs locally using that report and seven earlier weeks of aggregate data. Editing a draft makes no additional requests.
+
+Only super admins can save weekly thresholds. The server requires CSRF protection, explicit confirmation and the revision from the most recent status read. Emergency lockdown blocks saves. A transaction lock serializes changes, including the first edit. Each change writes a fresh revision to `server_settings` under `review_trend_thresholds` and records `set_review_trend_thresholds` with the actor and previous and new thresholds. Both writes commit together. Missing or invalid settings fall back to the defaults.
+
+Weekly notices use the existing staff mail configuration. The worker rechecks the saved settings, the week and the recipient’s active super-admin role and two-step enrollment before delivery. Both reasons share a delivery key per week and recipient. The database claim and provider idempotency key prevent duplicate sends during retries and overlapping worker runs. Notices omit staff names, task details, counts, review text and panel URLs.
+
+Only super admins can read [weekly threshold history](../07_business_process/02_user_and_admin_management.md#523-threshold-change-history-and-rollback). The server records `view_review_trend_threshold_history` with the viewer, revision, offset and count. If the audit transaction fails, the server withholds the page. Responses use `no-store` and the client drops inactive history pages. The history uses current usernames and retained `set_review_trend_thresholds` records. The server returns only validated threshold values, attribution, timestamps and change references.
+
+Rollbacks require the same authorization, CSRF protection, confirmation and current revision as a save. The server reads and validates both snapshots from the selected settings change inside the write transaction. Only the earlier values can be restored. A successful rollback that changes settings creates a new revision and a `set_review_trend_thresholds` entry attributed to the administrator performing the rollback. Its `rollbackOf` field references the original change. The weekly delivery key stays unchanged.
+
+### Security audit exports
+
+Only super admins can load [audit summaries and CSV reports](../07_business_process/02_user_and_admin_management.md#57-security-audit-exports). The server checks CSRF, explicit confirmation and a fresh authenticator code for each export. The response uses `no-store`. A completed database transaction records the actor, filters and row count before the server returns the file. The browser may still cancel the download after the server records it.
+
+The server selects a fixed set of metadata columns. It extracts only specific decision codes and validated access request IDs from audit details. CSV generation quotes values, escapes embedded quotes, replaces line breaks and control characters, and prefixes formula-like values with an apostrophe.
+
+### Administrator activity alerts
+
+The [Staff alerts](../07_business_process/01_moderation_workflow.md#28-staff-alerts) scanner groups recorded exports, applied permission changes and sensitive access submissions by the acting administrator’s user ID. This preserves attribution if staff roles change. Reviews require a different super admin. If there is only one super admin, alerts about their activity remain unavailable until someone else holds that role.
+
+The alert stores audit references and fixed labels. The detail endpoint can show the affected moderator’s username or a numeric export row count. It omits raw audit details, reasons, exported content and session data. Alerts never change permissions, suspend accounts or approve requests.
+
+### Temporary moderator permissions
+
+The server keeps temporary tools separate from permanent grants. Both request authorization and assignment queries check `moderator_temporary_grants` against the current database time. Only unexpired, open grants count. Manual changes lock the moderator row, validate the displayed revision and record the decision and session revocation in one transaction. Each grant retains its issuing user, start, deadline, end time and closure reason. An automatic expiry uses the scheduled deadline even if cleanup runs later. See [the operator workflow](../07_business_process/01_moderation_workflow.md#212-temporary-moderator-access).
+
+### Independent approval for sensitive grants
+
+The server compares each proposed permanent grant with the moderator’s locked permanent permissions and checks all requested temporary additions. New `deleteAccounts` or `settings` grants go to `moderator_access_requests`. Authorization and assignment queries ignore these proposals. Each signer must be a super admin and supply a fresh authenticator code. Only the requester can withdraw.
+
+A decision locks the proposal and staff rows, verifies the original revision, permissions, eligibility and deadline, and applies only the stored selection. Approval, session invalidation, any dependent grant cleanup and audit entries commit together. The original temporary end time remains an upper bound. The request ID links submission, decision and grant records. See [Sensitive access requests](../07_business_process/01_moderation_workflow.md#213-sensitive-access-requests).
+
+Access request email goes to enrolled, unsuspended super admins. The worker checks the current request, recipient and alert stage again before sending. The delivery key combines the request, recipient and stage. Workers claim each key atomically in `moderation_deliveries`, reuse it for provider retries and retry unsent claims after five minutes. On restart only the current stage is eligible. These messages use staff addresses independently of `MODERATION_ALERT_EMAIL`. They do not change the shared moderation inbox’s last delivery time. See [access request alerts](../07_business_process/01_moderation_workflow.md#access-request-alerts).
+
+### Quarterly access reviews
+
+The server applies the [quarterly review deadline](../07_business_process/01_moderation_workflow.md#211-quarterly-moderator-access-reviews) alongside inactivity checks. Super admins are exempt. An overdue moderator cannot open or finish an admin session, use protected APIs or receive assignments. Review confirmation locks the moderator row, checks the revision, verifies that every approved grant already exists and records the new deadline and audit entry together. The deadline uses calendar months in UTC. Expiry preserves the grant list and any separate suspension.
+
+### Moderator inactivity
+
+Panel interactions persist on the moderator account after session deletion. The server checks the [60-day inactivity deadline](../07_business_process/02_user_and_admin_management.md#56-automatic-suspension-for-moderator-inactivity) when issuing a pending session, completing sign-in and authorizing requests. The hourly worker rechecks eligibility under a row lock and records the suspension and work release atomically. Only a super admin can restore access. A password reset cannot reopen an expired account.
 
 ### Role-based access control (`requireRole`, `server/adminAuth.ts`)
 
@@ -172,6 +273,7 @@ Authenticated users may fetch another user's profile via `GET /api/users/:id`. T
 | Cookie | `httpOnly` | `secure` | `sameSite` | Max-Age |
 |---|---|---|---|---|
 | `sessionToken` (user) | yes | production only | strict | 30 days (`SESSION_TTL_DAYS`) |
-| `adminSessionToken` | yes | production only | strict | 24 hours |
+| `adminSessionToken` | yes | production or HTTPS enabled | strict | 10 minutes pending, 24 hours verified, 30-minute idle limit enforced server-side |
+| `adminBrowser_<admin ID>` | yes | production or HTTPS enabled | strict | 90 days |
 
-Both cookies use `path=/`. On logout, server-side session rows are deleted before the cookie is cleared to prevent token reuse from captured cookies.
+The two session cookies use `path=/`. The recognition cookie uses `path=/api/admin/auth/two-step` and survives normal logout. It never replaces either sign-in step. On logout, server-side session rows are deleted before the cookie is cleared to prevent token reuse from captured cookies.
