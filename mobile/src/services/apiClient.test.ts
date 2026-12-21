@@ -136,18 +136,23 @@ describe('apiClient talks to the active server', () => {
 
 describe('sign-in data is kept per server', () => {
   it("a request never carries another server's cookie", async () => {
-    mockCookies[A] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-A' } };
-    mockCookies[B] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-B' } };
+    const android = jest.replaceProperty(Platform, 'OS', 'android');
+    try {
+      mockCookies[A] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-A' } };
+      mockCookies[B] = { sessionToken: { name: 'sessionToken', value: 'SESSION-ON-B' } };
 
-    await apiClient.get('/api/users/me');
-    expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('sessionToken=SESSION-ON-A');
+      await apiClient.get('/api/users/me');
+      expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('sessionToken=SESSION-ON-A');
 
-    mockServer = B;
-    await apiClient.get('/api/users/me');
-    expect(fetchMock.mock.calls[1][0]).toBe('https://chat.example.org/api/users/me');
-    expect(fetchMock.mock.calls[1][1].headers.Cookie).toBe('sessionToken=SESSION-ON-B');
-    expect(JSON.stringify(fetchMock.mock.calls[1])).not.toContain('SESSION-ON-A');
-    expect((CookieManager.get as jest.Mock).mock.calls.map(c => c[0])).toEqual([A, B]);
+      mockServer = B;
+      await apiClient.get('/api/users/me');
+      expect(fetchMock.mock.calls[1][0]).toBe('https://chat.example.org/api/users/me');
+      expect(fetchMock.mock.calls[1][1].headers.Cookie).toBe('sessionToken=SESSION-ON-B');
+      expect(JSON.stringify(fetchMock.mock.calls[1])).not.toContain('SESSION-ON-A');
+      expect((CookieManager.get as jest.Mock).mock.calls.map(c => c[0])).toEqual([A, B]);
+    } finally {
+      android.restore();
+    }
   });
 
   it('each server has its own CSRF token, fetched from that server', async () => {
@@ -216,7 +221,7 @@ describe('apiClient.clearSession', () => {
     expect(mockKeychain).toEqual({ 'csrf_token:chat.example.org': 'csrf-from-B' });
   });
 
-  it('Android: overwrites each cookie with an expired one (there is no delete-by-name there)', async () => {
+  it('Android: expires both host-only and legacy domain cookies for the selected server', async () => {
     const android = jest.replaceProperty(Platform, 'OS', 'android');
     try {
       await apiClient.clearSession();
@@ -225,7 +230,9 @@ describe('apiClient.clearSession', () => {
     }
     expect((CookieManager.setFromResponse as jest.Mock).mock.calls).toEqual([
       [A, 'sessionToken=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+      [A, 'sessionToken=; Domain=coffeeshop.chat; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
       [A, 'other=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+      [A, 'other=; Domain=coffeeshop.chat; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
     ]);
     expect(CookieManager.clearByName).not.toHaveBeenCalled();
     expect(CookieManager.clearAll).not.toHaveBeenCalled();
@@ -251,6 +258,7 @@ describe('apiClient.clearSession', () => {
     } else {
       expect((CookieManager.setFromResponse as jest.Mock).mock.calls).toEqual([
         [B, 'sessionToken=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+        [B, 'sessionToken=; Domain=chat.example.org; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
       ]);
     }
     expect(mockKeychain).toEqual({ 'csrf_token:coffeeshop.chat': 'csrf-test-token' });
@@ -258,16 +266,78 @@ describe('apiClient.clearSession', () => {
 });
 
 it('keeps the signup retry cookie scoped and preserves expiry alongside the session', async () => {
-  const signup = '/api/users/anonymous';
-  const budget = 'signupBudget=abc; Path=/api/users/anonymous; Expires=Sun, 20 Dec 2026 02:00:00 GMT; HttpOnly';
-  fetchMock.mockResolvedValueOnce(okResponse({}, {'set-cookie': budget + ', sessionToken=ok; Path=/'}));
-  mockCookies[A + signup] = {signupBudget: {name: 'signupBudget', value: 'abc'}};
-  await apiClient.post(signup, {});
-  expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('signupBudget=abc');
-  expect(CookieManager.setFromResponse).toHaveBeenCalledWith(A, budget);
-  expect(CookieManager.set).toHaveBeenCalledTimes(1);
-  expect(CookieManager.set).toHaveBeenCalledWith(A, {name: 'sessionToken', value: 'ok'});
-  mockCookies[A] = mockCookies[A + signup];
-  await apiClient.get('/api/users/me');
-  expect(fetchMock.mock.calls[1][1].headers.Cookie).toBeUndefined();
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const signup = '/api/users/anonymous';
+    const budget = 'signupBudget=abc; Path=/api/users/anonymous; Expires=Sun, 20 Dec 2026 02:00:00 GMT; HttpOnly';
+    fetchMock.mockResolvedValueOnce(okResponse({}, {'set-cookie': budget + ', sessionToken=ok; Path=/'}));
+    mockCookies[A + signup] = {signupBudget: {name: 'signupBudget', value: 'abc'}};
+    await apiClient.post(signup, {});
+    expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('signupBudget=abc');
+    expect(CookieManager.setFromResponse).toHaveBeenCalledWith(A, budget);
+    expect(CookieManager.setFromResponse).toHaveBeenCalledWith(A, 'sessionToken=ok; Path=/');
+    expect(CookieManager.set).not.toHaveBeenCalled();
+    mockCookies[A] = mockCookies[A + signup];
+    await apiClient.get('/api/users/me');
+    expect(fetchMock.mock.calls[1][1].headers.Cookie).toBeUndefined();
+  } finally {
+    android.restore();
+  }
+});
+
+it('preserves iOS session attributes and expiration on rotation and sign-out', async () => {
+  const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+  const session = 'sessionToken=abc==; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict';
+  const expired = 'sessionToken=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly';
+  try {
+    for (const header of [session, expired]) {
+      fetchMock.mockResolvedValueOnce(okResponse({}, {'set-cookie': header}));
+      await apiClient.get('/api/users/me');
+    }
+    expect(jest.mocked(CookieManager.setFromResponse).mock.calls).toEqual([
+      [A, session],
+      [A, expired],
+    ]);
+    expect(CookieManager.set).not.toHaveBeenCalled();
+  } finally {
+    ios.restore();
+  }
+});
+
+it('Android removes the legacy domain cookie before storing a host-only session', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  const server = 'https://chat.example.org:8443';
+  const session = 'sessionToken=abc==; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict';
+  try {
+    mockServer = server;
+    fetchMock.mockResolvedValueOnce(okResponse({}, {'set-cookie': session}));
+    await apiClient.get('/api/users/me');
+    expect(jest.mocked(CookieManager.setFromResponse).mock.calls).toEqual([
+      [server, 'sessionToken=; Domain=chat.example.org; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+      [server, session],
+    ]);
+    expect(CookieManager.set).not.toHaveBeenCalled();
+  } finally {
+    android.restore();
+  }
+});
+
+it('lets iOS attach native cookies exactly once for signup, session checks, CSRF and writes', async () => {
+  const ios = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    mockCookies[A] = {sessionToken: {name: 'sessionToken', value: 'native-only'}};
+    const signup = '/api/users/anonymous';
+    mockCookies[A + signup] = {signupBudget: {name: 'signupBudget', value: 'budget'}};
+    await apiClient.post(signup, {});
+    await apiClient.get('/api/users/me');
+    await apiClient.refreshCsrfToken();
+    await apiClient.post('/api/posts', {content: 'test'});
+    expect(fetchMock.mock.calls).toHaveLength(4);
+    for (const [, options] of fetchMock.mock.calls) {
+      expect(options.credentials).toBe('include');
+      expect(options.headers).not.toHaveProperty('Cookie');
+    }
+  } finally {
+    ios.restore();
+  }
 });

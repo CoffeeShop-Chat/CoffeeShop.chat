@@ -165,6 +165,7 @@ const profileColumns = {
   id: users.id, username: users.username, avatarUrl: users.avatarUrl,
   ageRange: users.ageRange, gender: users.gender, bio: users.bio,
   city: users.city, country: users.country, lastActive: users.lastActive,
+  showOnlineStatus: users.showOnlineStatus,
   createdAt: users.createdAt, averageRating: users.averageRating,
   ratingCount: users.ratingCount, tier: users.tier, proExpiresAt: users.proExpiresAt,
 };
@@ -236,6 +237,7 @@ export interface IStorage {
   ignoreUser(userId: string, ignoredUserId: string): Promise<void>;
   unignoreUser(userId: string, ignoredUserId: string): Promise<void>;
   getIgnoredUsers(userId: string): Promise<string[]>;
+  getIgnoredProfiles(userId: string): Promise<Pick<User, "id" | "username" | "avatarUrl">[]>;
   getUsersIgnoringMe(userId: string): Promise<string[]>;
   isUserIgnored(userId: string, targetUserId: string): Promise<boolean>;
 
@@ -1218,6 +1220,15 @@ export class DatabaseStorage implements IStorage {
   async getHiddenUserIds(userId: string) {
     const rows = await this.mutualIgnores.execute({ userId });
     return new Set(rows.map(row => row.userId === userId ? row.ignoredUserId : row.userId));
+  }
+
+  // Only the owner's outgoing ignores, with enough information to undo one.
+  async getIgnoredProfiles(userId: string) {
+    return db.select({ id: users.id, username: users.username, avatarUrl: users.avatarUrl })
+      .from(ignoredUsers)
+      .innerJoin(users, eq(users.id, ignoredUsers.ignoredUserId))
+      .where(eq(ignoredUsers.userId, userId))
+      .orderBy(users.username);
   }
 
   async getIgnoredUsers(userId: string): Promise<string[]> {

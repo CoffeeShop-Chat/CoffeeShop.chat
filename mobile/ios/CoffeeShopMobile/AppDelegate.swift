@@ -8,10 +8,8 @@ import UserNotifications
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate, MessagingDelegate {
-  var window: UIWindow?
-
-  var reactNativeDelegate: ReactNativeDelegate?
-  var reactNativeFactory: RCTReactNativeFactory?
+  // React Native Firebase reads this optional property even before the scene connects.
+  weak var window: UIWindow?
 
   func application(
     _ application: UIApplication,
@@ -29,35 +27,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     UNUserNotificationCenter.current().requestAuthorization(options: authOptions) { _, _ in }
     application.registerForRemoteNotifications()
 
-    // React Native setup
-    let delegate = ReactNativeDelegate()
-    let factory = RCTReactNativeFactory(delegate: delegate)
-    delegate.dependencyProvider = RCTAppDependencyProvider()
-
-    reactNativeDelegate = delegate
-    reactNativeFactory = factory
-
-    window = UIWindow(frame: UIScreen.main.bounds)
-
-    factory.startReactNative(
-      withModuleName: "CoffeeShopMobile",
-      in: window,
-      launchOptions: launchOptions
-    )
-
     return true
-  }
-
-  // MARK: - Deep Linking (URL Scheme)
-
-  func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey : Any] = [:]) -> Bool {
-    return RCTLinkingManager.application(app, open: url, options: options)
-  }
-
-  // MARK: - Universal Links
-
-  func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-    return RCTLinkingManager.application(application, continue: userActivity, restorationHandler: restorationHandler)
   }
 
   // MARK: - Push Notifications
@@ -85,6 +55,55 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
   func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
     let dataDict: [String: String] = ["token": fcmToken ?? ""]
     NotificationCenter.default.post(name: Notification.Name("FCMToken"), object: nil, userInfo: dataDict)
+  }
+}
+
+// UIKit owns the lifetime of the window, including cold launches from links.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+  var window: UIWindow?
+  private let reactNativeDelegate = ReactNativeDelegate()
+  private var reactNativeFactory: RCTReactNativeFactory?
+
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    guard let windowScene = scene as? UIWindowScene else { return }
+    let window = UIWindow(windowScene: windowScene)
+    self.window = window
+    (UIApplication.shared.delegate as? AppDelegate)?.window = window
+
+    // React Native reads the initial URL from the factory's launch options.
+    var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
+    let webActivity = connectionOptions.userActivities.first {
+      $0.activityType == NSUserActivityTypeBrowsingWeb
+    }
+    if let url = connectionOptions.urlContexts.first?.url ?? webActivity?.webpageURL {
+      launchOptions[.url] = url
+    }
+    if let response = connectionOptions.notificationResponse {
+      launchOptions[.remoteNotification] = response.notification.request.content.userInfo
+    }
+
+    reactNativeDelegate.dependencyProvider = RCTAppDependencyProvider()
+    let factory = RCTReactNativeFactory(delegate: reactNativeDelegate)
+    reactNativeFactory = factory
+    factory.startReactNative(
+      withModuleName: "CoffeeShopMobile",
+      in: window,
+      launchOptions: launchOptions
+    )
+  }
+
+  func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    for context in contexts {
+      _ = RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
+    }
+  }
+
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    _ = RCTLinkingManager.application(UIApplication.shared, continue: userActivity) { _ in }
   }
 }
 

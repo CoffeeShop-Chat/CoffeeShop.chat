@@ -41,6 +41,38 @@ it('replaces playback files without using remote message IDs as paths', async ()
   expect(RNFS.unlink).toHaveBeenCalledWith(second);
 });
 
+it('cleans up when iOS signals the end before the last progress tick', async () => {
+  const progress = jest.spyOn(Audio, 'addPlayBackListener');
+  const ended = jest.spyOn(Audio, 'addPlaybackEndListener');
+  await act(async () => player.play('YQ==', 'msg'));
+  const file = jest.mocked(RNFS.writeFile).mock.calls[0][0];
+  const tick = progress.mock.calls[0][0];
+  const finish = ended.mock.calls[0][0];
+  act(() => tick({currentPosition: 2440, duration: 2500}));
+  expect(player.isPlaying).toBe(true);
+  expect(player.currentPosition).toBe(2);
+  act(() => finish({currentPosition: 2500, duration: 2500}));
+  expect(player.isPlaying).toBe(false);
+  expect(player.currentPosition).toBe(0);
+  expect(player.currentlyPlayingId).toBeNull();
+  expect(RNFS.unlink).toHaveBeenCalledWith(file);
+  act(() => tick({currentPosition: 2500, duration: 2500}));
+  expect(RNFS.unlink).toHaveBeenCalledTimes(1);
+});
+
+it('ignores a delayed end event from the previous voice message', async () => {
+  const ended = jest.spyOn(Audio, 'addPlaybackEndListener');
+  await act(async () => player.play('YQ==', 'first'));
+  const finishFirst = ended.mock.calls[0][0];
+  await act(async () => player.play('Yg==', 'second'));
+  act(() => finishFirst({currentPosition: 2500, duration: 2500}));
+  expect(player.isPlaying).toBe(true);
+  expect(player.currentlyPlayingId).toBe('second');
+  expect(RNFS.unlink).not.toHaveBeenCalledWith(
+    jest.mocked(RNFS.writeFile).mock.calls[1][0],
+  );
+});
+
 it('discards the playback file if the native player fails', async () => {
   jest
     .spyOn(Audio, 'startPlayer')

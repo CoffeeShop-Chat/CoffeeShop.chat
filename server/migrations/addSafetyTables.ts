@@ -10,6 +10,7 @@ export async function addSafetyTables() {
       PERFORM pg_advisory_xact_lock(8472013010);
       CREATE INDEX IF NOT EXISTS report_evidence_post_author_idx ON report_evidence(sender_id) WHERE message_type='post';
       CREATE INDEX IF NOT EXISTS admin_action_logs_target_action_idx ON admin_action_logs(target_id,action);
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS show_online_status boolean NOT NULL DEFAULT true;
       ALTER TABLE banned_users ADD COLUMN IF NOT EXISTS appeal_policy text NOT NULL DEFAULT 'legacy';
       CREATE TABLE IF NOT EXISTS ban_appeals (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

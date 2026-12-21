@@ -10,6 +10,8 @@ import {
 } from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigation} from '@react-navigation/native';
+import {useServer} from '@contexts/ServerContext';
+import {useUser} from '@contexts/UserContext';
 import apiClient from '@services/apiClient';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 
@@ -20,7 +22,8 @@ interface IgnoredUser {
 }
 
 interface IgnoredUsersResponse {
-  ignoredUsers: IgnoredUser[];
+  ignoredUsers?: IgnoredUser[];
+  ignoredUserIds: string[];
 }
 
 export function IgnoredUsersScreen() {
@@ -28,6 +31,8 @@ export function IgnoredUsersScreen() {
   const navigation = useNavigation();
   const queryClient = useQueryClient();
 
+  const {server} = useServer();
+  const {user} = useUser();
   // Fetch ignored users
   const {
     data: ignoredUsersData,
@@ -36,7 +41,8 @@ export function IgnoredUsersScreen() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ['ignoredUsers'],
+    queryKey: ['ignoredUsers', server, user?.id],
+    staleTime: 0,
     queryFn: async () => {
       return await apiClient.get<IgnoredUsersResponse>('/api/users/ignored');
     },
@@ -48,8 +54,9 @@ export function IgnoredUsersScreen() {
       return await apiClient.delete(`/api/users/${userId}/ignore`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({queryKey: ['ignoredUsers']});
-      queryClient.invalidateQueries({queryKey: ['activeUsers']});
+      for (const key of ['ignoredUsers', 'activeUsers', 'conversations', 'posts', 'friend-status']) {
+        queryClient.invalidateQueries({queryKey: [key]});
+      }
       Alert.alert('Success', 'User unignored');
     },
     onError: (err: any) => {
@@ -79,11 +86,11 @@ export function IgnoredUsersScreen() {
       mode="outlined">
       <Card.Content style={styles.content}>
         <View style={[styles.avatarFrame, {borderColor: theme.colors.outline}]}>
-          <Avatar.Image
-            size={48}
-            style={styles.avatarImage}
-            source={{uri: item.avatarUrl || ''}}
-          />
+          {item.avatarUrl ? (
+            <Avatar.Image size={48} style={styles.avatarImage} source={{uri: item.avatarUrl}} />
+          ) : (
+            <Avatar.Icon size={48} icon="account" />
+          )}
         </View>
         <View style={styles.userInfo}>
           <Text variant="titleMedium" style={[styles.username, {color: theme.colors.onSurface}]}>
@@ -94,6 +101,7 @@ export function IgnoredUsersScreen() {
           </Text>
         </View>
         <IconButton
+          accessibilityLabel={`Unignore ${item.username}`}
           icon="account-check"
           mode="outlined"
           size={22}
@@ -142,7 +150,11 @@ export function IgnoredUsersScreen() {
     );
   }
 
-  const ignoredUsers = ignoredUsersData?.ignoredUsers || [];
+  // Older servers supply only IDs and may hide ignored profiles from lookup.
+  const ignoredUsers = ignoredUsersData?.ignoredUsers ??
+    ignoredUsersData?.ignoredUserIds?.map(id => ({
+      id, username: `Ignored user · ${id.slice(0, 8)}`, avatarUrl: null,
+    })) ?? [];
 
   return (
     <View style={[styles.container, {backgroundColor: theme.colors.background}]}>

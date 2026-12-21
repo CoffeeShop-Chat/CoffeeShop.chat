@@ -1,9 +1,12 @@
 import React from 'react';
+import {Alert, Linking} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import {PaperProvider} from 'react-native-paper';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
 
 const mockPrivacy = {allowNewDms: true};
+const mockOnline = {showOnlineStatus: true};
+const mockRefetch = jest.fn();
 const mockUpdate = jest.fn();
 const mockPut = jest.fn();
 const mockNavigation = {navigate: jest.fn(), goBack: jest.fn(), setParams: jest.fn()};
@@ -27,8 +30,11 @@ jest.mock('@contexts/ServerContext', () => ({
   useServer: () => ({server: mockServer, isDefault: true, switchServer: jest.fn()}),
 }));
 jest.mock('@tanstack/react-query', () => ({
-  useQuery: ({queryKey}: {queryKey: string[]}) => ({data: queryKey[0] === 'dmPrivacy' ? mockPrivacy : undefined}),
-  useQueryClient: () => ({invalidateQueries: jest.fn(), setQueryData: mockUpdate}),
+  useQuery: ({queryKey}: {queryKey: string[]}) => ({
+    data: queryKey[0] === 'dmPrivacy' ? mockPrivacy : queryKey[0] === 'onlineStatus' ? mockOnline : undefined,
+    refetch: mockRefetch,
+  }),
+  useQueryClient: () => ({invalidateQueries: jest.fn(), cancelQueries: jest.fn(), setQueryData: mockUpdate}),
 }));
 jest.mock('@services/apiClient', () => ({
   __esModule: true,
@@ -63,6 +69,7 @@ const text = (tree: renderer.ReactTestRenderer) => JSON.stringify(tree.toJSON())
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockOnline.showOnlineStatus = true;
   mockServer = 'https://coffeeshop.chat';
   mockNotifications = {hasPermission: false, requestPermission: jest.fn(), fcmToken: null, pushAvailable: true};
 });
@@ -114,4 +121,45 @@ it('saves direct message privacy against the current server and user', async () 
   await act(async () => control.props.onSwitchChange(false));
   expect(mockPut).toHaveBeenCalledWith('/api/users/me/dm-privacy', {allowNewDms: false});
   expect(mockUpdate).toHaveBeenCalledWith(['dmPrivacy', mockServer, 'u1'], {allowNewDms: false});
+});
+
+it('saves online visibility per server and account, then shows the server value on reopen', async () => {
+  const tree = await mount();
+  const toggle = option(tree, 'Show Online Status');
+  expect(toggle.props.switchValue).toBe(true);
+  mockPut.mockResolvedValueOnce({showOnlineStatus: false});
+  await act(async () => toggle.props.onSwitchChange(false));
+  expect(mockPut).toHaveBeenCalledWith('/api/users/me/online-status', {showOnlineStatus: false});
+  expect(mockUpdate).toHaveBeenCalledWith(['onlineStatus', mockServer, 'u1'], {showOnlineStatus: false});
+  await act(async () => tree.unmount());
+  mockOnline.showOnlineStatus = false;
+  expect(option(await mount(), 'Show Online Status').props.switchValue).toBe(false);
+});
+
+it('warns and reloads online visibility if saving failed', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const tree = await mount();
+    mockPut.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => option(tree, 'Show Online Status').props.onSwitchChange(false));
+    expect(alert).toHaveBeenCalledWith('Could not save online status', expect.any(String));
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockRefetch).toHaveBeenCalled();
+  } finally {
+    alert.mockRestore();
+  }
+});
+
+it('opens legal documents on the selected server and reports the app version', async () => {
+  mockServer = 'https://chat.example.org';
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  try {
+    const tree = await mount();
+    expect(option(tree, 'Version').props.value).toBe('1.6');
+    await option(tree, 'Terms of Service').props.onPress();
+    await option(tree, 'Privacy Policy').props.onPress();
+    expect(open.mock.calls).toEqual([[mockServer + '/TOS.md'], [mockServer + '/PRIVACY.md']]);
+  } finally {
+    open.mockRestore();
+  }
 });

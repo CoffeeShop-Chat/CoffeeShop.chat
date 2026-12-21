@@ -9,6 +9,7 @@ export interface ScoredMatch {
   genderPreferenceScore: number;
   agePreferenceScore: number;
   lastActive: Date | null;
+  showOnlineStatus?: boolean;
   interests: string[];
   distance?: number;
   ageRange?: string;
@@ -220,6 +221,7 @@ export function scoreAndRankMatches(
     genderPreferenceScore: calculateGenderPreferenceScore(userGender, candidate.gender),
     agePreferenceScore: calculateAgePreferenceScore(userGender, userAgeRange, candidate.ageRange),
     lastActive: candidate.lastActive,
+    showOnlineStatus: candidate.showOnlineStatus,
     interests: candidate.interests || [],
     distance: candidate.distance,
     ageRange: candidate.ageRange || undefined,

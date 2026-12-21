@@ -104,7 +104,9 @@ export function ActiveUsersScreen() {
       return await apiClient.post(`/api/users/${userId}/ignore`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({queryKey: ['activeUsers']});
+      for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
+        queryClient.invalidateQueries({queryKey: [key]});
+      }
       Alert.alert('Success', 'User has been ignored');
     },
     onError: (err: any) => {

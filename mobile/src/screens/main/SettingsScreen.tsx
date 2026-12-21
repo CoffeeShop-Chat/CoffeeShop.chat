@@ -1,3 +1,4 @@
+import {version} from '../../../app.json';
 import React, {useState, useEffect} from 'react';
 import {View, StyleSheet, ScrollView, Alert, Linking} from 'react-native';
 import {Appbar, Text, Divider, Surface, Menu, Button, Dialog, Portal, TextInput} from 'react-native-paper';
@@ -61,7 +62,35 @@ export function SettingsScreen() {
   });
 
   // Settings state
-  const [showOnlineStatus, setShowOnlineStatus] = useState(true);
+  const onlineKey = ['onlineStatus', server, user?.id];
+  const online = useQuery({
+    queryKey: onlineKey,
+    queryFn: () => apiClient.get<{showOnlineStatus: boolean}>('/api/users/me/online-status'),
+    enabled: !!user,
+    staleTime: 0,
+    retry: false,
+  });
+  const [savingOnline, setSavingOnline] = useState(false);
+  const saveOnline = async (showOnlineStatus: boolean) => {
+    setSavingOnline(true);
+    try {
+      await queryClient.cancelQueries({queryKey: onlineKey});
+      const saved = await apiClient.put('/api/users/me/online-status', {showOnlineStatus});
+      queryClient.setQueryData(onlineKey, saved);
+    } catch {
+      Alert.alert('Could not save online status', 'Please try again.');
+      await online.refetch();
+    } finally {
+      setSavingOnline(false);
+    }
+  };
+  const openDocument = async (path: '/TOS.md' | '/PRIVACY.md') => {
+    try {
+      await Linking.openURL(server + path);
+    } catch {
+      Alert.alert('Could not open the document', 'Please try again.');
+    }
+  };
   const [themeMenuVisible, setThemeMenuVisible] = useState(false);
   const [linkEmailDialogVisible, setLinkEmailDialogVisible] = useState(false);
   const [email, setEmail] = useState('');
@@ -377,14 +406,19 @@ export function SettingsScreen() {
             />
           )}
           {rule}
-          <SettingsOption
-            icon="eye"
-            title="Show Online Status"
-            subtitle="Let others see when you're online"
-            type="switch"
-            switchValue={showOnlineStatus}
-            onSwitchChange={setShowOnlineStatus}
-          />
+          {online.isError ? (
+            <Button onPress={() => online.refetch()}>Retry online status</Button>
+          ) : (
+            <SettingsOption
+              icon="eye"
+              title="Show Online Status"
+              subtitle="Show your activity indicator to others. Turning this off keeps your profile in Discover."
+              type="switch"
+              disabled={!online.data || savingOnline}
+              switchValue={online.data?.showOnlineStatus ?? false}
+              onSwitchChange={saveOnline}
+            />
+          )}
           {rule}
 
           <SettingsOption
@@ -521,8 +555,7 @@ export function SettingsScreen() {
           <SettingsOption
             icon="information"
             title="Version"
-            value="1.0.0"
-            onPress={() => {}}
+            value={version}
             showChevron={false}
           />
           {rule}
@@ -530,18 +563,14 @@ export function SettingsScreen() {
           <SettingsOption
             icon="file-document"
             title="Terms of Service"
-            onPress={() => {
-              Alert.alert('Terms of Service', 'Opening terms of service...');
-            }}
+            onPress={() => openDocument('/TOS.md')}
           />
           {rule}
 
           <SettingsOption
             icon="shield-lock"
             title="Privacy Policy"
-            onPress={() => {
-              Alert.alert('Privacy Policy', 'Opening privacy policy...');
-            }}
+            onPress={() => openDocument('/PRIVACY.md')}
           />
         </Surface>
 
