@@ -31,6 +31,8 @@ export async function migrateLegacySignIn(server: string): Promise<void> {
     const csrf = await Keychain.getGenericPassword({service: LEGACY_CSRF_SERVICE});
     if (csrf) {
       await Keychain.setGenericPassword('csrf_token', csrf.password, {
+        // Android caches this token without prompting during background refresh.
+        storage: Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH,
         service: csrfKeychainService(server),
       });
       await Keychain.resetGenericPassword({service: LEGACY_CSRF_SERVICE});

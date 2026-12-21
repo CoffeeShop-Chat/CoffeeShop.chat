@@ -36,17 +36,21 @@ This document contains the steps required to complete iOS setup for the CoffeeSh
 
 ## Step 3: Install CocoaPods Dependencies
 
+Use Ruby 3.2 or newer and Bundler 4.1. Run these commands from the repository root.
+
 ```bash
-cd mobile/ios
-pod install
+cd mobile
+npm ci
+bundle install
+cd ios
+bundle exec pod install
 ```
 
-If you encounter issues:
-```bash
-pod deintegrate
-pod cache clean --all
-pod install
-```
+Keep both `Gemfile.lock` and `ios/Podfile.lock` under version control.
+CocoaPods Core 1.17.0 requires ActiveSupport below 8. The locked 7.2.4
+release is still listed in [GHSA-8474-xrp6-wh69](https://github.com/advisories/GHSA-8474-xrp6-wh69).
+Use this bundle only for building the app. Check for a compatible patched
+release when upgrading CocoaPods.
 
 ## Step 4: Xcode Project Configuration
 
@@ -133,16 +137,9 @@ npm run ios -- --device
 
 ### Pod Install Fails
 
-```bash
-# Update CocoaPods
-sudo gem install cocoapods
-
-# Clear cache and reinstall
-cd ios
-pod deintegrate
-rm -rf Pods Podfile.lock
-pod install
-```
+From `mobile`, run `bundle check` and `bundle exec pod --version` to verify the
+locked tools. If a pod specification is missing, run
+`cd ios && bundle exec pod install --repo-update`.
 
 ### Firebase Import Errors in Swift
 

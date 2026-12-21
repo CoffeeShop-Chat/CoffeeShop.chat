@@ -9,3 +9,17 @@ logs
 .remember
 docs/superpowers
 coverage
+
+# Keep local QA fixtures, enrollment tooling and test output out of both images.
+tests
+scripts/browser-walkthrough.py
+scripts/smoke-test.mjs
+scripts/seedMockUsers.ts
+scripts/seedRegisteredTestUsers.ts
+scripts/e2e
+scripts/loadtest
+scripts/setup-test-db.sh
+playwright-report
+test-results
+.claude
+.github

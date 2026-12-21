@@ -2,16 +2,18 @@
  * API/WebSocket smoke runner for local dev (node scripts/smoke-test.mjs).
  * Exercises one representative call per feature area as a fresh anonymous user,
  * two registered seeded users (friends), plus admin + moderator. Prints a
- * PASS/FAIL table. Reads fixtures from env (see scripts/smoke-test.sh).
+ * PASS/FAIL table. Reads fixtures from env. Use dedicated, enrolled test accounts.
+ * Set ADMIN_EMAIL, ADMIN_PASS, ADMIN_TOTP_SECRET and the corresponding MOD_* values.
  */
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:5001';
 const REG1 = { id: process.env.REG1_ID, token: process.env.REG1_TOKEN }; // QuietPenguin (registered)
 const REG2 = { id: process.env.REG2_ID, token: process.env.REG2_TOKEN }; // MossyOwl (registered)
 const SEED3 = { id: process.env.SEED3_ID, token: process.env.SEED3_TOKEN }; // VelvetFox
-const ADMIN = { email: 'admin@coffeeshop.test', password: 'DevTest1234!' };
-const MOD = { email: 'mod@coffeeshop.test', password: 'DevTest1234!' };
+const ADMIN = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASS };
+const MOD = { email: process.env.MOD_EMAIL, password: process.env.MOD_PASS };
 
 const results = [];
 function record(area, name, ok, detail) {
@@ -21,9 +23,8 @@ function record(area, name, ok, detail) {
 }
 const ok = (status, expected = [200, 201]) => expected.includes(status);
 
-// The admin second sign-in step (TOTP, RFC 6238). An admin who has not set it up
-// is set up here and the key printed once (dev-only test admins); after that the
-// run needs it in ADMIN_TOTP_SECRET / MOD_TOTP_SECRET.
+// Use pre-enrolled test accounts. Save recovery codes in the admin UI and
+// supply ADMIN_TOTP_SECRET and MOD_TOTP_SECRET through the test environment.
 function base32Decode(text) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = 0, value = 0; const out = [];
@@ -39,21 +40,23 @@ function totp(secret, step = Math.floor(Date.now() / 30000)) {
   const o = h[h.length - 1] & 15;
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0');
 }
-/** Password, then the second step. Returns the admin cookie, or undefined. */
-async function adminSignIn(creds, secretEnv) {
+/** Never enroll accounts here or return the pending session to callers. */
+export async function adminSignIn(creds, secretEnv) {
+  const secret = process.env[secretEnv];
+  if (!creds.email || !creds.password || !secret) {
+    console.error("Set the email, password and second-step key for the enrolled test account.");
+    return { status: 0 };
+  }
   const login = await req('POST', '/api/admin/auth/login', { body: creds });
   const cookie = login.setCookies.find((c) => c.startsWith('adminSessionToken='))?.split(';')[0];
-  if (!ok(login.status) || !cookie) return { login };
-  if (login.json?.step === 'setup') {
-    const setup = await req('POST', '/api/admin/auth/two-step/setup', { cookie, body: {} });
-    const confirm = await req('POST', '/api/admin/auth/two-step/setup/confirm', { cookie, body: { code: totp(setup.json?.secret || '') } });
-    if (ok(confirm.status)) console.log(`   (set up two-step sign-in for ${creds.email}; next runs need ${secretEnv}=${setup.json.secret})`);
-    return { login, cookie: ok(confirm.status) ? cookie : undefined };
+  if (!ok(login.status) || !cookie) return { status: login.status };
+  if (login.json?.step !== 'code') {
+    console.error("Expected an enrolled test account. Complete setup in the admin UI and save recovery codes first.");
+    return { status: login.status };
   }
-  const secret = process.env[secretEnv];
-  if (!secret) { console.log(`   (${creds.email} needs ${secretEnv} for its second sign-in step)`); return { login }; }
   const verify = await req('POST', '/api/admin/auth/two-step/verify', { cookie, body: { code: totp(secret) } });
-  return { login, cookie: ok(verify.status) ? cookie : undefined };
+  const session = verify.setCookies.find((c) => c.startsWith('adminSessionToken='))?.split(';')[0];
+  return { status: verify.status, cookie: ok(verify.status) ? session : undefined };
 }
 
 async function req(method, path, { token, csrf, body, cookie } = {}) {
@@ -81,7 +84,7 @@ async function main() {
   const create = await req('POST', '/api/users/anonymous', {
     body: {
       // username is length-capped server-side (~15 chars); keep it short + random
-      username: 'Smk' + Math.random().toString(36).slice(2, 9),
+      username: 'Smk' + randomBytes(4).toString('hex'),
       ageRange: '25-34', gender: 'Non-binary', bio: 'smoke',
       interests: ['Technology', 'Music'],
       latitude: 40.7128, longitude: -74.006, country: 'United States', city: 'New York',
@@ -218,8 +221,9 @@ async function main() {
   record('beans', 'POST /api/me/pro/redeem (broke→402)', redeem.status === 402, `HTTP ${redeem.status} (expect 402)`);
 
   // ---------- ADMIN (super_admin) ----------
-  const { login: adminLogin, cookie: adminCookie } = await adminSignIn(ADMIN, 'ADMIN_TOTP_SECRET');
-  record('admin', 'POST /api/admin/auth/login (super)', ok(adminLogin.status) && !!adminCookie, `HTTP ${adminLogin.status}`);
+  const { status: adminStatus, cookie: adminCookie } = await adminSignIn(ADMIN, 'ADMIN_TOTP_SECRET');
+  record('admin', 'POST /api/admin/auth/login (super)', ok(adminStatus) && !!adminCookie, `HTTP ${adminStatus}`);
+  if (!adminCookie) throw new Error('Test account sign-in failed');
 
   const adminCsrfR = await req('GET', '/api/admin/csrf-token', { cookie: adminCookie });
   const adminCsrf = adminCsrfR.json?.token;
@@ -235,8 +239,9 @@ async function main() {
   record('admin', 'DELETE /api/admin/users/:id/pro (revoke)', ok(revoke.status, [200, 201, 204]), `HTTP ${revoke.status}`);
 
   // ---------- MODERATOR (role separation) ----------
-  const { login: modLogin, cookie: modCookie } = await adminSignIn(MOD, 'MOD_TOTP_SECRET');
-  record('moderator', 'POST /api/admin/auth/login (mod)', ok(modLogin.status) && !!modCookie, `HTTP ${modLogin.status}`);
+  const { status: modStatus, cookie: modCookie } = await adminSignIn(MOD, 'MOD_TOTP_SECRET');
+  record('moderator', 'POST /api/admin/auth/login (mod)', ok(modStatus) && !!modCookie, `HTTP ${modStatus}`);
+  if (!modCookie) throw new Error('Test account sign-in failed');
 
   const modCsrfR = await req('GET', '/api/admin/csrf-token', { cookie: modCookie });
   const modCsrf = modCsrfR.json?.token;
@@ -271,4 +276,6 @@ async function main() {
   process.exit(fails.length ? 1 : 0);
 }
 
-main().catch((e) => { console.error('Runner crashed:', e); process.exit(2); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(() => { console.error('Smoke runner failed. Check the test configuration.'); process.exit(2); });
+}

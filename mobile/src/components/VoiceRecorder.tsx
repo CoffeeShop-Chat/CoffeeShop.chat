@@ -1,8 +1,10 @@
 import React, {useEffect, useRef} from 'react';
 import {View, StyleSheet, Animated, Platform} from 'react-native';
 import {IconButton, Text, useTheme, Surface} from 'react-native-paper';
+import {MAX_VOICE_SECONDS} from '../hooks/voiceCache';
 
 interface VoiceRecorderProps {
+  hasDraft: boolean;
   isRecording: boolean;
   duration: number;
   onToggleRecording: () => void;
@@ -11,10 +13,9 @@ interface VoiceRecorderProps {
   disabled?: boolean;
 }
 
-const MAX_DURATION = 30;
-
 export function VoiceRecorder({
   isRecording,
+  hasDraft,
   duration,
   onToggleRecording,
   onCancel,
@@ -27,7 +28,7 @@ export function VoiceRecorder({
   // Pulsing animation for recording indicator
   useEffect(() => {
     if (isRecording) {
-      Animated.loop(
+      const animation = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
             toValue: 1.3,
@@ -40,7 +41,9 @@ export function VoiceRecorder({
             useNativeDriver: true,
           }),
         ]),
-      ).start();
+      );
+      animation.start();
+      return () => animation.stop();
     } else {
       pulseAnim.setValue(1);
     }
@@ -53,7 +56,7 @@ export function VoiceRecorder({
   };
 
   // Show just the mic button when not recording
-  if (!isRecording) {
+  if (!isRecording && !hasDraft) {
     return (
       <IconButton
         icon="microphone"
@@ -66,7 +69,7 @@ export function VoiceRecorder({
     );
   }
 
-  // Show full recording UI when recording
+  // A stopped draft has no live microphone indicator or Stop button.
   return (
     <Surface
       style={[
@@ -83,29 +86,34 @@ export function VoiceRecorder({
       />
 
       <View style={styles.recordingIndicator}>
-        <Animated.View
-          style={[
-            styles.recordingDot,
-            {
-              backgroundColor: theme.colors.error,
-              transform: [{scale: pulseAnim}],
-            },
-          ]}
-        />
+        {isRecording && (
+          <Animated.View
+            style={[
+              styles.recordingDot,
+              {
+                backgroundColor: theme.colors.error,
+                transform: [{scale: pulseAnim}],
+              },
+            ]}
+          />
+        )}
         <Text
           style={[styles.duration, {color: theme.colors.onErrorContainer}]}
           variant="bodyMedium">
-          {formatDuration(duration)} / {formatDuration(MAX_DURATION)}
+          {hasDraft ? 'Ready to send · ' : ''}
+          {formatDuration(duration)} / {formatDuration(MAX_VOICE_SECONDS)}
         </Text>
       </View>
 
-      <IconButton
-        icon="stop"
-        size={24}
-        onPress={onToggleRecording}
-        iconColor={theme.colors.error}
-        style={styles.iconButton}
-      />
+      {isRecording && (
+        <IconButton
+          icon="stop"
+          size={24}
+          onPress={onToggleRecording}
+          iconColor={theme.colors.error}
+          style={styles.iconButton}
+        />
+      )}
 
       <IconButton
         icon="send"

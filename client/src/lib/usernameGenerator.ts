@@ -1,3 +1,15 @@
+// Read bytes in batches and accept only direct indices. Each valid index
+// corresponds to exactly one byte value, including for the 0–99 suffix.
+function pickIndex(count: number): number {
+  if (count < 1 || count > 256) throw new RangeError("Expected 1–256 choices");
+  const bytes = new Uint8Array(32);
+  for (;;) {
+    for (const value of crypto.getRandomValues(bytes)) {
+      if (value < count) return value;
+    }
+  }
+}
+
 export function generateUsername(): string {
   const adjectives = [
     "Cool", "Swift", "Brave", "Wise", "Calm", "Bold", "Quick", "Bright", 
@@ -11,10 +23,10 @@ export function generateUsername(): string {
     "Raven", "Leopard", "Whale", "Turtle", "Butterfly", "Spider", "Snake", "Deer"
   ];
   
-  const adjective = adjectives[Math.floor(Math.random() * adjectives.length)];
-  const noun = nouns[Math.floor(Math.random() * nouns.length)];
-  const number = Math.floor(Math.random() * 100);
-  
+  const adjective = adjectives[pickIndex(adjectives.length)];
+  const noun = nouns[pickIndex(nouns.length)];
+  const number = pickIndex(100);
+
   const base = `${adjective}${noun}${number}`;
   // Ensure username is max 15 characters
   return base.substring(0, 15);
