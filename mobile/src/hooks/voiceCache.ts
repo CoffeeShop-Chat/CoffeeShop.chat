@@ -1,6 +1,8 @@
 import {Platform} from 'react-native';
 import RNFS from 'react-native-fs';
 
+export const MAX_VOICE_SECONDS = 30;
+
 let sequence = 0;
 
 // Keep remote message IDs out of filenames. Each operation owns a separate

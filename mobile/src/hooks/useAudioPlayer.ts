@@ -43,11 +43,15 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
         }
         if (tempFilePath.current !== path) return;
         audioRecorderPlayer.removePlayBackListener();
-        await RNFS.writeFile(path, audioBase64, 'base64');
-        if (tempFilePath.current !== path) {
-          await RNFS.unlink(path).catch(() => {});
-          return;
+        try {
+          await RNFS.writeFile(path, audioBase64, 'base64');
+        } finally {
+          // A pending write may leave bytes even if it rejects after cleanup.
+          if (tempFilePath.current !== path) {
+            await RNFS.unlink(path).catch(() => {});
+          }
         }
+        if (tempFilePath.current !== path) return;
 
         // Start playback
         await audioRecorderPlayer.startPlayer(path);

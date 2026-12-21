@@ -28,6 +28,7 @@ export function MessageInput({
   // Voice recording hook
   const {
     isRecording,
+    hasDraft,
     recordingDuration,
     startRecording,
     stopRecording,
@@ -88,8 +89,8 @@ export function MessageInput({
 
   const canSend = message.trim().length > 0 && !disabled;
 
-  // Show voice recorder UI when recording
-  if (isRecording) {
+  // Keep Send and Cancel available after the microphone stops at the limit.
+  if (isRecording || hasDraft) {
     return (
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -104,6 +105,7 @@ export function MessageInput({
           ]}>
           <VoiceRecorder
             isRecording={isRecording}
+            hasDraft={hasDraft}
             duration={recordingDuration}
             onToggleRecording={handleToggleRecording}
             onCancel={cancelRecording}
