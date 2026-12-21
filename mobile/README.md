@@ -702,3 +702,14 @@ unexpected split when adding new request/socket error handling.
 ---
 
 **Full Implementation Plan:** `.claude/plans/warm-skipping-nygaard.md`
+
+### Mobile build dependencies
+
+The mobile lockfile uses npm overrides while React Native 0.82, its CLI and the Markdown renderer still request older dependencies. Keep the following checks together when changing the overrides.
+
+- The Markdown renderer uses markdown-it 14. The Terms tests render the real component and exercise links and offline fallback.
+- Glob 14 and minimatch 11 support the code generation and build tools. Keep minimatch 3 for consumers using its older callable API. Babel uses the explicit aliases in `babel.config.js` because its optional root discovery expects the old glob default export.
+- The Edge launcher, rimraf and test-exclude overrides replace callers of the old glob callback API. Check the CLI configuration, Jest coverage, ESLint cache and native code generation alongside both release bundles.
+- The CLI parses native project metadata with fast-xml-parser. Firebase brings in gRPC.
+
+Run `npm ci --ignore-scripts`, `npm ls --all`, `npm audit`, `npm test -- --runInBand` and `npm run lint` from `mobile` using the CI npm version. Install the repository root dependencies first for the shared TypeScript types.
