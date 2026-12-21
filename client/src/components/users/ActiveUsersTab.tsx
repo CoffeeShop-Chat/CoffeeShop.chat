@@ -241,12 +241,12 @@ export function ActiveUsersTab() {
   };
 
   const { data: activeUsers = [], isLoading, error: discoveryError } = useQuery({
-    queryKey: ['/api/users/active', selectedInterestFilter],
-    queryFn: async () => {
+    queryKey: ['/api/users/active', selectedInterestFilter, user?.id, user?.locationVersion],
+    queryFn: async ({ signal }) => {
       const params = new URLSearchParams({
         ...(selectedInterestFilter && { interests: selectedInterestFilter })
       });
-      const response = await apiRequest('GET', `/api/users/active?${params}`, undefined);
+      const response = await apiRequest('GET', `/api/users/active?${params}`, undefined, signal);
       const data = await response.json() as { users: UserWithInterests[]; pagination: any };
       return data.users;
     },

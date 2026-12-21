@@ -39,7 +39,7 @@ afterAll(async () => {
 async function submit(user: TestUser, path: string, body: object, method: "post" | "put" | "patch" = "post") {
   return request(ctx.app)[method](path)
     .set("Cookie", cookie(user))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id))
+    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id, user.sessionToken))
     .send(body);
 }
 const send = (from: TestUser, to: TestUser, content: string) =>
@@ -412,7 +412,7 @@ describe("targeted age verification", () => {
   it("binds a signed decision to one check and leaves release to the moderator", async () => {
     const admin = await open();
     const id = mockSession();
-    const csrf = await storage.generateCsrfToken(a.id);
+    const csrf = await storage.generateCsrfToken(a.id, a.sessionToken);
     const starts = await Promise.all([1,2].map(() => request(ctx.app).post(endpoint+"/start")
       .set("Cookie",cookie(a)).set("X-CSRF-Token",csrf).send({continueToProvider:true})));
     expect(starts.map(r=>r.status).sort()).toEqual([200,409]);

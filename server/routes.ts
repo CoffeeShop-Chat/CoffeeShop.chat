@@ -14,7 +14,7 @@ import { unlessPaused } from "./incident";
 import { sessionCache } from "./sessionCache";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
-import { storage, PostUnavailableError, type ProfileSummary } from "./storage";
+import { storage, locationVersion, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
 import { Admission, admissionLimit } from "./admission";
@@ -85,7 +85,7 @@ import {
   validateTextLength,
   checkWebSocketRateLimit,
   csrfProtection,
-  generateCsrfToken,
+  sessionCredential,
   checkIfBanned,
 } from "./security";
 import { isCodeValid, normalizeCode, claimInviteCode } from "./inviteCodes";
@@ -204,21 +204,29 @@ async function checkNewAccountDm(
   return null;
 }
 
-const LOCATION_LIMIT_MESSAGE = "You've changed your location a lot in the last hour. Please try again later.";
+const LOCATION_LIMIT_MESSAGE = `You can change your location ${LOCATION_CHANGES_PER_HOUR} times per hour.`;
+
+function rateLimitResponse(res: Response, code: string, message: string, resetAt: Date) {
+  const seconds = Math.max(1, Math.ceil((resetAt.getTime() - Date.now()) / 1000));
+  const minutes = Math.ceil(seconds / 60);
+  return res.set("Retry-After", String(seconds)).status(429).json({
+    code, resetAt, message: `${message} Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+  });
+}
 
 /**
  * At most LOCATION_CHANGES_PER_HOUR real location changes an hour per account,
  * across every route that sets coordinates, so one account cannot sweep
  * discovery around the world. Only real changes count (server/newAccount.ts
  * isLocationChange): re-sending the same place or GPS jitter is free.
- * Returns false when the change must be refused.
+ * Returns the next available time when the change must be refused.
  */
-async function allowLocationChange(
+async function locationRetryAt(
   user: User,
   next: { latitude: number | null | undefined; longitude: number | null | undefined },
-): Promise<boolean> {
-  if (!isLocationChange({ latitude: user.latitude, longitude: user.longitude }, next)) return true;
-  return storage.checkRateLimit(`location:${user.id}`, LOCATION_CHANGES_PER_HOUR, 60 * 60 * 1000);
+): Promise<Date | null> {
+  if (!isLocationChange({ latitude: user.latitude, longitude: user.longitude }, next)) return null;
+  return storage.consumeLimit(`location:${user.id}`, LOCATION_CHANGES_PER_HOUR, 60 * 60 * 1000);
 }
 
 /** Shown when a restricted account tries to post, comment or send a friend request. */
@@ -359,9 +367,11 @@ function withLikeState(post: any, likedPostIds: Set<string>): any {
 
 // Sanitize current user's own data - includes rounded coordinates for location-based features
 // Used for authenticated user's OWN data (e.g., /api/users/me, /api/users/anonymous response)
-function sanitizeCurrentUser(user: User): Partial<User> & { hasLocation?: boolean; isPro: boolean } {
+function sanitizeCurrentUser(user: User): Partial<User> & { hasLocation?: boolean; isPro: boolean; locationVersion: string; newAccountPostLimit?: number } {
   const eff = effectiveSelfEntitlement(user);
   return {
+    locationVersion: locationVersion(user),
+    newAccountPostLimit: isNewAccount(user) ? NEW_ACCOUNT_POSTS_PER_15_MIN : undefined,
     id: user.id,
     username: user.username,
     avatarUrl: user.avatarUrl,
@@ -427,10 +437,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return undefined;
         }
         // Rejected readings must not exhaust the hourly allowance for changing location.
-        if (!(await allowLocationChange(current, {
+        const retryAt = await locationRetryAt(current, {
           latitude: changes.latitude, longitude: changes.longitude,
-        }))) {
-          res.status(429).json({ message: LOCATION_LIMIT_MESSAGE });
+        });
+        if (retryAt) {
+          rateLimitResponse(res, "LOCATION_LIMIT", LOCATION_LIMIT_MESSAGE, retryAt);
           return undefined;
         }
       }
@@ -1585,8 +1596,10 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
 
-      const token = await generateCsrfToken(user.id);
-      res.json({ csrfToken: token });
+      const session = sessionCredential(req);
+      if (!session) return res.sendStatus(401);
+      const token = await storage.generateCsrfToken(user.id, session);
+      res.set("Cache-Control", "no-store").json({ csrfToken: token, userId: user.id });
     } catch (error) {
       console.error('Error generating CSRF token:', error);
       res.status(500).json({ message: 'Failed to generate CSRF token' });
@@ -1923,7 +1936,6 @@ I'm always learning! Your feedback helps me improve.`;
       
       res.json({
         user: { ...sanitizeCurrentUser(user), interests: validInterests, avatarUrl },
-        sessionToken // Keep for backward compatibility during migration
       });
 
       // Send TriviaBot welcome message
@@ -2253,7 +2265,6 @@ I'm always learning! Your feedback helps me improve.`;
       res.json({
         message: `Verification email sent to ${email}`,
         authMethod,
-        sessionToken: rotatedSessionToken,
       });
     } catch (error) {
       console.error('Link email error:', safeDbError(error));
@@ -2436,8 +2447,7 @@ I'm always learning! Your feedback helps me improve.`;
         user: {
           ...sanitizeCurrentUser(user),
           interests
-        },
-        sessionToken
+        }
       });
 
       // Send TriviaBot welcome message
@@ -2543,8 +2553,7 @@ I'm always learning! Your feedback helps me improve.`;
         user: {
           ...sanitizeCurrentUser(user),
           interests
-        },
-        sessionToken
+        }
       });
 
       // Send TriviaBot welcome message
@@ -3091,25 +3100,33 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Content must be between 1 and 200 characters' });
       }
 
+      // Legacy mobile clients omit this field. Never accept client coordinates.
+      const expected = req.body.expectedLocationVersion;
+      const conflict = () => {
+        sessionCache.invalidateUser(user.id);
+        return res.status(409).json({
+          code: "LOCATION_CHANGED", message: "Your location changed. Check the destination before posting again.",
+        });
+      };
+      // Catch stale tabs before spending a new account's limited posting budget.
+      if (expected !== undefined && expected !== locationVersion(user)) {
+        const current = await storage.getUser(user.id);
+        if (!current || locationVersion(current) !== expected) return conflict();
+      }
+
       // First-day rules: no links, and a lower post cap than postLimiter's 10.
       if (isNewAccount(user)) {
         if (containsLink(sanitizedContent)) {
           return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
         }
-        if (!(await storage.checkRateLimit(`newpost:${user.id}`, NEW_ACCOUNT_POSTS_PER_15_MIN, 15 * 60 * 1000))) {
-          return res.status(429).json({ message: 'New accounts can post a few times every 15 minutes. Please try again soon.' });
-        }
+        const retryAt = await storage.consumeLimit(`newpost:${user.id}`, NEW_ACCOUNT_POSTS_PER_15_MIN, 15 * 60 * 1000);
+        if (retryAt) return rateLimitResponse(res, "NEW_POST_LIMIT",
+          `New accounts can post ${NEW_ACCOUNT_POSTS_PER_15_MIN} times every 15 minutes.`, retryAt);
       }
 
       if (await refuseUnsafeText(res,user.id,"post",sanitizedContent)) return;
-      const post = await storage.createPost({
-        userId: user.id,
-        content: sanitizedContent,
-        latitude: user.latitude,
-        longitude: user.longitude,
-        city: user.city,
-        country: user.country
-      });
+      const post = await storage.publishPost(user.id, sanitizedContent, expected);
+      if (!post) return conflict();
       queueContentFlag({ userId: user.id, kind: 'post', itemId: post.id, text: post.content, createdAt: post.createdAt ?? undefined });
 
       // Strip the post's own latitude/longitude before it goes back to the client
@@ -3934,6 +3951,16 @@ I'm always learning! Your feedback helps me improve.`;
       console.error('Create conversation error:', error);
       res.status(500).json({ message: 'Failed to create conversation' });
     }
+  });
+
+  app.get("/api/support", authenticateSession, apiLimiter, async (_req, res, next) => {
+    try {
+      const [bot, entries] = await Promise.all([storage.getBotUser("supportbot"), storage.getAllFaqEntries()]);
+      res.json({
+        botId: bot?.id,
+        faqs: entries.filter(entry => entry.isActive).map(({ question, answer }) => ({ question, answer })),
+      });
+    } catch (error) { next(error); }
   });
 
   // Get unread message count

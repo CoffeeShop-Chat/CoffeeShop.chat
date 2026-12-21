@@ -28,7 +28,7 @@ import { UserReportDialog } from '@/components/user-report-dialog';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
 import { isBot } from '@/lib/botUtils';
 import { chatSendRoute } from '@/lib/chatSendRoute';
-import { TriviaTicket, parseTriviaQuestion } from '@/components/chat/TriviaTicket';
+import { TriviaTicket, parseTriviaQuestion, activeTriviaIndex } from '@/components/chat/TriviaTicket';
 import { AddFriend } from '@/components/friends/AddFriend';
 import { BadgeChip } from '@/components/badges/BadgeChip';
 import { VoiceNoteMarker } from '@/components/chat/voiceNote/VoiceNoteMarker';
@@ -68,6 +68,12 @@ function DayDivider({ label }: { label: string }) {
 
 export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [messageInput, setMessageInput] = useState('');
+  useEffect(() => {
+    if (sessionStorage.getItem("bug-report-chat") === userId) {
+      sessionStorage.removeItem("bug-report-chat");
+      setMessageInput("report bug: ");
+    }
+  }, [userId]);
   const [newMessages, setNewMessages] = useState<(Message & { sender?: User })[]>([]);
   const [showDeleteAlert, setShowDeleteAlert] = useState(false);
   const [showIgnoreAlert, setShowIgnoreAlert] = useState(false);
@@ -136,6 +142,9 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     const loaded = new Set(conversationMessages.map(m => m.id));
     return [...conversationMessages, ...newMessages.filter(m => !loaded.has(m.id))];
   }, [conversationMessages, newMessages]);
+
+  const activeQuestion = useMemo(() => otherUser?.username === "TriviaBot"
+    ? activeTriviaIndex(messages, userId) : -1, [messages, userId, otherUser?.username]);
 
   // Store userId and user.id in refs to avoid effect dependencies
   const userIdRef = useRef(userId);
@@ -568,10 +577,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           messages.map((message, idx) => {
             const isSent = message.senderId === user.id;
             const sender = (message as any).sender || (isSent ? user : otherUser);
-            // TriviaBot questions render as a tappable "perforated ticket"; the
-            // active question is the last message (older ones lock once answered).
-            const trivia = !isSent ? parseTriviaQuestion(message.content) : null;
-            const isLast = idx === messages.length - 1;
+            const trivia = !isSent && otherUser?.username === "TriviaBot" ? parseTriviaQuestion(message.content) : null;
             const prevMsg = idx > 0 ? messages[idx - 1] : null;
             const showDay = message.createdAt != null && (!prevMsg?.createdAt || !sameDay(prevMsg.createdAt, message.createdAt));
 
@@ -593,7 +599,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
                 <div className={`max-w-[78%] ${isSent ? 'order-1' : ''} ${trivia ? 'w-full' : ''}`}>
                   {trivia ? (
-                    <TriviaTicket data={trivia} disabled={!isLast} onAnswer={(n) => sendContent(String(n))} />
+                    <TriviaTicket data={trivia} disabled={idx !== activeQuestion} onAnswer={(n) => sendContent(String(n))} />
                   ) : message.messageType === VOICE_NOTE_MESSAGE_TYPE ? (
                     <div
                       className={`overflow-hidden rounded-2xl px-3.5 py-2.5 ${

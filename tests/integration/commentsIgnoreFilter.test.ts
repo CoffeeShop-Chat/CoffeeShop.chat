@@ -133,7 +133,7 @@ describe("POST /api/posts/:postId/comments — same visibility gate as the read"
 
   beforeEach(async () => {
     me = await createAuthedUser({ username: "cw_me" });
-    csrf = await storage.generateCsrfToken(me.id);
+    csrf = await storage.generateCsrfToken(me.id, me.sessionToken);
   });
 
   it("still accepts a comment on a visible post", async () => {

@@ -11,7 +11,8 @@ import {
 import {useNavigation} from '@react-navigation/native';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import apiClient from '@services/apiClient';
-import type {Post} from '@shared/schema';
+import type {Post, UserWithInterests} from '@shared/schema';
+import {useUser} from '@contexts/UserContext';
 import {trackScreenView, trackFeedPostCreated} from '@services/analytics';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 
@@ -20,6 +21,7 @@ export function CreatePostScreen() {
   const navigation = useNavigation();
   const queryClient = useQueryClient();
 
+  const {user, setUser} = useUser();
   const [content, setContent] = useState('');
 
   // Track screen view on mount
@@ -30,7 +32,10 @@ export function CreatePostScreen() {
   // Create post mutation
   const createPostMutation = useMutation({
     mutationFn: async (postData: {content: string}) => {
-      return await apiClient.post<Post>('/api/posts', postData);
+      return await apiClient.post<Post>('/api/posts', {
+        ...postData,
+        expectedLocationVersion: user?.locationVersion,
+      });
     },
     onSuccess: (newPost) => {
       // Track post creation
@@ -48,7 +53,16 @@ export function CreatePostScreen() {
       // Show success message
       Alert.alert('Success', 'Your post has been published!');
     },
-    onError: (err: any) => {
+    onError: async (err: any) => {
+      if (err.message?.startsWith('409:')) {
+        try {
+          const current = await apiClient.get<UserWithInterests>('/api/users/me');
+          if (current.id === user?.id) setUser(current);
+        } catch {
+          Alert.alert('Check your location', 'Reconnect and confirm your location before trying again.');
+          return;
+        }
+      }
       Alert.alert('Error', err.message || 'Failed to create post');
     },
   });
@@ -120,7 +134,7 @@ export function CreatePostScreen() {
           </Text>
         </Surface>
 
-        {/* Location helper — neutral info box (same frozen copy) */}
+        {/* Confirmed posting destination */}
         <View
           style={[
             styles.infoBox,
@@ -133,10 +147,19 @@ export function CreatePostScreen() {
           <Text
             variant="bodySmall"
             style={[styles.infoText, {color: theme.colors.onSurfaceVariant}]}>
-            Your post is shared based on your profile location — change it any time in Edit Profile.
+            {user?.city
+              ? `Posting from ${user.city}, ${user.country}`
+              : user?.latitude != null && user?.longitude != null
+              ? 'Posting nearby · GPS'
+              : 'Posting globally'}
           </Text>
         </View>
 
+        {user?.newAccountPostLimit != null && (
+          <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
+            New accounts can publish {user.newAccountPostLimit} posts every 15 minutes.
+          </Text>
+        )}
         {/* Publish Button */}
         <Button
           mode="contained"

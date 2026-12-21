@@ -114,3 +114,17 @@ describe("pickDuelQuestionIds servability + no-repeat", () => {
     }
   });
 });
+
+it("queues alphabet trivia under Travel once and respects a later review", async () => {
+  const { reviewTravelTrivia } = await import("../../server/migrations/reviewTravelTrivia");
+  const { createImportGuard } = await import("../../server/triviaSimilarityPool");
+  const question = "What is the first letter of the Greek alphabet?";
+  const data = { interest: "Travel", difficulty: "easy", question, correctAnswer: "Alpha", wrongAnswers: ["Beta", "Gamma", "Delta"] };
+  expect(await createImportGuard()("Travel", question, data.correctAnswer, data.wrongAnswers)).toBe(false);
+  const item = await storage.createTriviaQuestion(data);
+  expect(await reviewTravelTrivia()).toBe(1);
+  expect((await storage.getTriviaQuestion(item!.id))?.status).toBe("pending_review");
+  await storage.setTriviaStatus(item!.id, "published");
+  expect(await reviewTravelTrivia()).toBe(0);
+  expect((await storage.getTriviaQuestion(item!.id))?.status).toBe("published");
+});

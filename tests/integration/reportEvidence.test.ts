@@ -11,7 +11,7 @@ beforeAll(async () => { ({ app } = await createApp()); });
 beforeEach(async () => { await resetDb(); });
 
 async function fileReport(reporter: any, reportedUserId: string, body: object) {
-  const csrf = await storage.generateCsrfToken(reporter.id);
+  const csrf = await storage.generateCsrfToken(reporter.id, reporter.sessionToken);
   return request(app)
     .post("/api/users/report")
     .set("Cookie", cookie(reporter))
@@ -111,7 +111,7 @@ describe("explicit personal block", () => {
     expect(await storage.isUserIgnored(a.id, b.id)).toBe(true);
     expect(await storage.getFriendshipBetween(a.id, b.id)).toBeUndefined();
     const dm = await request(app).post("/api/messages").set("Cookie", cookie(b))
-      .set("X-CSRF-Token", await storage.generateCsrfToken(b.id))
+      .set("X-CSRF-Token", await storage.generateCsrfToken(b.id, b.sessionToken))
       .send({ receiverId: a.id, content: "hello" });
     expect(dm.status).toBe(403);
     expect(await storage.getConversation(a.id, b.id)).toHaveLength(0);

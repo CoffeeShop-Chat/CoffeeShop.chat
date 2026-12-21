@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 /**
  * Sign-up network tracking: the hashed sign-up IP on each account, IP bans
  * that refuse new sign-ups from that network, and the admin tools around them.
@@ -51,10 +52,10 @@ describe("signup_ip_hash", () => {
     const res = await signUp("net_private");
     const h = await hashOf(res.body.user.id);
     expect(JSON.stringify(res.body)).not.toContain(h);
-    const me = await request(app).get("/api/users/me").set("Cookie", `sessionToken=${res.body.sessionToken}`);
+    const me = await request(app).get("/api/users/me").set("Cookie", `sessionToken=${sessionFromCookie(res)}`);
     expect(JSON.stringify(me.body)).not.toContain(h);
     const viewer = await signUp("net_viewer");
-    const other = await request(app).get(`/api/users/${res.body.user.id}`).set("Cookie", `sessionToken=${viewer.body.sessionToken}`);
+    const other = await request(app).get(`/api/users/${res.body.user.id}`).set("Cookie", `sessionToken=${sessionFromCookie(viewer)}`);
     expect(JSON.stringify(other.body)).not.toContain(h);
     const list = await request(app).get("/api/admin/users").set("Cookie", adminCookie);
     expect(JSON.stringify(list.body)).not.toContain(h);
@@ -63,7 +64,7 @@ describe("signup_ip_hash", () => {
   it("is in the person's own data export", async () => {
     const res = await signUp("net_export");
     const h = await hashOf(res.body.user.id);
-    const exp = await request(app).get("/api/users/me/export").set("Cookie", `sessionToken=${res.body.sessionToken}`);
+    const exp = await request(app).get("/api/users/me/export").set("Cookie", `sessionToken=${sessionFromCookie(res)}`);
     expect(exp.body.profile.signupIpHash).toBe(h);
   });
 });

@@ -7,10 +7,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Trash2, MoreHorizontal, UserX, Flag, MessageCircle } from 'lucide-react';
+import { Heart, Trash2, MoreHorizontal, UserX, Flag, MessageCircle } from 'lucide-react';
 import { CommentsList } from '@/components/comments/CommentsList';
 import { CommentInput } from '@/components/comments/CommentInput';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useToast } from '@/hooks/use-toast';
 import { apiClient } from '@/lib/apiClient';
 import type { PostWithAuthor, User, PostCommentWithAuthor } from '@shared/schema';
 import type { UseMutationResult } from '@tanstack/react-query';
@@ -83,6 +84,23 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
       queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
     },
   });
+
+  const { toast } = useToast();
+  const like = useMutation({
+    mutationFn: async (liked: boolean) => {
+      const path = `/api/posts/${post.id}/like`;
+      const response = liked ? await apiClient.post(path) : await apiClient.delete(path);
+      return response.data as { liked: boolean; likeCount: number };
+    },
+    onSuccess: ({ liked, likeCount }) => {
+      queryClient.setQueriesData<PostWithAuthor[]>({ queryKey: ["/api/posts"] }, previous =>
+        Array.isArray(previous) ? previous.map(item => item.id === post.id
+          ? { ...item, likedByMe: liked, likeCount } : item) : previous);
+    },
+    onError: () => toast({ title: "Could not update like. Try again.", variant: "destructive" }),
+  });
+  const liked = like.isPending ? like.variables : !!post.likedByMe;
+  const likeCount = Math.max(0, (post.likeCount ?? 0) + Number(liked) - Number(!!post.likedByMe));
 
   const commentCount = post.commentCount || 0;
 
@@ -170,8 +188,14 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
       </AlertDialog>
       <p className="whitespace-pre-wrap break-words text-[15.5px] leading-relaxed text-foreground" data-testid={`text-post-content-${post.id}`}>{post.content}</p>
 
-      {/* Comments Section */}
       <div className="mt-3 flex items-center gap-2.5 border-t border-dashed border-border pt-2.5">
+        <Button variant="ghost" size="sm" disabled={like.isPending} aria-pressed={liked}
+          aria-label={liked ? "Unlike post" : "Like post"} data-testid={`like-${post.id}`}
+          className={`gap-1.5 font-mono text-xs ${liked ? "text-primary" : "text-muted-foreground"}`}
+          onClick={() => like.mutate(!liked)}>
+          <Heart className="h-4 w-4" fill={liked ? "currentColor" : "none"} />
+          {likeCount}
+        </Button>
         <Button
           variant="ghost"
           size="sm"

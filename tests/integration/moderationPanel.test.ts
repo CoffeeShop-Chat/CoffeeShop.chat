@@ -55,7 +55,7 @@ describe("central moderation queue", () => {
       .set("X-CSRF-Token",csrf).send({action:"ban_user"}).expect(409);
     expect(await storage.getActiveBan(b.id)).toBeFalsy();
     await request(app).post("/api/posts/"+post.id+"/report").set("Cookie",cookie(a))
-      .set("X-CSRF-Token", await storage.generateCsrfToken(a.id)).send({reasons:["Child abuse or exploitation"]}).expect(200);
+      .set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken)).send({reasons:["Child abuse or exploitation"]}).expect(200);
     expect((await get()).body.counts).toMatchObject({pending:2, urgent:2});
   });
   it("rejects public access, malformed input, missing CSRF and moderator changes", async () => {
@@ -70,7 +70,7 @@ describe("central moderation queue", () => {
   it("pauses independently, logs changes, preserves reporting and expires automatically", async () => {
     const a = await createAuthedUser();
     const b = await createAuthedUser();
-    const token = await storage.generateCsrfToken(a.id);
+    const token = await storage.generateCsrfToken(a.id, a.sessionToken);
     const write = (path:string) => request(app).post(path).set("Cookie",cookie(a)).set("X-CSRF-Token",token);
     for (const feature of ["registrations","posts","comments","friendRequests"]) await pause(feature).expect(200);
     await request(app).post("/api/users/anonymous").send({}).expect(503);

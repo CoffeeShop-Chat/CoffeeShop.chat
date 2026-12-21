@@ -4,18 +4,21 @@ import { queryClient } from '@/lib/queryClient';
 import { disableWebPush } from "@/lib/webPush";
 import { checkCurrentSession } from '@/lib/currentSession';
 
+type LocationStatus = "ready" | "pending" | { error: string };
+const confirmKey = "confirm-post-location";
+
 interface UserContextType {
   user: UserWithInterests | null;
-  sessionToken: string | null;
+  locationStatus: LocationStatus;
+  setLocationStatus: (status: LocationStatus) => void;
   csrfToken: string | null;
   authReady: boolean;
   underReview: boolean;
   banned: boolean;
   setUser: (user: UserWithInterests | null) => void;
-  setSessionToken: (token: string | null) => void;
   setCsrfToken: (token: string | null) => void;
   logout: () => void;
-  refreshCsrfToken: () => Promise<void>;
+  refreshCsrfToken: () => Promise<string | undefined>;
   isAuthenticated: boolean;
 }
 
@@ -24,6 +27,7 @@ const UserContext = createContext<UserContextType | undefined>(undefined);
 export function UserProvider({ children }: { children: ReactNode }) {
   // Synchronously initialize from localStorage to avoid 401 errors on page reload
   const [user, setUser] = useState<UserWithInterests | null>(() => {
+    localStorage.removeItem('sessionToken'); // Migrate older browser sessions
     const savedUser = localStorage.getItem('user');
     if (savedUser) {
       try {
@@ -37,9 +41,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
     return null;
   });
 
-  // Session token no longer needed - WebSocket authentication now uses cookies too
-  // Kept for backward compatibility with old sessions during migration
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  // Shared across Profile and Feed, which unmount on tab changes. Keep only
+  // the need to confirm (no location or draft) across a reload of this tab.
+  const [locationStatus, updateLocationStatus] = useState<LocationStatus>(() =>
+    user && sessionStorage.getItem(confirmKey) === user.id
+      ? { error: "Check your posting location before continuing." } : "ready");
+  const setLocationStatus = (status: LocationStatus) => {
+    updateLocationStatus(status);
+    if (status === "ready") sessionStorage.removeItem(confirmKey);
+    else if (user) sessionStorage.setItem(confirmKey, user.id);
+  };
 
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
 
@@ -129,6 +140,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
         if (response.ok) {
           const data = await response.json();
+          if (user && data.userId !== user.id) return;
           setCsrfToken(data.csrfToken);
           console.log('CSRF token fetched successfully');
           
@@ -177,7 +189,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         csrfLongRetryIntervalRef.current = null;
       }
     };
-  }, [authReady, user, restricted]);
+  }, [authReady, user?.id, restricted]);
 
   // Refresh CSRF token function
   const refreshCsrfToken = async () => {
@@ -190,8 +202,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       if (response.ok) {
         const data = await response.json();
+        if (user && data.userId !== user.id) return;
         setCsrfToken(data.csrfToken);
-        console.log('CSRF token refreshed');
+        return data.csrfToken as string;
       } else if (response.status === 401) {
         console.error('Session expired - logging out');
         logout();
@@ -250,7 +263,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
       setUnderReview(false);
       setBanned(false);
       setUser(null);
-      setSessionToken(null);
+      localStorage.removeItem('sessionToken');
+      setLocationStatus("ready");
       setCsrfToken(null);
       localStorage.removeItem('user');
       window.location.hash = '';
@@ -259,12 +273,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const value = {
     user,
-    sessionToken, // Backward compatibility only - WebSocket now uses cookies
+    locationStatus, setLocationStatus,
     csrfToken,
     authReady,
     underReview, banned,
     setUser,
-    setSessionToken,
     setCsrfToken,
     logout,
     refreshCsrfToken,

@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -17,7 +18,7 @@ async function newSession(username: string) {
   const res = await request(app)
     .post("/api/users/anonymous")
     .send({ username, interests: ["coffee"], ageAttested: true });
-  return res.body.sessionToken as string;
+  return sessionFromCookie(res);
 }
 
 describe("CSRF protection on a state-changing route (POST /api/users/location)", () => {
@@ -55,4 +56,23 @@ describe("CSRF protection on comment endpoints", () => {
       .send({ content: "hi" });
     expect(res.status).toBe(403);
   });
+});
+
+it("shares a token between tabs but isolates other sessions for the same account", async () => {
+  const { createAuthedUser, cookie } = await import("../helpers/auth");
+  const { storage } = await import("../../server/storage");
+  const a = await createAuthedUser();
+  const b = { ...a, sessionToken: crypto.randomUUID() };
+  await storage.createAnonymousSession({
+    userId: a.id, sessionToken: b.sessionToken, expiresAt: new Date(Date.now() + 3600000),
+  });
+  const get = async (session: typeof a) => (await request(app).get("/api/csrf-token")
+    .set("Cookie", cookie(session)).expect(200)).body.csrfToken;
+  const [first, second, other] = await Promise.all([get(a), get(a), get(b)]);
+  expect(first).toEqual(second);
+  expect(other).not.toEqual(first);
+  const send = (token: string) => request(app).post("/api/users/location")
+    .set("Cookie", cookie(a)).set("X-CSRF-Token", token).send({ latitude: 0, longitude: 0 });
+  expect((await send(other).expect(403)).body.code).toBe("CSRF_INVALID");
+  await send(first).expect(200);
 });

@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -17,17 +18,17 @@ async function newUser(username: string) {
   const res = await request(app)
     .post("/api/users/anonymous")
     .send({ username, interests: ["coffee"], ageAttested: true });
-  return { id: res.body.user.id as string, token: res.body.sessionToken as string };
+  return { id: res.body.user.id as string, token: sessionFromCookie(res) };
 }
 
 describe("POST /api/admin/populate-avatars authorization", () => {
   it("rejects populate-avatars for a non-admin authenticated user", async () => {
-    const { body } = await request(app)
+    const signup = await request(app)
       .post("/api/users/anonymous")
       .send({ username: "noadmin_test", interests: ["coffee"], ageAttested: true });
     const res = await request(app)
       .post("/api/admin/populate-avatars")
-      .set("Cookie", `sessionToken=${body.sessionToken}`);
+      .set("Cookie", `sessionToken=${sessionFromCookie(signup)}`);
     expect([401, 403]).toContain(res.status);
   });
 });

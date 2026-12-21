@@ -200,7 +200,7 @@ it("recalculates after appeal and refuses to act on stale history", async () => 
   await request(app)
     .post("/api/ban-appeal")
     .set("Cookie", cookie(subject))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(subject.id))
+    .set("X-CSRF-Token", await storage.generateCsrfToken(subject.id, subject.sessionToken))
     .send({ version: ban.version, statement: "Please review this mistake" })
     .expect(201);
   expect((await refresh(next)).guidance.prior).toBe(0);

@@ -11,7 +11,7 @@ beforeAll(async () => { ({ app } = await createApp()); });
 beforeEach(async () => { await resetDb(); });
 
 async function sendDm(sender: any, receiverId: string, content = "hello") {
-  const csrf = await storage.generateCsrfToken(sender.id);
+  const csrf = await storage.generateCsrfToken(sender.id, sender.sessionToken);
   return request(app)
     .post("/api/messages")
     .set("Cookie", cookie(sender))

@@ -30,3 +30,11 @@ export async function createAuthedUser(overrides: Partial<{ username: string; ci
 export function cookie(u: TestUser): string {
   return `sessionToken=${u.sessionToken}`;
 }
+
+
+/** HTTP authentication is cookie-only. Never depend on a JSON credential. */
+export function sessionFromCookie(response: { headers: Record<string, any> }): string {
+  const cookie = response.headers["set-cookie"]?.find((line: string) => line.startsWith("sessionToken="));
+  if (!cookie) throw new Error("Expected a session cookie");
+  return cookie.split(";")[0].slice("sessionToken=".length);
+}

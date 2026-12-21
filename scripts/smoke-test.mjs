@@ -88,7 +88,7 @@ async function main() {
     },
   });
   record('auth', 'POST /api/users/anonymous', ok(create.status, [200, 201]), `HTTP ${create.status}`);
-  const A = { id: create.json?.user?.id, token: create.json?.sessionToken };
+  const A = { id: create.json?.user?.id, token: create.setCookies.find(c => c.startsWith('sessionToken='))?.split(';')[0].slice('sessionToken='.length) };
 
   const me = await req('GET', '/api/users/me', { token: A.token });
   record('auth', 'GET /api/users/me', ok(me.status) && me.json?.id === A.id, `HTTP ${me.status}`);

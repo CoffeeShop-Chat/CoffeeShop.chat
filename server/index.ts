@@ -11,6 +11,7 @@ import { adminPanelStartupLine, isAdminPanelRequest, withAdminPanelPath } from "
 import { createApp } from "./app";
 import { closeAllWebSockets } from "./routes";
 import { setupVite, log } from "./vite";
+import { reviewTravelTrivia } from "./migrations/reviewTravelTrivia";
 import { initializeTriviabot } from "./initializeTriviabot";
 import { initializeSupportbot } from "./initializeSupportbot";
 import { initializeDuelBot } from "./initializeDuelBot";
@@ -244,6 +245,7 @@ try {
   // Initialize TriviaBot
   try {
     await initializeTriviabot();
+    await reviewTravelTrivia();
     log('TriviaBot initialized successfully');
   } catch (error) {
     console.error('Failed to initialize TriviaBot:', error);

@@ -69,13 +69,13 @@ it('ranks the union of GPS and city matches once, with interest filtering, priva
   expect((await list('?page=2&limit=1')).body.users[0].id).toBe(all.users[1].id);
 });
 
-it('limits after merging local posts from overlapping sources', async () => {
+it('filters by selected city before applying the page limit', async () => {
   const me = await person({ ...city, ...here });
   for (const [index, data] of [{...city, ...nearby}, far, {...city, ...far}, nearby].entries()) {
     await db.insert(posts).values({ userId: me.id, content: String(index), ...data, createdAt: new Date(index * 1000) });
   }
   const feed = await storage.getLocalPosts(here.latitude, here.longitude, 50, 2, city.country, city.city);
-  expect(feed.map(p => p.content)).toEqual(['3', '2']);
+  expect(feed.map(p => p.content)).toEqual(['2', '0']);
 });
 
 it('matches live discovery and respects profile changes and ignores while a snapshot is warm', async () => {

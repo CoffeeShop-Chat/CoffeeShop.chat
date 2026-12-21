@@ -43,7 +43,35 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
     isActive: true
   },
 
-  // FEATURES CATEGORY (4 FAQs)
+  {
+    question: "Why can’t I change my city?",
+    answer: "You can change location 10 times per hour. If you reach the limit, your previous location stays selected. Check the retry time in Profile and confirm the destination above your draft before posting.",
+    category: "features",
+    keywords: ["city", "change city", "change location", "switch cities", "location limit"],
+    isActive: true
+  },
+  {
+    question: "Why can’t I post again?",
+    answer: "New accounts can publish 3 posts every 15 minutes. After the new account period the limit is 10 per 15 minutes. Wait for the time shown and try again. Check that your location is confirmed.",
+    category: "features",
+    keywords: ["post", "posting", "post limit", "posting limit", "posts per", "new account limit"],
+    isActive: true
+  },
+  {
+    question: "How do I like a post?",
+    answer: "Select the heart beside Reply to like a post. Select it again to remove your like.",
+    category: "features",
+    keywords: ["like", "likes", "unlike", "heart", "like post"],
+    isActive: true
+  },
+  {
+    question: "What if my session expired?",
+    answer: "Keep a copy of your draft and refresh the page. Avoid signing out of an anonymous account. If the problem continues, contact support@coffeeshop.chat.",
+    category: "technical",
+    keywords: ["session", "expired", "session expired", "csrf", "security token"],
+    isActive: true
+  },
+  // FEATURES CATEGORY
   {
     question: 'How does location-based matching work?',
     answer: 'Our app uses your GPS location to find people nearby who share your interests. In Settings, you can choose your city from supported locations worldwide. The app calculates distance between you and other users, showing nearby matches first. You can filter users by distance and shared interests to find the best connections.',
@@ -60,7 +88,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: 'What is the posts feed and how do I use it?',
-    answer: 'The posts feed lets you share short updates (up to 200 characters) with people nearby. If you have location enabled, your posts appear in the Local feed (50km radius). Without location, they appear in the Global feed. You can delete your own posts and report inappropriate posts. The feed auto-refreshes every 20 seconds to show new posts!',
+    answer: 'Choose a city to see posts from that city only. GPS mode shows nearby posts within 50 km, including posts in nearby cities. Choose Anywhere for the global feed. You can like, reply to or report a post, and delete your own posts.',
     category: 'features',
     keywords: ['posts', 'feed', 'share', 'community', 'updates', 'social', 'local', 'global'],
     isActive: true
@@ -138,7 +166,14 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
  */
 export async function seedSupportFaqs(): Promise<void> {
   try {
-    const existing = new Set((await storage.getAllFaqEntries()).map((f) => f.question));
+    const entries = await storage.getAllFaqEntries();
+    const existing = new Set(entries.map(f => f.question));
+    // Upgrade only the stock feed explanation. Preserve custom answers and disabled entries.
+    const feed = FAQ_ENTRIES.find(f => f.question === 'What is the posts feed and how do I use it?')!;
+    const legacy = entries.find(f => f.question === feed.question);
+    if (legacy?.isActive && legacy.answer === 'The posts feed lets you share short updates (up to 200 characters) with people nearby. If you have location enabled, your posts appear in the Local feed (50km radius). Without location, they appear in the Global feed. You can delete your own posts and report inappropriate posts. The feed auto-refreshes every 20 seconds to show new posts!') {
+      await storage.updateFaqEntry(legacy.id, {answer: feed.answer});
+    }
     const missing = FAQ_ENTRIES.filter((f) => !existing.has(f.question));
     for (const faq of missing) {
       await storage.createFaqEntry(faq);

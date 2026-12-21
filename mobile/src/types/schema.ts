@@ -4,6 +4,8 @@
  */
 
 export interface User {
+  locationVersion?: string;
+  newAccountPostLimit?: number;
   id: string;
   username: string;
   email?: string | null;

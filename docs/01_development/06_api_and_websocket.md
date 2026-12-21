@@ -28,6 +28,7 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 | `GET` | `/api/users/me/export` | GDPR data export. Returns the caller's own data (profile, account email, interests, posts, comments, messages, ratings) as a downloadable JSON file. |
 | `DELETE` | `/api/users/me` | GDPR account erasure. Permanently deletes the caller's own account and all associated data, then clears the session. CSRF required. |
 | `POST` | `/api/logout` | Invalidate session and clear cookie. |
+| `GET` | `/api/support` | Return the SupportBot ID and the active FAQ questions and answers for the signed-in user. |
 | `GET` | `/api/csrf-token` | Get a CSRF token for the authenticated session. |
 
 **Interests are de-duplicated on every write.** Both `POST /api/users/anonymous` and `PUT /api/users/profile` de-duplicate the submitted `interests` array (case-preserving, first-occurrence order via `Array.from(new Set(...))`) *before* the 10-interest cap check and before persisting/echoing it back — so a client resubmitting the same interest twice is never wrongly rejected as over-cap, and no response ever contains a repeated entry (a duplicate previously reached the client in the `POST /api/users/anonymous` response body, surfacing as a React duplicate-key warning on interest chips and inflating `matchPercentage` past 100 — see the next note). `storage.setUserInterests`/`updateUserInterests` already de-duplicated before insert, but the raw (undeduplicated) array was still being echoed straight back in the signup response.
@@ -137,7 +138,7 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/api/posts` | Create a post (max 200 chars). CSRF required. **Snapshots** the author's location (all four of `latitude`/`longitude`/`city`/`country`) onto the post row at creation — see the snapshot note below. |
-| `GET` | `/api/posts/local` | Posts whose **own** snapshot is within 50 km or the same city as the caller (`?limit=`, 1–100, default 100; a larger or non-numeric value is treated as 100 — `server/security.ts#feedPageSize`). Coordinate-stripped (see below). |
+| `GET` | `/api/posts/local` | Posts whose **own** snapshot matches the selected city and country. GPS mode uses a 50 km radius (`?limit=`, 1–100, default 100; a larger or non-numeric value is treated as 100 — `server/security.ts#feedPageSize`). Coordinate-stripped (see below). |
 | `GET` | `/api/posts/global` | Posts whose **own** snapshot has no location (author was "Anywhere" when it was created). Same `?limit=` bound as the local feed. Coordinate-stripped (see below). |
 | `GET` | `/api/posts/:id` | Get one post with its author + comments — `{ post, comments }`. Powers the mobile post-details screen (Feed → comment icon). Applies the mutual-ignore filter to **both** the post's author (404 across an ignore) **and** the comment authors (an ignored user's comments are omitted). A non-uuid `:id` 404s (it would otherwise reach Postgres as a malformed uuid literal → 22P02 → 500). **Must stay registered after the literal `/local` and `/global` routes** — Express matches in order, so `:id` would otherwise swallow them. |
 | `DELETE` | `/api/posts/:id` | Delete own post. CSRF required. |
@@ -146,6 +147,10 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | `GET` | `/api/posts/:postId/comments` | Get a post's comments (the route the **web** feed reads comments through). Same visibility gate as `GET /api/posts/:id`: **404** `Post not found` if the post doesn't exist, if `:postId` isn't a uuid, or if the post's author is hidden from the viewer by an ignore in **either** direction; comments authored by a hidden user are filtered out of the response. |
 | `POST` | `/api/posts/:postId/comments` | Add a comment to a post (max 500 chars). CSRF required. Same gate as the read — a post you cannot see **404**s (previously a one-directional `403`, which both confirmed the post existed and let you comment on a post whose author *you* had ignored). |
 | `DELETE` | `/api/posts/:postId/comments/:commentId` | Delete own comment. CSRF required. Keyed by `(commentId, callerId)`, so it can only ever touch the caller's own comment — an ignore has no bearing on it. |
+
+**Posting destination.** The current profile includes an opaque `locationVersion`. Send it as `expectedLocationVersion` with the draft. The server compares it with the locked account row before inserting. On HTTP 409 `LOCATION_CHANGED`, refresh the profile, retain the draft and ask the author to confirm before submitting again. Older clients can omit the field.
+
+**Limits.** A refused location change (10 per hour) or new-account post (3 per 15 minutes) returns HTTP 429 with `Retry-After` in seconds, an ISO `resetAt`, and code `LOCATION_LIMIT` or `NEW_POST_LIMIT`. The saved location stays unchanged after a refusal.
 
 Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 likes and unlikes per 15 min per account; comment creation has `commentLimiter`, 20 per 15 min) and the same visibility rule as `GET /api/posts/:id`: a post hidden by a mutual ignore (**either** direction) or named by a non-uuid `:id` is **404 Post not found** — you cannot interact with content you cannot see.
 

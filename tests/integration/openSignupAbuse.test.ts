@@ -19,7 +19,7 @@ let app: Express;
 beforeAll(async () => { ({ app } = await createApp()); });
 beforeEach(async () => { await resetDb(); await seedTriviaQuestionsIfEmpty(); });
 
-async function csrf(u: TestUser) { return storage.generateCsrfToken(u.id); }
+async function csrf(u: TestUser) { return storage.generateCsrfToken(u.id, u.sessionToken); }
 
 async function restrict(userId: string) {
   await storage.createModerationAction({

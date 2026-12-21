@@ -6,11 +6,13 @@ import { LOCATIONS, COUNTRIES, type Country } from '@shared/constants';
 
 interface LocationSelectionModalProps {
   isOpen: boolean;
+  pending?: boolean;
+  error?: string;
   onClose: () => void;
   onSelect: (country: string, city: string) => void;
 }
 
-export function LocationSelectionModal({ isOpen, onClose, onSelect }: LocationSelectionModalProps) {
+export function LocationSelectionModal({ isOpen, onClose, onSelect, pending, error }: LocationSelectionModalProps) {
   const [selectedCountry, setSelectedCountry] = useState<string>('');
   const [selectedCity, setSelectedCity] = useState<string>('');
 
@@ -22,7 +24,6 @@ export function LocationSelectionModal({ isOpen, onClose, onSelect }: LocationSe
   const handleConfirm = () => {
     if (selectedCountry && selectedCity) {
       onSelect(selectedCountry, selectedCity);
-      onClose();
     }
   };
 
@@ -31,7 +32,7 @@ export function LocationSelectionModal({ isOpen, onClose, onSelect }: LocationSe
     : [];
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open && !pending) onClose(); }}>
       <DialogContent className="bg-background sm:max-w-md">
         <DialogHeader className="space-y-2 text-left">
           <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
@@ -51,7 +52,7 @@ export function LocationSelectionModal({ isOpen, onClose, onSelect }: LocationSe
             <label className="font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
               Country
             </label>
-            <Select value={selectedCountry} onValueChange={handleCountryChange}>
+            <Select disabled={pending} value={selectedCountry} onValueChange={handleCountryChange}>
               <SelectTrigger className="w-full" data-testid="select-country">
                 <SelectValue placeholder="Select a country" />
               </SelectTrigger>
@@ -73,7 +74,7 @@ export function LocationSelectionModal({ isOpen, onClose, onSelect }: LocationSe
             <Select
               value={selectedCity}
               onValueChange={setSelectedCity}
-              disabled={!selectedCountry}
+              disabled={pending || !selectedCountry}
             >
               <SelectTrigger className="w-full" data-testid="select-city">
                 <SelectValue placeholder={selectedCountry ? "Select a city" : "Select country first"} />
@@ -88,13 +89,14 @@ export function LocationSelectionModal({ isOpen, onClose, onSelect }: LocationSe
             </Select>
           </div>
 
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <Button
             onClick={handleConfirm}
-            disabled={!selectedCountry || !selectedCity}
+            disabled={pending || !selectedCountry || !selectedCity}
             className="w-full"
             data-testid="button-confirm-location"
           >
-            Confirm location
+            {pending ? "Saving…" : "Confirm location"}
           </Button>
         </div>
       </DialogContent>

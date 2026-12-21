@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -14,9 +15,9 @@ beforeEach(async () => { await resetDb(); });
 
 describe("user report reasons[] validation (L-7)", () => {
   async function authedAnon() {
-    const { body } = await request(app).post("/api/users/anonymous")
+    const signup = await request(app).post("/api/users/anonymous")
       .send({ username: "rep_l7_test", interests: ["coffee"], ageAttested: true });
-    const cookie = `sessionToken=${body.sessionToken}`;
+    const cookie = `sessionToken=${sessionFromCookie(signup)}`;
     const csrf = await request(app).get("/api/csrf-token").set("Cookie", cookie);
     return { cookie, csrfToken: csrf.body.csrfToken as string };
   }
@@ -39,13 +40,13 @@ describe("user report reasons[] validation (L-7)", () => {
 
   // audit B12: you cannot report yourself
   it("rejects a self-report", async () => {
-    const { body } = await request(app).post("/api/users/anonymous")
+    const signup = await request(app).post("/api/users/anonymous")
       .send({ username: "b12_self", interests: ["coffee"], ageAttested: true });
-    const cookie = `sessionToken=${body.sessionToken}`;
+    const cookie = `sessionToken=${sessionFromCookie(signup)}`;
     const csrf = await request(app).get("/api/csrf-token").set("Cookie", cookie);
     const res = await request(app).post("/api/users/report")
       .set("Cookie", cookie).set("X-CSRF-Token", csrf.body.csrfToken)
-      .send({ reportedUserId: body.user.id, reasons: ["spam"] });
+      .send({ reportedUserId: signup.body.user.id, reasons: ["spam"] });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/yourself/i);
   });
@@ -53,11 +54,11 @@ describe("user report reasons[] validation (L-7)", () => {
 
 describe("banned users (audit B1)", () => {
   async function authedAnon(username: string) {
-    const { body } = await request(app).post("/api/users/anonymous")
+    const signup = await request(app).post("/api/users/anonymous")
       .send({ username, interests: ["coffee"], ageAttested: true });
-    const cookie = `sessionToken=${body.sessionToken}`;
+    const cookie = `sessionToken=${sessionFromCookie(signup)}`;
     const csrf = await request(app).get("/api/csrf-token").set("Cookie", cookie);
-    return { userId: body.user.id as string, cookie, csrfToken: csrf.body.csrfToken as string };
+    return { userId: signup.body.user.id as string, cookie, csrfToken: csrf.body.csrfToken as string };
   }
 
   it("blocks profile edits for a banned user but still allows data export", async () => {

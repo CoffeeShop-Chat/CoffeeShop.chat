@@ -57,7 +57,7 @@ export function FeedScreen() {
   );
   
   const feedType = hasLocation ? 'local' : 'global';
-  const feedTitle = hasLocation ? 'Local Feed' : 'Global Feed';
+  const feedTitle = user?.city ? `${user.city} · City only` : hasLocation ? 'Nearby · 50 km' : 'Global Feed';
 
   const [reportDialogVisible, setReportDialogVisible] = useState(false);
   const [reportingPostId, setReportingPostId] = useState<string | null>(null);
@@ -67,7 +67,7 @@ export function FeedScreen() {
     trackScreenView({screen_name: 'Feed', screen_class: 'FeedScreen'});
   }, []);
 
-  const feedQueryKey = ['posts', feedType];
+  const feedQueryKey = ['posts', feedType, user?.id, user?.locationVersion];
 
   // Fetch posts - use correct endpoint based on feed type
   const {

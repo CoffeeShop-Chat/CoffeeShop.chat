@@ -27,6 +27,7 @@ import { useUser } from '@/contexts/UserContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import { generateUsername } from '@/lib/usernameGenerator';
+import { useStartChat } from '@/hooks/useStartChat';
 import { useToast } from '@/hooks/use-toast';
 import { INTERESTS, AGE_RANGES, GENDERS } from '@shared/constants';
 import {
@@ -57,12 +58,12 @@ function SectionHead({ eyebrow, title, meta }: { eyebrow: string; title: string;
 
 
 export function ProfileTab() {
-  const { user, setUser, logout } = useUser();
+  const { user, setUser, logout, locationStatus, setLocationStatus } = useUser();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
-  const { requestLocation, hasLocation, latitude, longitude } = useGeolocation();
+  const { requestLocation } = useGeolocation();
   
   const privacyUrl = '/api/users/me/dm-privacy';
   const privacyKey = [privacyUrl, user?.id];
@@ -76,6 +77,18 @@ export function ProfileTab() {
     onSuccess: value => queryClient.setQueryData(privacyKey, value),
     onError: () => toast({ title: 'Could not save message settings', variant: 'destructive' }),
   });
+  const startChat = useStartChat();
+  const [showSupport, setShowSupport] = useState(false);
+  const support = useQuery<{ botId?: string; faqs: { question: string; answer: string }[] }>({
+    queryKey: ["/api/support"], enabled: showSupport,
+  });
+  const openSupport = (bug = false) => {
+    const id = support.data?.botId;
+    if (!id) return;
+    startChat.mutate(id, { onSuccess: () => {
+      if (bug) sessionStorage.setItem("bug-report-chat", id);
+    } });
+  };
 
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({
@@ -88,7 +101,7 @@ export function ProfileTab() {
   const [cityModalOpen, setCityModalOpen] = useState(false);
   // Which of the three states the ACCOUNT is currently in (server truth, not local UI state).
   const locationChoice: 'gps' | 'city' | 'none' =
-    user?.city ? 'city' : (user?.latitude && user?.longitude) ? 'gps' : 'none';
+    user?.city ? 'city' : (user?.latitude != null && user?.longitude != null) ? 'gps' : 'none';
 
   // Notification settings
   const [notificationSettings, setNotificationSettings] = useState(getNotificationSettings());
@@ -235,33 +248,40 @@ export function ProfileTab() {
   });
 
   // Three-state location control: writes GPS / City / Anywhere through PATCH /api/users/me.
+  const savingLocation = locationStatus === "pending";
+  const locationError = typeof locationStatus === "object" ? locationStatus.error : undefined;
   const locationPatchMutation = useMutation({
+    onMutate: () => setLocationStatus("pending"),
     mutationFn: async (patch: Record<string, number | string | null>) => {
       const response = await apiRequest('PATCH', '/api/users/me', patch);
       return response.json();
     },
     onSuccess: (updatedUser) => {
+      queryClient.cancelQueries({ queryKey: ['/api/users/active'] });
+      queryClient.cancelQueries({ queryKey: ['/api/posts'] });
       setUser({ ...user!, ...updatedUser });
+      setLocationStatus("ready");
+      setCityModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
       queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
-      toast({ title: "Location updated", description: "Your location has been updated successfully." });
+      toast({ title: "Location updated", description: "Your next post will use this location." });
     },
-    onError: (error: any) => {
-      toast({ title: "Location update failed", description: error.message, variant: "destructive" });
+    onError: (error: Error) => {
+      const message = error.message.replace(/^\d+: /, "");
+      setLocationStatus({ error: `Could not confirm your new location. ${message}` });
     }
   });
 
   const chooseGps = async () => {
-    await requestLocation();
-    if (hasLocation && latitude && longitude) {
-      locationPatchMutation.mutate({ latitude, longitude, city: null, country: null });
+    setLocationStatus("pending");
+    const coords = await requestLocation();
+    if (!coords) {
+      setLocationStatus({ error: "GPS unavailable. Check location permissions or choose a city." });
+      return;
     }
+    locationPatchMutation.mutate({ ...coords, city: null, country: null });
   };
   const chooseCity = (country: string, city: string) => {
-    setCityModalOpen(false);
-    // Coords OMITTED on purpose — the server fills the city's spoofed
-    // coordinates only when the body carries none (explicit nulls would
-    // clobber them: the handler's coord branches run after its city branch).
     locationPatchMutation.mutate({ city, country });
   };
   const chooseAnywhere = () => {
@@ -556,6 +576,7 @@ export function ProfileTab() {
             )}
           </div>
           <h3 className="font-semibold border-t pt-4">Location</h3>
+          {locationError && !cityModalOpen && <p role="alert" className="text-sm text-destructive">{locationError}</p>}
           
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
@@ -565,21 +586,21 @@ export function ProfileTab() {
             <div className="grid grid-cols-3 gap-2">
               <Button
                 variant={locationChoice === 'gps' ? 'default' : 'outline'}
-                disabled={locationPatchMutation.isPending}
+                disabled={savingLocation}
                 onClick={chooseGps}
               >
                 GPS
               </Button>
               <Button
                 variant={locationChoice === 'city' ? 'default' : 'outline'}
-                disabled={locationPatchMutation.isPending}
+                disabled={savingLocation}
                 onClick={() => setCityModalOpen(true)}
               >
                 City
               </Button>
               <Button
                 variant={locationChoice === 'none' ? 'default' : 'outline'}
-                disabled={locationPatchMutation.isPending}
+                disabled={savingLocation}
                 onClick={chooseAnywhere}
               >
                 Anywhere
@@ -606,6 +627,8 @@ export function ProfileTab() {
       <LocationSelectionModal
         isOpen={cityModalOpen}
         onClose={() => setCityModalOpen(false)}
+        pending={savingLocation}
+        error={locationError && `${locationError} Last confirmed location — ${user?.city || (locationChoice === "gps" ? "GPS" : "Anywhere")}.`}
         onSelect={chooseCity}
       />
 
@@ -725,11 +748,34 @@ export function ProfileTab() {
             <Button
               variant="ghost"
               className="w-full justify-start p-3"
-              onClick={() => window.location.href = 'mailto:support@coffeeshop.chat'}
+              aria-expanded={showSupport}
+              onClick={() => setShowSupport(open => !open)}
             >
               <HelpCircle className="w-4 h-4 mr-3" />
               Help & Support
             </Button>
+            {showSupport && (
+              <div className="space-y-3 rounded-xl border p-3 text-sm">
+                {support.isLoading && <p>Loading help…</p>}
+                {support.data?.botId && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" disabled={startChat.isPending} onClick={() => openSupport()}>Ask SupportBot</Button>
+                    <Button size="sm" variant="outline" disabled={startChat.isPending} onClick={() => openSupport(true)}>Report a bug</Button>
+                  </div>
+                )}
+                {support.data && <details>
+                  <summary className="cursor-pointer font-medium">Frequently asked questions</summary>
+                  {support.data.faqs.map(({ question, answer }) => (
+                    <details key={question} className="mt-3">
+                      <summary className="cursor-pointer">{question}</summary>
+                      <p className="pt-2 text-muted-foreground">{answer}</p>
+                    </details>
+                  ))}
+                </details>}
+                {support.isError && <p>Help is temporarily unavailable. You can still email support.</p>}
+                <a href="mailto:support@coffeeshop.chat" className="block text-primary underline">Email support</a>
+              </div>
+            )}
 
             <Button 
               variant="ghost" 

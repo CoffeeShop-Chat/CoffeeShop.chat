@@ -23,7 +23,7 @@ const OnboardingFlow = lazyWithReload(() => import('@/components/onboarding/Onbo
 const MainApp = lazyWithReload(() => import('@/components/main/MainApp').then(m => ({ default: m.MainApp })));
 
 export default function Home() {
-  const { user, setUser, setSessionToken, authReady } = useUser();
+  const { user, setUser, authReady } = useUser();
   const { toast } = useToast();
   const [landingData, setLandingData] = useState<{
     username: string;
@@ -61,12 +61,7 @@ export default function Home() {
       return response.json();
     },
     onSuccess: (data) => {
-      // Save to localStorage immediately before state updates to avoid race condition
-      localStorage.setItem('sessionToken', data.sessionToken);
-      localStorage.setItem('user', JSON.stringify(data.user));
-      
       setUser(data.user);
-      setSessionToken(data.sessionToken);
       setLandingData(null);
       setJoinPass(null);
     },

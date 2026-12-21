@@ -172,7 +172,7 @@ it("delivers a real HTTP message before any inference, preserves ordinary safety
     request(app)
       .post("/api/messages")
       .set("Cookie", cookie(sender))
-      .set("X-CSRF-Token", await storage.generateCsrfToken(sender.id))
+      .set("X-CSRF-Token", await storage.generateCsrfToken(sender.id, sender.sessionToken))
       .send({ receiverId: peer.id, content });
   expect((await send("Good morning")).status).toBe(200);
   await waitForPendingFlags();

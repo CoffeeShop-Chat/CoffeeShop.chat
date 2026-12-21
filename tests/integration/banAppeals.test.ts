@@ -81,7 +81,7 @@ beforeEach(async () => {
   await resetDb();
   a = await staff();
   person = await createAuthedUser();
-  token = await storage.generateCsrfToken(person.id);
+  token = await storage.generateCsrfToken(person.id, person.sessionToken);
 });
 
 it("keeps banned sessions out of the app and exposes only their own eligibility and status", async () => {
@@ -116,7 +116,7 @@ it("keeps banned sessions out of the app and exposes only their own eligibility 
   await request(app)
     .post(path)
     .set("Cookie", cookie(other))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(other.id))
+    .set("X-CSRF-Token", await storage.generateCsrfToken(other.id, other.sessionToken))
     .send({ version, statement })
     .expect(409);
   const results = await Promise.all([submit(version), submit(version)]);

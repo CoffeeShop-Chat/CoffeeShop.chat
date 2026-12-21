@@ -66,7 +66,7 @@ const send = async (from: TestUser, to: TestUser, content: string) =>
   request(app)
     .post("/api/messages")
     .set("Cookie", cookie(from))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(from.id))
+    .set("X-CSRF-Token", await storage.generateCsrfToken(from.id, from.sessionToken))
     .send({ receiverId: to.id, content });
 async function member(peer: TestUser, subject = a) {
   const report = await storage.reportUserDetailed(

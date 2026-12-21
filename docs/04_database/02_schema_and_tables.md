@@ -445,7 +445,7 @@ One-time tokens sent by email for passwordless login. Consumed on first use (`us
 
 ### `csrf_tokens`
 
-Stores CSRF tokens in the database instead of in-memory. One token per user (`user_id` is unique).
+Stores one private, expiring CSRF key per account. The server uses it to derive distinct tokens for each user session and a separate staff token.
 
 | Column | Type | Notes |
 |---|---|---|

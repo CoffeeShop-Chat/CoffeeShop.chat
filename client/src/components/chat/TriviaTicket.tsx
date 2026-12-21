@@ -37,6 +37,20 @@ export function parseTriviaQuestion(content: string | null | undefined): TriviaT
   return { difficulty, interest, question, options };
 }
 
+// Commands that do not advance the server's current question can be
+// interleaved with any number of bot replies. A real answer locks it at once.
+export function activeTriviaIndex(messages: readonly { senderId: string; content: string }[], botId: string) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { senderId, content } = messages[i];
+    if (senderId === botId) {
+      if (parseTriviaQuestion(content)) return i;
+    } else if (!/^(?:help|\?|score|stats|interests|set .+)$/i.test(content.trim())) {
+      return -1;
+    }
+  }
+  return -1;
+}
+
 export function TriviaTicket({
   data,
   disabled,
