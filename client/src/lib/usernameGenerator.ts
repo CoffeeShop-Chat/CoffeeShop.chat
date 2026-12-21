@@ -1,3 +1,14 @@
+// Give each option an equal-sized range. Retry values in the unused tail.
+function pickIndex(count: number): number {
+  const width = Math.floor(2 ** 32 / count);
+  const sample = new Uint32Array(1);
+  let index: number;
+  do {
+    index = Math.floor(crypto.getRandomValues(sample)[0] / width);
+  } while (index >= count);
+  return index;
+}
+
 export function generateUsername(): string {
   const adjectives = [
     "Cool", "Swift", "Brave", "Wise", "Calm", "Bold", "Quick", "Bright", 
@@ -11,12 +22,10 @@ export function generateUsername(): string {
     "Raven", "Leopard", "Whale", "Turtle", "Butterfly", "Spider", "Snake", "Deer"
   ];
   
-  // These values only suggest a public display name.
-  const picks = crypto.getRandomValues(new Uint32Array(3));
-  const adjective = adjectives[picks[0] % adjectives.length];
-  const noun = nouns[picks[1] % nouns.length];
-  const number = picks[2] % 100;
-  
+  const adjective = adjectives[pickIndex(adjectives.length)];
+  const noun = nouns[pickIndex(nouns.length)];
+  const number = pickIndex(100);
+
   const base = `${adjective}${noun}${number}`;
   // Ensure username is max 15 characters
   return base.substring(0, 15);
