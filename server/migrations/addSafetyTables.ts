@@ -9,6 +9,7 @@ export async function addSafetyTables() {
     DO $$
     BEGIN
       PERFORM pg_advisory_xact_lock(8472013010);
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS show_online_status boolean NOT NULL DEFAULT true;
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS permissions text[];
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS permission_revision uuid;
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS suspended_at timestamptz;

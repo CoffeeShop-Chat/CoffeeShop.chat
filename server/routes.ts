@@ -303,7 +303,7 @@ function sanitizeUserData(user: ProfileSummary): Partial<User> & { isPro: boolea
     bio: user.bio,
     city: user.city,
     country: user.country,
-    lastActive: user.lastActive,
+    lastActive: user.showOnlineStatus ? user.lastActive : null,
     createdAt: user.createdAt,
     averageRating: user.averageRating,
     ratingCount: user.ratingCount,
@@ -849,7 +849,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
               type: 'newMessage',
               message: {
                 ...(await recipientMessages([newMessage], receiverId, user.id))[0],
-                sender: sanitizeUserData(user)
+                // A long-lived socket may predate a change to the sender’s privacy settings.
+                sender: {...sanitizeUserData(user), lastActive: null}
               }
             }));
             if (process.env.NODE_ENV === 'development') {
@@ -2770,6 +2771,24 @@ I'm always learning! Your feedback helps me improve.`;
   });
 
   // Private settings are not part of public profiles.
+  app.get('/api/users/me/online-status', authenticateSession, apiLimiter, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ showOnlineStatus: (req as any).user.showOnlineStatus });
+  });
+
+  app.put('/api/users/me/online-status', authenticateSession, csrfProtection, apiLimiter, async (req, res, next) => {
+    try {
+      const input = z.object({ showOnlineStatus: z.boolean() }).strict().safeParse(req.body);
+      if (!input.success) return res.status(400).json({ message: 'Expected showOnlineStatus to be a boolean' });
+      const id = (req as any).user.id;
+      const [saved] = await db.update(users).set(input.data).where(eq(users.id, id))
+        .returning({ showOnlineStatus: users.showOnlineStatus });
+      sessionCache.invalidateUser(id);
+      if (!saved) return res.status(404).json({ message: 'User not found' });
+      res.json(saved);
+    } catch (error) { next(error); }
+  });
+
   app.get('/api/users/me/dm-privacy', authenticateSession, apiLimiter, async (req, res, next) => {
     try {
       res.set("Cache-Control", "no-store").json(await getDmPrivacy((req as any).user.id));
@@ -2990,8 +3009,9 @@ I'm always learning! Your feedback helps me improve.`;
   app.get('/api/users/ignored', authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
     try {
       const user = (req as any).user;
-      const ignoredUserIds = await storage.getIgnoredUsers(user.id);
-      res.json({ ignoredUserIds });
+      const ignoredUsers = await storage.getIgnoredProfiles(user.id);
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ ignoredUserIds: ignoredUsers.map(profile => profile.id), ignoredUsers });
     } catch (error) {
       console.error('Get ignored users error:', error);
       res.status(500).json({ message: 'Failed to get ignored users' });

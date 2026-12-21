@@ -33,6 +33,7 @@ export const users = pgTable("users", {
   ratingCount: integer("rating_count").default(0),
   tier: varchar("tier", { length: 10 }).notNull().default("free"),       // 'free' | 'pro'
   proExpiresAt: timestamp("pro_expires_at"),                              // null unless Pro
+  showOnlineStatus: boolean("show_online_status").notNull().default(true),
   ghostMode: boolean("ghost_mode").notNull().default(false),             // hide from discovery
   beanBalance: integer("bean_balance").notNull().default(0), // cached balance in centibeans (1 Bean = 100); ledger is source of truth
   ageAttestedAt: timestamp("age_attested_at"),               // set at creation when the user confirms 18+; null on legacy/fixture rows
@@ -1277,6 +1278,7 @@ export const insertUserSchema = createInsertSchema(users).omit({
   // future route that validates with this schema can't self-grant Pro.
   tier: true,
   proExpiresAt: true,
+  showOnlineStatus: true,
   ghostMode: true,
   beanBalance: true,
 });
