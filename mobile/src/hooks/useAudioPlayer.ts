@@ -1,7 +1,7 @@
 import {useState, useCallback, useRef, useEffect} from 'react';
-import {Platform} from 'react-native';
 import AudioRecorderPlayer from 'react-native-audio-recorder-player';
 import RNFS from 'react-native-fs';
+import {discardVoiceFile, voiceCachePath} from './voiceCache';
 
 // react-native-audio-recorder-player v4 exports a ready-made singleton instance
 // as its default export (v3 exported the class). Calling `new` on it throws
@@ -31,24 +31,30 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
 
   const play = useCallback(
     async (audioBase64: string, messageId: string) => {
+      const path = voiceCachePath('play');
+      const previous = tempFilePath.current;
+      tempFilePath.current = path;
       try {
         // Stop any current playback
-        await audioRecorderPlayer.stopPlayer();
+        try {
+          await audioRecorderPlayer.stopPlayer();
+        } finally {
+          if (previous) await RNFS.unlink(previous).catch(() => {});
+        }
+        if (tempFilePath.current !== path) return;
         audioRecorderPlayer.removePlayBackListener();
-
-        // Write base64 to temp file
-        const path = Platform.select({
-          ios: `${RNFS.CachesDirectoryPath}/playback_${messageId}.m4a`,
-          android: `${RNFS.CachesDirectoryPath}/playback_${messageId}.mp4`,
-        });
-
-        tempFilePath.current = path || '';
-        await RNFS.writeFile(path!, audioBase64, 'base64');
+        await RNFS.writeFile(path, audioBase64, 'base64');
+        if (tempFilePath.current !== path) {
+          await RNFS.unlink(path).catch(() => {});
+          return;
+        }
 
         // Start playback
         await audioRecorderPlayer.startPlayer(path);
+        if (tempFilePath.current !== path) return;
 
         audioRecorderPlayer.addPlayBackListener(e => {
+          if (tempFilePath.current !== path) return;
           setCurrentPosition(Math.floor(e.currentPosition / 1000));
           setDuration(Math.floor(e.duration / 1000));
 
@@ -56,17 +62,15 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
             setIsPlaying(false);
             setCurrentPosition(0);
             setCurrentlyPlayingId(null);
-            // Clean up temp file
-            if (tempFilePath.current) {
-              RNFS.unlink(tempFilePath.current).catch(() => {});
-            }
+            discardVoiceFile(tempFilePath, path);
           }
         });
 
         setIsPlaying(true);
         setCurrentlyPlayingId(messageId);
-      } catch (error) {
-        console.error('Play audio error:', error);
+      } catch {
+        if (tempFilePath.current !== path) return;
+        await discardVoiceFile(tempFilePath, path);
         setIsPlaying(false);
         setCurrentlyPlayingId(null);
       }
@@ -84,19 +88,17 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
   }, []);
 
   const stop = useCallback(async () => {
+    const path = tempFilePath.current;
     try {
       await audioRecorderPlayer.stopPlayer();
       audioRecorderPlayer.removePlayBackListener();
       setIsPlaying(false);
       setCurrentPosition(0);
       setCurrentlyPlayingId(null);
-
-      // Clean up temp file
-      if (tempFilePath.current) {
-        await RNFS.unlink(tempFilePath.current).catch(() => {});
-      }
-    } catch (error) {
-      console.error('Stop audio error:', error);
+    } catch {
+      console.warn('Could not stop voice playback');
+    } finally {
+      await discardVoiceFile(tempFilePath, path);
     }
   }, []);
 
@@ -105,9 +107,7 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
     return () => {
       audioRecorderPlayer.stopPlayer().catch(() => {});
       audioRecorderPlayer.removePlayBackListener();
-      if (tempFilePath.current) {
-        RNFS.unlink(tempFilePath.current).catch(() => {});
-      }
+      discardVoiceFile(tempFilePath);
     };
   }, []);
 

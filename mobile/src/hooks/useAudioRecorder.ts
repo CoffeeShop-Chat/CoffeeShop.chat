@@ -7,6 +7,7 @@ import AudioRecorderPlayer, {
   type AudioSet,
 } from 'react-native-audio-recorder-player';
 import RNFS from 'react-native-fs';
+import {discardVoiceFile, voiceCachePath} from './voiceCache';
 
 // react-native-audio-recorder-player v4 exports a ready-made singleton instance
 // as its default export (v3 exported the class). Calling `new` on it throws
@@ -75,14 +76,10 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       }
     }
 
+    if (recordingPath.current) return;
+    const path = voiceCachePath('record');
+    recordingPath.current = path;
     try {
-      const path = Platform.select({
-        ios: `${RNFS.CachesDirectoryPath}/voice_message.m4a`,
-        android: `${RNFS.CachesDirectoryPath}/voice_message.mp4`,
-      });
-
-      recordingPath.current = path || '';
-
       // v4 turned AVEncodingOption from a runtime enum into a string-union type,
       // so `AVEncodingOption.aac` is `undefined.aac` at runtime. Use the literal.
       const audioSet: AudioSet = {
@@ -94,6 +91,11 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       };
 
       await audioRecorderPlayer.startRecorder(path, audioSet);
+      if (recordingPath.current !== path) {
+        await audioRecorderPlayer.stopRecorder().catch(() => {});
+        await RNFS.unlink(path).catch(() => {});
+        return;
+      }
 
       audioRecorderPlayer.addRecordBackListener(e => {
         const seconds = Math.floor(e.currentPosition / 1000);
@@ -111,8 +113,8 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
           );
         }
       }, MAX_DURATION * 1000);
-    } catch (error) {
-      console.error('Start recording error:', error);
+    } catch {
+      await discardVoiceFile(recordingPath, path);
       Alert.alert('Error', 'Failed to start recording');
     }
   }, [hasPermission, requestPermission, isRecording]);
@@ -122,6 +124,7 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     audioBase64: string;
     duration: number;
   } | null> => {
+    const path = recordingPath.current;
     try {
       // Clear auto-stop timer
       if (autoStopTimer.current) {
@@ -138,31 +141,25 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
 
       if (duration < 1) {
         Alert.alert('Too Short', 'Voice message must be at least 1 second.');
-        // Clean up file
-        if (recordingPath.current) {
-          await RNFS.unlink(recordingPath.current).catch(() => {});
-        }
         return null;
       }
 
       // Read file and convert to base64
-      const base64Audio = await RNFS.readFile(recordingPath.current, 'base64');
-
-      // Clean up file
-      await RNFS.unlink(recordingPath.current).catch(() => {});
-
+      const base64Audio = await RNFS.readFile(path, 'base64');
       return {
         audioBase64: base64Audio,
         duration,
       };
-    } catch (error) {
-      console.error('Stop recording error:', error);
+    } catch {
       return null;
+    } finally {
+      await discardVoiceFile(recordingPath, path);
     }
   }, [recordingDuration]);
 
   // Cancel recording without saving
   const cancelRecording = useCallback(async () => {
+    const path = recordingPath.current;
     try {
       // Clear auto-stop timer
       if (autoStopTimer.current) {
@@ -174,12 +171,10 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       audioRecorderPlayer.removeRecordBackListener();
       setIsRecording(false);
       setRecordingDuration(0);
-
-      if (recordingPath.current) {
-        await RNFS.unlink(recordingPath.current).catch(() => {});
-      }
-    } catch (error) {
-      console.error('Cancel recording error:', error);
+    } catch {
+      console.warn('Could not stop voice recording');
+    } finally {
+      await discardVoiceFile(recordingPath, path);
     }
   }, []);
 
@@ -189,7 +184,11 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       if (autoStopTimer.current) {
         clearTimeout(autoStopTimer.current);
       }
-      audioRecorderPlayer.stopRecorder().catch(() => {});
+      const path = recordingPath.current;
+      audioRecorderPlayer
+        .stopRecorder()
+        .catch(() => {})
+        .finally(() => discardVoiceFile(recordingPath, path));
       audioRecorderPlayer.removeRecordBackListener();
     };
   }, []);
