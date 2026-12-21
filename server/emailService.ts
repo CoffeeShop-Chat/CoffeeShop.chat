@@ -1,3 +1,5 @@
+import { lockdownTitles, spikeLimit, spikeWindowSeconds, type LockdownAlert } from "@shared/adminLockdown";
+import { longReviewHours, type ReviewTrendAlert } from "@shared/incidentFollowUps";
 import { z } from 'zod';
 import { Resend } from 'resend';
 import { adminPanelPath } from './adminPanelPath';
@@ -726,4 +728,169 @@ export async function sendModerationEmail(subject: string, summary: string) {
     text: origin ? summary + "\n\nOpen the moderation queue at " + origin + adminPanelPath() : summary,
   });
   if (error || !data?.id) throw new Error("Moderation email failed");
+}
+
+// Sent to the moderator's staff address only. Never email the private panel
+// path or a sign-in link. The installation's general alert inbox is separate.
+export function staffMailEnabled() {
+  return !!RESEND_API_KEY.trim() && z.string().email().safeParse(process.env.FROM_EMAIL).success;
+}
+
+export const inactivityMailEnabled = staffMailEnabled;
+
+export async function sendInactivityWarning(to: string, deadline: Date, key: string) {
+  if (!inactivityMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Moderator warning email unavailable");
+  const {data,error} = await getResendClient().emails.send({
+    from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+    to,
+    subject: "Your Coffee Shop moderator access is due for suspension",
+    text: [
+      "Your moderator access will be suspended for inactivity on " + deadline.toUTCString() + ".",
+      "If you still need access, complete two-step sign-in through your usual admin panel before then.",
+      "If access is suspended or awaiting review, contact a super admin. Your regular member account is unaffected.",
+    ].join("\n\n"),
+  }, {idempotencyKey:key});
+  if(error || !data?.id) throw new Error("Moderator warning delivery failed");
+}
+
+export type AccessAlertStage = "pending" | "soon" | "rejected";
+
+export async function sendAccessAlert(
+  to: string,
+  stage: AccessAlertStage,
+  deadline: Date,
+  key: string
+) {
+  if (!staffMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Access alert email unavailable");
+  const subject = {
+    pending: "Sensitive access request awaiting review",
+    soon: "Sensitive access request expiring soon",
+    rejected: "Your sensitive access request was rejected",
+  }[stage];
+  const text =
+    stage === "rejected"
+      ? "Your request was rejected. Access is unchanged. Open Moderator access in your usual admin panel to review the decision."
+      : "A sensitive access request needs independent review by " +
+        deadline.toUTCString() +
+        ". Open Moderator access in your usual admin panel to review the changes.";
+  const { data, error } = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject,
+      text,
+    },
+    { idempotencyKey: key }
+  );
+  if (error || !data?.id) throw new Error("Access alert delivery failed");
+}
+
+export async function sendLockdownAlert(
+  to: string,
+  alert: LockdownAlert & { ackDueAt?: string | null },
+  key: string,
+  reminder = false
+) {
+  if (!staffMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Lockdown alert email unavailable");
+  const title = lockdownTitles[alert.kind];
+  const subject = reminder ? "Acknowledgment needed — " + title : title;
+  const lines = [title + " at " + new Date(alert.occurredAt).toUTCString() + "."];
+  if (alert.deadline)
+    lines.push("Scheduled end at that time was " + new Date(alert.deadline).toUTCString() + ".");
+  if (alert.kind === "spike")
+    lines.push("At least " + spikeLimit + " requests were blocked in " + spikeWindowSeconds + " seconds. Repeated requests count separately.");
+  if (reminder)
+    lines.push("This critical alert still needs acknowledgment. Review it in your usual admin panel and acknowledge it for the team.");
+  else if (alert.ackDueAt)
+    lines.push("One super admin should acknowledge this alert by " + new Date(alert.ackDueAt).toUTCString() + ". Check its status in your usual admin panel.");
+  else
+    lines.push("Check the current status and incident reports in your usual admin panel.");
+  const { data, error } = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject,
+      text: lines.join("\n\n"),
+    },
+    { idempotencyKey: key }
+  );
+  if (error || !data?.id) throw new Error("Lockdown alert delivery failed");
+}
+
+export async function sendReviewTrendAlert(to: string, alert: ReviewTrendAlert, key: string) {
+  if (!staffMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Weekly review email unavailable");
+  const { data, error } = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject: "Weekly high-risk review trends need attention",
+      text: [
+        "Weekly review report for the week starting " + alert.weekStart + " UTC.",
+        alert.slower && "The median time to a review decision increased.",
+        alert.recurringGaps && "Submissions waited without an eligible independent reviewer in consecutive weeks.",
+        "Open Incident follow-ups in your usual admin panel and select View weekly trends to investigate.",
+      ].filter(Boolean).join("\n\n"),
+    },
+    { idempotencyKey: key }
+  );
+  if (error || !data?.id) throw new Error("Weekly review email failed");
+}
+
+export async function sendReviewerCoverageAlert(to: string, key: string) {
+  if (!staffMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Reviewer coverage email unavailable");
+  const { data, error } = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject: "Independent reviewer needed for a high-risk follow-up",
+      text: [
+        "A high-risk submission has no eligible independent reviewer.",
+        "Ask the server operator to arrange another active super admin with two-step sign-in. The submitter cannot approve their own work.",
+        "Open Incident follow-ups in your usual admin panel and select View blocked reviews.",
+      ].join("\n\n"),
+    },
+    { idempotencyKey: key }
+  );
+  if (error || !data?.id) throw new Error("Reviewer coverage email failed");
+}
+
+export async function sendFollowUpReminder(
+  to: string,
+  dueAt: Date,
+  unassigned: boolean,
+  key: string,
+  reviewing: boolean | "escalated" = false
+) {
+  if (!staffMailEnabled() || !z.string().email().safeParse(to).success)
+    throw new Error("Incident reminder email unavailable");
+  const escalated = reviewing === "escalated";
+  const subject = escalated
+    ? "High-risk follow-up needs independent review"
+    : reviewing ? "Overdue incident follow-up needs independent review"
+    : unassigned ? "Overdue incident follow-up needs an owner" : "Incident follow-up overdue";
+  const summary = escalated
+    ? `A high-risk submission has waited at least ${longReviewHours} hours for independent review.`
+    : reviewing ? "A high-risk completion is awaiting review by another super admin."
+    : unassigned ? "An overdue follow-up needs reassignment." : "An incident follow-up assigned to you is overdue.";
+  const { data, error } = await getResendClient().emails.send(
+    {
+      from: "Coffee Shop <" + process.env.FROM_EMAIL + ">",
+      to,
+      subject,
+      text: [
+        summary,
+        (escalated ? "Task deadline · " : "The deadline was ") + dueAt.toUTCString() + ".",
+        escalated
+          ? "Open Incident follow-ups in your usual admin panel and select View escalations."
+          : "Open Incident follow-ups in your usual admin panel to review the task.",
+      ].join("\n\n"),
+    },
+    { idempotencyKey: key }
+  );
+  if (error || !data?.id) throw new Error("Incident reminder delivery failed");
 }

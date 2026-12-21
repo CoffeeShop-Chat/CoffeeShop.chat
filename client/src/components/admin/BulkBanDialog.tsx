@@ -1,3 +1,4 @@
+import {bulkApprovalThreshold} from "@shared/moderationSafeguards";
 import { useState } from 'react';
 import { Loader2, AlertCircle } from 'lucide-react';
 import {
@@ -42,12 +43,12 @@ export default function BulkBanDialog({ users, onClose, onDone }: BulkBanDialogP
     try {
       const result = await bulkBan(users.map(u => u.id), reason.trim());
       toast({
-        title: bulkBanResultText(result),
-        description: result.skipped > 0 ? 'Skipped accounts were already banned, gone, or admins.' : undefined,
+        title: result.pending ? `Approval requested for ${result.requested} accounts` : bulkBanResultText(result),
+        description: result.pending ? "No bans applied. A different moderator must approve within 24 hours." : result.skipped > 0 ? 'Skipped accounts were already banned, gone, or admins.' : undefined,
       });
       onDone();
-    } catch {
-      setError("Couldn't ban these accounts. Nobody was banned — try again.");
+    } catch (e) {
+      setError(e instanceof Error && e.message.startsWith("409: ")?e.message.slice(5):"Could not verify this batch. Refresh and check account status.");
       setBusy(false);
     }
   }
@@ -59,7 +60,7 @@ export default function BulkBanDialog({ users, onClose, onDone }: BulkBanDialogP
           <div className="font-mono text-[10px] uppercase tracking-eyebrow text-destructive">Permanent</div>
           <DialogTitle className="font-display text-2xl">Ban {count} {noun}?</DialogTitle>
           <DialogDescription>
-            They will be signed out now and can't sign in again. Bans can be lifted one by one later.
+            At {bulkApprovalThreshold} eligible accounts across your batches in 15 minutes, another moderator must approve. Smaller totals take effect immediately.
           </DialogDescription>
         </DialogHeader>
 
@@ -94,7 +95,7 @@ export default function BulkBanDialog({ users, onClose, onDone }: BulkBanDialogP
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button variant="destructive" onClick={confirm} disabled={reasonMissing || busy} aria-busy={busy}>
-            {busy ? (<><Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden="true" />Banning…</>) : `Ban ${count} ${noun}`}
+            {busy ? (<><Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden="true" />Submitting…</>) : count>=bulkApprovalThreshold ? "Submit batch" : `Ban ${count} ${noun}`}
           </Button>
         </DialogFooter>
       </DialogContent>

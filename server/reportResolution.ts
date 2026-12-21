@@ -1,3 +1,5 @@
+import {recordExecution} from "./corrections";
+import { queueReportReview } from "./qualitySelection";
 import { reportAppealPolicy } from "@shared/banAppeals";
 import {
   guidanceKey,
@@ -183,6 +185,7 @@ export async function resolveReport(input: Decision) {
           .where(eq(posts.id, report.postId))
           .returning({ userId: posts.userId });
         if (!removed.length) return { missing: true } as const;
+        await recordExecution(tx,report.postId,adminId,"remove");
         await tx.execute(
           sql`SELECT pg_advisory_xact_lock(84725, hashtext(${removed[0].userId}))`
         );
@@ -217,6 +220,7 @@ export async function resolveReport(input: Decision) {
         flagAssessment: input.kind === "user" ? input.assessment : undefined,
       },
     });
+    await queueReportReview(tx,input.kind,id,action,needsOverride(guidance,action));
     return { status, reason };
   });
 }

@@ -1,5 +1,12 @@
+import { activeIncident } from "./lockdownPolicy";
 import { safeDbError } from "./logger";
 import { rankFaqs } from "./supportSearch";
+import {sessionTools} from "./permissionQueries";
+import type {TemporaryTool} from "@shared/adminPermissions";
+import { withinModeratorDeadlines } from "./inactivityPolicy";
+import {liveAdminSession} from "./sessionClock";
+import { connected } from "./moderationConflicts";
+import {recordExecution} from "./corrections";
 import {
   users,
   beanTransactions,
@@ -297,7 +304,7 @@ export interface IStorage {
 
   // Admin session methods
   createAdminSession(session: InsertAdminSession): Promise<AdminSession>;
-  getAdminSession(token: string): Promise<{ admin: Admin; session: AdminSession } | undefined>;
+  getAdminSession(token: string): Promise<{ admin: Admin; session: AdminSession; lockdown:string | null; temporary:TemporaryTool[] } | undefined>;
   deleteAdminSession(token: string): Promise<void>;
   deleteAdminSessionsByAdminId(adminId: string): Promise<void>;
   deleteExpiredAdminSessions(): Promise<void>;
@@ -336,7 +343,7 @@ export interface IStorage {
 
   // Ban methods
   banUser(ban: InsertBannedUser): Promise<BannedUser>;
-  banUserWithHistory(insertBan: InsertBannedUser, historyMeta: { reason: string; reportId?: string | null; createdBy: string }): Promise<BannedUser>;
+  banUserWithHistory(insertBan: InsertBannedUser, historyMeta: { reason: string; reportId?: string | null; createdBy: string; directDuration?: number | null }): Promise<BannedUser>;
   unbanUser(userId: string): Promise<void>;
   getActiveBan(userId: string): Promise<BannedUser | undefined>;
   getAllBannedUsers(): Promise<BannedUser[]>;
@@ -351,7 +358,7 @@ export interface IStorage {
   getAllReports(status?: string, limit?: number, offset?: number, id?: string): Promise<UserReportWithUsers[]>;
   getReportById(id: string): Promise<UserReportWithUsers | undefined>;
   updateReportStatus(reportId: string, status: string, reviewedBy: string, adminNotes?: string): Promise<void>;
-  deletePost(postId: string, userId?: string): Promise<boolean>;
+  deletePost(postId: string, userId?: string, adminId?:string): Promise<boolean>;
   deleteUserCompletely(userId: string): Promise<void>;
   exportUserData(userId: string): Promise<Record<string, unknown>>;
 
@@ -1788,15 +1795,17 @@ export class DatabaseStorage implements IStorage {
     return session;
   }
 
-  async getAdminSession(token: string): Promise<{ admin: Admin; session: AdminSession } | undefined> {
+  async getAdminSession(token: string): Promise<{ admin: Admin; session: AdminSession; lockdown:string | null; temporary:TemporaryTool[] } | undefined> {
     const [result] = await db
-      .select()
+      .select({admins,admin_sessions:adminSessions,lockdown:activeIncident,temporary:sessionTools(sql`${admins}`)})
       .from(adminSessions)
       .innerJoin(admins, eq(adminSessions.adminId, admins.id))
       .where(
         and(
           eq(adminSessions.sessionToken, token),
-          gt(adminSessions.expiresAt, new Date())
+          isNull(admins.suspendedAt),
+          withinModeratorDeadlines,
+          liveAdminSession
         )
       );
 
@@ -1805,6 +1814,8 @@ export class DatabaseStorage implements IStorage {
     return {
       admin: result.admins,
       session: result.admin_sessions,
+      lockdown: result.lockdown,
+      temporary: result.temporary,
     };
   }
 
@@ -1813,11 +1824,14 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteAdminSessionsByAdminId(adminId: string): Promise<void> {
-    await db.delete(adminSessions).where(eq(adminSessions.adminId, adminId));
+    await db.transaction(async tx => {
+      await tx.delete(adminSessions).where(eq(adminSessions.adminId, adminId));
+      await tx.execute(sql`UPDATE admin_sign_in_alerts SET browser_hash=NULL WHERE admin_id=${adminId}`);
+    });
   }
 
   async deleteExpiredAdminSessions(): Promise<void> {
-    await db.delete(adminSessions).where(lt(adminSessions.expiresAt, new Date()));
+    await db.delete(adminSessions).where(sql`NOT ${liveAdminSession}`);
   }
 
   // Admin password reset token methods
@@ -1879,7 +1893,7 @@ export class DatabaseStorage implements IStorage {
     return ban;
   }
 
-  async banUserWithHistory(insertBan: InsertBannedUser, historyMeta: { reason: string; reportId?: string | null; createdBy: string }): Promise<BannedUser> {
+  async banUserWithHistory(insertBan: InsertBannedUser, historyMeta: { reason: string; reportId?: string | null; createdBy: string; directDuration?: number | null }): Promise<BannedUser> {
     return await db.transaction(async (tx) => {
       const [ban] = await tx.insert(bannedUsers)
         .values({ ...insertBan, id: randomUUID(), bannedAt: new Date(), isActive: true })
@@ -1896,10 +1910,14 @@ export class DatabaseStorage implements IStorage {
         reason: historyMeta.reason, source: "admin", reportId: historyMeta.reportId ?? null,
         expiresAt: insertBan.expiresAt ?? null, createdBy: historyMeta.createdBy, createdAt: new Date(),
       });
+      if (historyMeta.directDuration === null || historyMeta.directDuration === 168) {
+        await recordExecution(tx,insertBan.userId,historyMeta.createdBy,historyMeta.directDuration===null?"ban":"suspend");
+      }
       return ban;
     });
   }
 
+  // Non-HTTP maintenance helper. Admin lifting goes through moderationApprovals.
   async unbanUser(userId: string): Promise<void> {
     await db
       .update(bannedUsers)
@@ -2133,6 +2151,7 @@ export class DatabaseStorage implements IStorage {
         bannedAt: bannedUsers.bannedAt,
         bannedBy: bannedUsers.bannedBy,
         banExpiresAt: bannedUsers.expiresAt,
+        banPolicy: bannedUsers.appealPolicy,
       })
       .from(users)
       .leftJoin(
@@ -2180,6 +2199,7 @@ export class DatabaseStorage implements IStorage {
         bannedAt: row.bannedAt,
         bannedBy: row.bannedBy,
         banExpiresAt: row.banExpiresAt,
+        banPolicy: row.banPolicy,
       };
     });
   }
@@ -2339,7 +2359,7 @@ export class DatabaseStorage implements IStorage {
     return report ?? null;
   }
 
-  async deletePost(postId: string, userId?: string): Promise<boolean> {
+  async deletePost(postId: string, userId?: string, adminId?:string): Promise<boolean> {
     let result;
     if (userId) {
       // User can only delete their own posts
@@ -2348,11 +2368,12 @@ export class DatabaseStorage implements IStorage {
         .where(and(eq(posts.id, postId), eq(posts.userId, userId)))
         .returning();
     } else {
-      // Admin can delete any post
-      result = await db
-        .delete(posts)
-        .where(eq(posts.id, postId))
-        .returning();
+      result = await db.transaction(async tx=>{
+        const removed = await tx.delete(posts).where(and(eq(posts.id,postId),
+          adminId ? sql`NOT ${connected(adminId,posts.userId.getSQL())}` : undefined)).returning();
+        if (removed.length && adminId) await recordExecution(tx,postId,adminId,"remove");
+        return removed;
+      });
     }
 
     return result.length > 0;

@@ -1,3 +1,6 @@
+import {canUse} from "./permissionQueries";
+import {connected} from "./moderationConflicts";
+import { queueReversal } from "./qualitySelection";
 import { appealMessage, pendingAppealMessage } from "@shared/banAppeals";
 import type { Express, RequestHandler, Request } from "express";
 import { sql } from "drizzle-orm";
@@ -5,7 +8,7 @@ import { z } from "zod";
 import { adminActionLogs } from "@shared/schema";
 import type { AppealDetail, AppealRow, MyBan } from "@shared/banAppeals";
 import { db } from "./db";
-import { requireAdmin } from "./adminAuth";
+import { requireAccess } from "./adminAuth";
 import { apiLimiter, csrfProtection, sanitizeText } from "./security";
 
 export const bannedResponse = {
@@ -29,9 +32,9 @@ const subject = (req: Request) =>
 // The original moderator cannot decide their own appeal while a different
 // reviewer exists. A sole super admin must explicitly record the exception.
 const reviewMode = (admin: Staff) => sql`CASE
-  WHEN b.user_id=${admin.userId} THEN 'blocked'
+  WHEN ${connected(admin.userId,sql`b.user_id`)} THEN 'blocked'
   WHEN b.banned_by<>${admin.userId} THEN 'independent'
-  WHEN ${admin.role}='super_admin' AND NOT EXISTS(SELECT FROM admins WHERE user_id<>${admin.userId}) THEN 'solo'
+  WHEN ${admin.role}='super_admin' AND NOT EXISTS(SELECT FROM admins WHERE ${canUse(sql`admins`,"investigations","bans")} AND user_id<>${admin.userId}) THEN 'solo'
   ELSE 'blocked' END`;
 const decision = z
   .object({
@@ -64,6 +67,7 @@ async function decide(
     )
       return false;
     if (input.outcome === "lifted") {
+      await queueReversal(tx,row.userId,admin.userId,id);
       await tx.execute(
         sql`UPDATE banned_users SET is_active=false WHERE user_id=${row.userId}`
       );
@@ -167,7 +171,7 @@ export function registerBanAppeals(app: Express, session: RequestHandler) {
       res.status(503).json({ message: "Could not submit your appeal." });
     }
   });
-  app.get(adminPath, requireAdmin, apiLimiter, async (req, res) => {
+  app.get(adminPath, requireAccess("bans"), apiLimiter, async (req, res) => {
     const offset = z.coerce
       .number()
       .int()
@@ -184,7 +188,7 @@ export function registerBanAppeals(app: Express, session: RequestHandler) {
       res.status(503).json({ message: "Appeal queue unavailable." });
     }
   });
-  app.get(adminPath + "/:id", requireAdmin, apiLimiter, async (req, res) => {
+  app.get(adminPath + "/:id", requireAccess("bans"), apiLimiter, async (req, res) => {
     const id = z.string().uuid().safeParse(req.params.id);
     if (!id.success) return res.sendStatus(400);
     try {
@@ -195,7 +199,7 @@ export function registerBanAppeals(app: Express, session: RequestHandler) {
         } =
           await tx.execute<AppealDetail>(sql`SELECT ${summary},b.user_id AS "userId",
           a.statement,b.reason,to_char(b.banned_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "bannedAt",
-          ${reviewMode(admin)} AS review ${pending} AND a.id=${id.data}`);
+          ${reviewMode(admin)} AS review ${pending} AND a.id=${id.data} AND NOT ${connected(admin.userId,sql`b.user_id`)}`);
         if (row)
           await tx
             .insert(adminActionLogs)
@@ -216,7 +220,7 @@ export function registerBanAppeals(app: Express, session: RequestHandler) {
   });
   app.post(
     adminPath + "/:id/decision",
-    requireAdmin,
+    requireAccess("bans"),
     csrfProtection,
     apiLimiter,
     async (req, res) => {

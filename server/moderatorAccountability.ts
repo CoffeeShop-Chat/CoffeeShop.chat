@@ -1,3 +1,4 @@
+import { evidenceOpened } from "./qualitySelection";
 import { sql } from "drizzle-orm";
 import type {
   Accountability,
@@ -47,12 +48,7 @@ export async function moderatorAccountability(
     WITH outcomes AS (
       SELECT r.reviewed_by AS reviewer, r.status AS outcome,
         e.n > 0 AS eligible,
-        e.n > 0 AND EXISTS (
-          SELECT FROM admin_action_logs l WHERE l.target_type='report' AND l.target_id=r.id
-          AND l.admin_id=r.reviewed_by AND l.action='review_report'
-          AND l.created_at BETWEEN r.report_timestamp AND r.reviewed_at
-          AND l.details @> jsonb_build_object('viewedEvidence',true,'rows',e.n)
-        ) AS opened,
+        e.n > 0 AND ${evidenceOpened} AS opened,
         g.category, g.recommended, g.applied, g.explained
       FROM user_reports r
       LEFT JOIN LATERAL (

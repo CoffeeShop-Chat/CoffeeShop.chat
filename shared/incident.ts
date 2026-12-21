@@ -9,3 +9,4 @@ export const features = {
 export type Feature = keyof typeof features;
 export const pauseMinutes = [0, 15, 60, 360, 1440] as const;
 export type Pause = { feature: Feature; until: string | null };
+

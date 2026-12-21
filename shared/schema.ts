@@ -4,7 +4,7 @@ import {
   AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, BANGLADESH_DISTRICTS,
 } from './constants';
 import type { Country, City } from './constants';
-import { check, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, primaryKey } from "drizzle-orm/pg-core";
+import { check, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -445,8 +445,18 @@ export const admins = pgTable("admins", {
   failedLoginAttempts: integer("failed_login_attempts").default(0).notNull(),
   lockedUntil: timestamp("locked_until"),
   lastLogin: timestamp("last_login"),
+  accessReviewDueAt: timestamp("access_review_due_at", { withTimezone: true }).notNull()
+    .default(sql`(((now() AT TIME ZONE 'UTC') + interval '3 months') AT TIME ZONE 'UTC')`),
+  accessReviewPausedAt: timestamp("access_review_paused_at", { withTimezone: true }),
+  lastPanelActivityAt: timestamp("last_panel_activity_at", { withTimezone: true }),
+  inactivityProtectedUntil: timestamp("inactivity_protected_until", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow(),
   createdBy: uuid("created_by").references(() => users.id),
+  // NULL inherits the moderator preset. An empty list grants no tools.
+  permissions: text("permissions").array(),
+  permissionRevision: uuid("permission_revision"),
+  // Independent of password lockouts. Only a super admin can restore access.
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
   // Second sign-in step (TOTP). Secrets are AES-256-GCM with ADMIN_TWO_STEP_KEY,
   // never plain text. See server/adminTwoStep.ts.
   twoStepSecret: text("two_step_secret"),
@@ -457,6 +467,72 @@ export const admins = pgTable("admins", {
   index("admins_user_id_idx").on(table.userId),
   index("admins_role_idx").on(table.role),
   index("admins_email_idx").on(table.email),
+]);
+
+// A pending proposal never appears in the authorization queries.
+export const moderatorAccessRequests = pgTable(
+  "moderator_access_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    adminId: uuid("admin_id")
+      .notNull()
+      .references(() => admins.id, { onDelete: "cascade" }),
+    requestedBy: uuid("requested_by").references(() => admins.id, {
+      onDelete: "set null",
+    }),
+    revision: uuid("revision"),
+    previous: text("previous").array().notNull(),
+    permissions: text("permissions").array().notNull(),
+    hours: integer("hours"),
+    grantUntil: timestamp("grant_until", { withTimezone: true }),
+    reason: text("reason").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    decision: text("decision"),
+    decidedBy: uuid("decided_by").references(() => admins.id, {
+      onDelete: "set null",
+    }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    rejectionReadAt: timestamp("rejection_read_at", { withTimezone: true }),
+    decisionReason: text("decision_reason"),
+  },
+  (table) => [
+    index("moderator_access_pending_idx")
+      .on(table.adminId, table.expiresAt)
+      .where(sql`${table.decision} IS NULL`),
+    index("moderator_access_queue_idx").on(table.requestedAt),
+    index("moderator_access_unread_idx")
+      .on(table.requestedBy, table.decidedAt)
+      .where(sql`${table.decision} = 'rejected' AND ${table.rejectionReadAt} IS NULL`),
+  ]
+);
+
+// Temporary access stays independent of the permanent permissions reviewed each quarter.
+export const moderatorTemporaryGrants = pgTable("moderator_temporary_grants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  adminId: uuid("admin_id").notNull().references(() => admins.id, { onDelete: "cascade" }),
+  permission: text("permission").notNull(),
+  grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
+  grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  endReason: text("end_reason"),
+}, table => [
+  uniqueIndex("moderator_temporary_open_idx").on(table.adminId,table.permission).where(sql`${table.endedAt} IS NULL`),
+  index("moderator_temporary_due_idx").on(table.expiresAt).where(sql`${table.endedAt} IS NULL`),
+]);
+
+// Automated actions have no human actor. Keep a separate record even after restoration.
+export const moderatorInactivitySuspensions = pgTable("moderator_inactivity_suspensions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  adminId: uuid("admin_id").notNull().references(() => admins.id, { onDelete: "cascade" }),
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }).notNull(),
+  deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+  sessionsEnded: integer("sessions_ended").notNull(),
+}, table => [
+  uniqueIndex("moderator_inactivity_event_idx").on(table.adminId, table.suspendedAt),
 ]);
 
 // Network bans: refuse new sign-ups whose hashed IP matches. Keyed by the
@@ -507,6 +583,59 @@ export const banAppeals = pgTable("ban_appeals", {
   index("ban_appeals_decided_idx").on(table.decidedAt).where(sql`decided_at IS NOT NULL`),
 ]);
 
+// Separate, opaque review IDs keep the original case out of the blind queue.
+// Retained evidence stays on its source. Never duplicate transcripts here.
+export const moderationQualityReviews = pgTable("moderation_quality_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userReportId: uuid("user_report_id").unique().references(()=>userReports.id,{onDelete:"cascade"}),
+  postReportId: uuid("post_report_id").unique().references(()=>postReports.id,{onDelete:"cascade"}),
+  directBanId: uuid("direct_ban_id").references(()=>bannedUsers.id,{onDelete:"cascade"}),
+  bannedAt: timestamp("banned_at"),
+  originalBy: uuid("original_by").references(()=>users.id,{onDelete:"set null"}),
+  original: text("original").notNull(),
+  selection: text("selection").notNull(),
+  reversedBy: uuid("reversed_by").references(()=>users.id,{onDelete:"set null"}),
+  appealId: uuid("appeal_id").references(()=>banAppeals.id,{onDelete:"set null"}),
+  queuedAt: timestamp("queued_at",{withTimezone:true}).notNull().defaultNow(),
+  stage: text("stage").notNull().default("pending"),
+  assessedBy: uuid("assessed_by").references(()=>users.id,{onDelete:"set null"}),
+  assessment: text("assessment"),
+  rationale: text("rationale"),
+  resolution: text("resolution"),
+  instruction: text("instruction"),
+  completion: text("completion"),
+  priorResolution: jsonb("prior_resolution"),
+}, table=>[
+  unique("quality_direct_version").on(table.directBanId,table.bannedAt),
+  index("quality_stage_idx").on(table.stage,table.queuedAt,table.id),
+  check("quality_source",sql`num_nonnulls(user_report_id,post_report_id,direct_ban_id)=1 AND (direct_ban_id IS NULL)=(banned_at IS NULL)`),
+]);
+
+// One immutable approval clock per correction. Reassignment never restarts it.
+export const moderationCorrections = pgTable("moderation_corrections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  reviewId: uuid("review_id").notNull().references(()=>moderationQualityReviews.id,{onDelete:"cascade"}),
+  kind: text("kind"),
+  targetId: uuid("target_id"),
+  ownerId: uuid("owner_id").references(()=>admins.userId,{onDelete:"set null"}),
+  approvedBy: uuid("approved_by").references(()=>users.id,{onDelete:"set null"}),
+  approvedAt: timestamp("approved_at",{withTimezone:true}).notNull().defaultNow(),
+  revision: uuid("revision").notNull().defaultRandom(),
+  executedBy: uuid("executed_by").references(()=>users.id,{onDelete:"set null"}),
+  executedAt: timestamp("executed_at",{withTimezone:true}),
+  penaltyVersion: timestamp("penalty_version"),
+  penaltyExpiry: timestamp("penalty_expiry"),
+  changes: jsonb("changes").notNull().default(sql`'[]'::jsonb`),
+  addendum: text("addendum"),
+  verifiedBy: uuid("verified_by").references(()=>users.id,{onDelete:"set null"}),
+  verifiedAt: timestamp("verified_at",{withTimezone:true}),
+  withdrawnAt: timestamp("withdrawn_at",{withTimezone:true}),
+}, table=>[
+  uniqueIndex("correction_open_review").on(table.reviewId).where(sql`verified_at IS NULL AND withdrawn_at IS NULL`),
+  uniqueIndex("correction_open_target").on(table.targetId).where(sql`verified_at IS NULL AND withdrawn_at IS NULL AND kind <> 'addendum'`),
+  index("correction_deadline").on(table.approvedAt).where(sql`verified_at IS NULL AND withdrawn_at IS NULL`),
+]);
+
 // Only a short-lived digest of the existing signup budget cookie. Never a user field.
 export const signupMarkers = pgTable("signup_markers", {
   userId: uuid("user_id").primaryKey().references(() => users.id, {onDelete:"cascade"}),
@@ -523,6 +652,134 @@ export const banEvasionReviews = pgTable("ban_evasion_reviews", {
   banId: uuid("ban_id").notNull().references(() => bannedUsers.id, {onDelete:"cascade"}),
   bannedAt: timestamp("banned_at").notNull(),
 });
+
+export const moderationApprovals = pgTable("moderation_approvals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind:text("kind").notNull(),
+  requestedBy:uuid("requested_by").references(()=>users.id,{onDelete:"set null"}),
+  targets:uuid("targets").array().notNull(),
+  reportId:uuid("report_id").references(()=>userReports.id,{onDelete:"set null"}),
+  penaltyVersion:timestamp("penalty_version"),
+  reason:text("reason").notNull(),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+  expiresAt:timestamp("expires_at",{withTimezone:true}).notNull(),
+  status:text("status").notNull().default("pending"),
+  reviewedBy:uuid("reviewed_by").references(()=>users.id,{onDelete:"set null"}),
+  reviewedAt:timestamp("reviewed_at",{withTimezone:true}),
+  note:text("note"),
+},table=>[
+  check("approval_target_count",sql`cardinality(${table.targets}) BETWEEN 1 AND 200`),
+  check("approval_distinct_reviewer",sql`${table.reviewedBy} IS DISTINCT FROM ${table.requestedBy} OR ${table.reviewedBy} IS NULL`),
+  index("emergency_active_idx").on(sql`(${table.targets}[1])`,table.expiresAt).where(sql`kind='emergency'`),
+  index("approvals_queue_idx").on(table.status,table.createdAt),
+  uniqueIndex("emergency_once").on(table.reportId).where(sql`kind='emergency'`),
+]);
+
+// Only source audit references and fixed event labels are retained here.
+// Free-form investigation notes are private to eligible super admins.
+export const staffAlerts = pgTable("staff_alerts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  moderatorId: uuid("moderator_id").notNull().references(()=>users.id,{onDelete:"cascade"}),
+  rule: text("rule").notNull(),
+  scope: text("scope").notNull(),
+  hits: integer("hits").notNull(),
+  total: integer("total"),
+  threshold: text("threshold").notNull(),
+  events: jsonb("events").notNull(),
+  revision: uuid("revision").notNull().defaultRandom(),
+  openedAt: timestamp("opened_at",{withTimezone:true}).notNull().defaultNow(),
+  lastAt: timestamp("last_at",{withTimezone:true}).notNull(),
+  closedAt: timestamp("closed_at",{withTimezone:true}),
+  reviewedBy: uuid("reviewed_by").references(()=>users.id,{onDelete:"set null"}),
+  outcome: text("outcome"),
+  note: text("note"),
+}, table=>[
+  uniqueIndex("staff_alerts_active").on(table.moderatorId,table.rule,table.scope).where(sql`closed_at IS NULL`),
+  index("staff_alerts_history").on(table.moderatorId,table.rule,table.scope,table.closedAt),
+]);
+
+// One aggregate per lockdown. Keep the report if the acting account is erased.
+export const adminLockdownIncidents = pgTable("admin_lockdown_incidents", {
+  id: uuid("id").primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  startedBy: uuid("started_by").references(() => users.id, { onDelete: "set null" }),
+  until: timestamp("until", { withTimezone: true }).notNull(),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  endedBy: uuid("ended_by").references(() => users.id, { onDelete: "set null" }),
+  extensions: integer("extensions").notNull().default(0),
+  moderators: integer("moderators").notNull(),
+  sessions: integer("sessions").notNull(),
+  pending: integer("pending").notNull(),
+  blocked: jsonb("blocked").notNull().default({}),
+  recentBlocks: timestamp("recent_blocks", { withTimezone: true }).array().notNull().default(sql`'{}'::timestamptz[]`),
+  lastSpikeAt: timestamp("last_spike_at", { withTimezone: true }),
+}, table => [
+  index("admin_lockdown_started_idx").on(table.startedAt, table.id),
+]);
+
+export const incidentFollowUps = pgTable("incident_follow_ups", {
+  highRisk: boolean("high_risk").notNull().default(false),
+  id: uuid("id").primaryKey().defaultRandom(),
+  incidentId: uuid("incident_id").notNull().references(() => adminLockdownIncidents.id, { onDelete: "cascade" }),
+  action: text("action").notNull(),
+  ownerId: uuid("owner_id").references(() => admins.id, { onDelete: "set null" }),
+  dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  revision: uuid("revision").notNull().defaultRandom(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  completedBy: uuid("completed_by").references(() => users.id, { onDelete: "set null" }),
+  outcome: text("outcome"),
+}, table => [
+  index("incident_follow_ups_incident_idx").on(table.incidentId),
+  index("incident_follow_ups_due_idx").on(table.dueAt,table.id).where(sql`completed_at IS NULL`),
+  uniqueIndex("incident_follow_ups_action_idx").on(table.incidentId,sql`lower(${table.action})`).where(sql`completed_at IS NULL`),
+]);
+
+export const incidentFollowUpReviews = pgTable("incident_follow_up_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  taskId: uuid("task_id").notNull().references(() => incidentFollowUps.id, { onDelete: "cascade" }),
+  submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  outcome: text("outcome").notNull(),
+  decision: text("decision"),
+  reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  note: text("note"),
+}, table => [
+  uniqueIndex("incident_follow_up_pending_idx").on(table.taskId).where(sql`decision IS NULL`),
+  index("incident_follow_up_history_idx").on(table.taskId, table.submittedAt),
+  check("incident_follow_up_independent", sql`submitted_by <> reviewed_by`),
+  check("incident_follow_up_decision", sql`decision IN ('approve','changes')`),
+]);
+
+export const incidentReviewCoverage = pgTable("incident_review_coverage", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  reviewId: uuid("review_id").notNull().references(() => incidentFollowUpReviews.id, { onDelete: "cascade" }),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  covered: boolean("covered").notNull(),
+}, table => [
+  uniqueIndex("incident_coverage_open_idx").on(table.reviewId).where(sql`ended_at IS NULL`),
+  index("incident_coverage_history_idx").on(table.reviewId, table.startedAt),
+  check("incident_coverage_dates", sql`ended_at >= started_at`),
+]);
+
+export const adminLockdownAlerts = pgTable("admin_lockdown_alerts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  incidentId: uuid("incident_id").notNull().references(() => adminLockdownIncidents.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+  deadline: timestamp("deadline", { withTimezone: true }),
+  ackDueAt: timestamp("ack_due_at", { withTimezone: true }),
+  acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
+  acknowledgedBy: uuid("acknowledged_by").references(() => users.id, { onDelete: "set null" }),
+}, table => [
+  index("admin_lockdown_pending_idx").on(table.ackDueAt, table.id)
+    .where(sql`ack_due_at IS NOT NULL AND acknowledged_at IS NULL`),
+  index("admin_lockdown_alert_time_idx").on(table.occurredAt, table.id),
+  uniqueIndex("admin_lockdown_expiry_idx").on(table.incidentId).where(sql`kind='expired'`),
+]);
 
 // Admin action logs for audit trail
 export const adminActionLogs = pgTable("admin_action_logs", {
@@ -550,10 +807,30 @@ export const adminSessions = pgTable("admin_sessions", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Null until the second sign-in step is done: requireAdmin refuses such a session.
   secondStepAt: timestamp("second_step_at"),
+  device: text("device"),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  lastInteractionAt: timestamp("last_interaction_at", { withTimezone: true }),
 }, (table) => [
   index("admin_sessions_admin_id_idx").on(table.adminId),
   index("admin_sessions_session_token_idx").on(table.sessionToken),
   index("admin_sessions_expires_at_idx").on(table.expiresAt),
+]);
+
+// Alerts survive sign-out. Recognition is scoped to one account and browser.
+export const adminSignInAlerts = pgTable("admin_sign_in_alerts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  adminId: uuid("admin_id").notNull().references(()=>admins.id,{onDelete:"cascade"}),
+  sessionId: uuid("session_id").notNull().unique(),
+  device: text("device"),
+  backup: boolean("backup").notNull(),
+  signedInAt: timestamp("signed_in_at",{withTimezone:true}).notNull().defaultNow(),
+  browserHash: text("browser_hash"),
+  outcome: text("outcome"),
+  reviewedBy: uuid("reviewed_by").references(()=>users.id,{onDelete:"set null"}),
+  reviewedAt: timestamp("reviewed_at",{withTimezone:true}),
+}, table=>[
+  index("admin_sign_in_browser_idx").on(table.adminId,table.browserHash),
+  index("admin_sign_in_review_idx").on(table.outcome,table.signedInAt),
 ]);
 
 // Admin backup codes for the second sign-in step: HMAC-SHA-256 with ADMIN_TWO_STEP_KEY, each usable once.
@@ -1022,6 +1299,13 @@ export const insertModerationActionSchema = createInsertSchema(moderationActions
 });
 
 export const insertAdminSchema = createInsertSchema(admins).omit({
+  permissions: true,
+  permissionRevision: true,
+  suspendedAt: true,
+  accessReviewDueAt: true,
+  accessReviewPausedAt: true,
+  lastPanelActivityAt: true,
+  inactivityProtectedUntil: true,
   id: true,
   createdAt: true,
 });
@@ -1429,7 +1713,45 @@ export type ServerInfo = {
 };
 
 export const ADMIN_ACTIONS = [
+  "view_incident_follow_ups",
+  "view_incident_follow_up_reviews",
+  "view_incident_review_turnaround",
+  "view_incident_weekly_reviews",
+  "create_incident_follow_up",
+  "update_incident_follow_up",
+  "complete_incident_follow_up",
+  "submit_incident_follow_up",
+  "review_incident_follow_up",
+  "acknowledge_lockdown_alert",
+  "view_lockdown_incident",
+  "start_admin_lockdown",
+  "extend_admin_lockdown",
+  "end_admin_lockdown",
+  "view_security_audit",
+  "export_security_audit",
   "view_moderator_accountability",
+  "request_approval",
+  "view_approval",
+  "decide_approval",
+  "change_moderator_access",
+  "review_moderator_access",
+  "request_sensitive_access",
+  "decide_sensitive_access",
+  "grant_temporary_access",
+  "revoke_temporary_access",
+  "manage_moderator_sessions",
+  "review_admin_sign_in",
+  "emergency_hold",
+  "view_staff_alerts",
+  "view_staff_alert",
+  "resolve_staff_alert",
+  "set_staff_thresholds",
+  "set_review_trend_thresholds",
+  "view_review_trend_threshold_history",
+  "view_quality_review",
+  "assess_quality_review",
+  "resolve_quality_review",
+  "execute_correction",
   "claim_report",
   "renew_report",
   "release_report",

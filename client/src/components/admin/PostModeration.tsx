@@ -129,7 +129,8 @@ export default function PostModeration() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex flex-1 items-start gap-3">
                   <StampAvatar seed={post.author.username} size="sm" />
-                  <div className="flex-1 space-y-2.5">
+                  <div className="min-w-0 flex-1 space-y-2.5">
+                    <p className="break-all text-xs text-muted-foreground">Post ID · {post.id}</p>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-display text-[15px] font-medium leading-none text-foreground">
                         {post.author.username}

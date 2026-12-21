@@ -50,6 +50,8 @@ export type DeadlineFilter = typeof deadlineFilters[number];
 export const caseWorkActions = ["claim", "renew", "release", "escalate"] as const;
 export type CaseWorkAction = typeof caseWorkActions[number];
 export type CaseWork = {
+  conflict?: boolean;
+  emergencyEligible?: boolean;
   owner: string | null;
   mine: boolean;
   until: string | null;

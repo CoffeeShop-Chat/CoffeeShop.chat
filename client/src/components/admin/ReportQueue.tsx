@@ -1,3 +1,6 @@
+import {useGrant} from "./AdminPermissions";
+import {EvidencePurpose,EmergencyHold} from "./SafeguardControls";
+import {evidenceRequired} from "@shared/moderationSafeguards";
 import { CaseControls, canDecide, useCaseWork } from "./CaseControls";
 import { ReportGuidance } from "./ReportGuidance";
 import { guidanceKey, needsOverride, type Guidance, type EnforcementAction } from "@shared/enforcement";
@@ -95,6 +98,9 @@ const actionDialogCopy: Record<ActionType, { title: string; description: string;
 export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { reportId?: string; onResolved?: () => void; onWorkChanged?: () => void } = {}) {
   const [reports, setReports] = useState<Report[]>([]);
   const workStale = useCaseWork("user",reports,setReports);
+  const canBan=useGrant("bans");
+  const canInvestigate=useGrant("investigations");
+  const canOpenEvidence=useGrant("evidence");
   const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('pending');
@@ -104,6 +110,7 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
   const [networkUser, setNetworkUser] = useState<{ id: string; username: string } | null>(null);
   const [assessment, setAssessment] = useState<FlagAssessment | ''>('');
   const [adminNotes, setAdminNotes] = useState('');
+  const [purposeId,setPurposeId]=useState<string>();
   const [evidence, setEvidence] = useState<Record<string, EvidenceMessage[]>>({});
   const pilot = selectedReport?.contextType === "pilot";
   const override = needsOverride(selectedReport?.guidance, actionType);
@@ -204,6 +211,7 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
   }
 
   async function loadEvidence(reportId: string) {
+    setPurposeId(undefined);
     if (evidence[reportId]) {
       setEvidence((e) => {
         const rest = { ...e };
@@ -217,9 +225,11 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
       if (res.ok) {
         const data = await res.json();
         setEvidence((e) => ({ ...e, [reportId]: data.evidence }));
-      }
-    } catch (error) {
-      console.error('Error loading evidence:', error);
+      } else if(res.status===403 && (await res.json()).message===evidenceRequired) {
+        setPurposeId(reportId);
+      } else throw new Error();
+    } catch {
+      toast({title:"Evidence unavailable",description:"Refresh the case and check for a personal connection.",variant:"destructive"});
     }
   }
 
@@ -308,14 +318,14 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
                       <StampAvatar seed={report.reporter.username} size="sm" className="!h-4 !w-4 !rounded text-[9px]" />
                       reported by {report.reporter.username} · {formatDate(report.reportTimestamp)}
                     </p>
-                    <button
+                    {canInvestigate && <button
                       type="button"
                       onClick={() => setNetworkUser({ id: report.reportedUserId, username: report.reportedUser.username })}
                       className="inline-flex items-center gap-1 font-mono text-[11px] uppercase tracking-cap text-crema-text underline-offset-2 hover:underline"
                     >
                       <Share2 className="h-3 w-3" aria-hidden="true" />
                       Same network
-                    </button>
+                    </button>}
                     {report.contextType !== "pilot" && <div><RiskTimeline userId={report.reportedUserId} username={report.reportedUser.username} currentCase={report.id}/></div>}
                   </div>
                 </div>
@@ -361,12 +371,12 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
                       <Shield className="w-4 h-4 mr-1" />
                       Restrict 72h
                     </Button>
-                    {report.guidance && <Button size="sm" variant="outline" onClick={() => {
+                    {canBan && report.guidance && <Button size="sm" variant="outline" onClick={() => {
                       setSelectedReport(report);
                       setActionType("suspend_user");
                     }}>Suspend 7 days</Button>}
                     </>}
-                    <Button
+                    {canBan && <Button
                       size="sm"
                       variant="destructive"
                       disabled={isEvasionCase(report) && !report.evasion}
@@ -377,7 +387,7 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
                     >
                       <UserX className="w-4 h-4 mr-1" />
                       Ban User
-                    </Button>
+                    </Button>}
                   </div>
                 )}
               </div>
@@ -385,6 +395,7 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
               {workStale && report.status === "pending" && <p role="status" className="text-sm text-warn-text">Ownership may be out of date. Refresh the case before acting.</p>}
               {report.status === "closed" && <p role="status">This case is no longer pending.</p>}
               {report.status === "pending" && <ReportGuidance report={report}/>}
+              {report.work?.emergencyEligible && <EmergencyHold key={report.id} reportId={report.id} username={report.reportedUser.username}/>}
               <CaseControls kind="user" id={report.id} work={report.work}
                 pilot={report.contextType === "pilot"} refresh={() => {void loadReports(); onWorkChanged?.();}}
                 onChange={work => {
@@ -422,7 +433,7 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
                     {" "}The submission was withheld. Review the evidence before releasing this hold or confirming a permanent ban.
                   </p>
                 )}
-                {report.status === "pending" && canDecide(report.work) && isAgeConcern(report) && (
+                {canOpenEvidence && report.status === "pending" && canDecide(report.work) && isAgeConcern(report) && (
                   <div className="space-y-2 rounded-md border p-3 text-sm">
                     <p className="font-semibold">Age review</p>
                     {report.ageCheck ? <>
@@ -447,11 +458,13 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
                 )}
               </div>
 
-              {!isEvasionCase(report) && (report.contextType === 'conversation' || report.contextType === 'auto' || report.contextType === 'pilot') && (
+              {canOpenEvidence && !report.work?.conflict && !isEvasionCase(report) && (report.contextType === 'conversation' || report.contextType === 'auto' || report.contextType === 'pilot') && (
                 <div className="mt-3">
+                  {purposeId===report.id ? <EvidencePurpose reportId={report.id} onCancel={()=>setPurposeId(undefined)}
+                    onLoaded={messages=>{setEvidence(e=>({...e,[report.id]:messages})); setPurposeId(undefined);}}/> :
                   <Button variant="outline" size="sm" onClick={() => loadEvidence(report.id)}>
                     {evidence[report.id] ? 'Hide' : 'View'} conversation evidence
-                  </Button>
+                  </Button>}
                   {evidence[report.id] && <>
                     <EvidenceTranscript messages={evidence[report.id]}
                       subject={{id:report.reportedUserId,username:report.reportedUser.username}}
