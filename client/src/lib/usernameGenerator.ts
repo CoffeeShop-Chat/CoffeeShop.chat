@@ -1,12 +1,13 @@
-// Give each option an equal-sized range. Retry values in the unused tail.
+// Read bytes in batches and accept only direct indices. Each valid index
+// corresponds to exactly one byte value, including for the 0–99 suffix.
 function pickIndex(count: number): number {
-  const width = Math.floor(2 ** 32 / count);
-  const sample = new Uint32Array(1);
-  let index: number;
-  do {
-    index = Math.floor(crypto.getRandomValues(sample)[0] / width);
-  } while (index >= count);
-  return index;
+  if (count < 1 || count > 256) throw new RangeError("Expected 1–256 choices");
+  const bytes = new Uint8Array(32);
+  for (;;) {
+    for (const value of crypto.getRandomValues(bytes)) {
+      if (value < count) return value;
+    }
+  }
 }
 
 export function generateUsername(): string {
