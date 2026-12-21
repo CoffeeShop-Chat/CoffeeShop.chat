@@ -14,6 +14,7 @@ import { unlessPaused } from "./incident";
 import { sessionCache } from "./sessionCache";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
+import { watchSocket } from "./socketLiveness";
 import { storage, locationVersion, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
@@ -488,6 +489,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   activeWss = wss;
 
   wss.on('connection', async (ws: WebSocket, req) => {
+    // Install before any asynchronous authentication work. A delayed close
+    // from a replaced socket must never evict the new connection.
+    let owner: string | undefined;
+    watchSocket(ws, () => {
+      if (owner && wsConnections.get(owner) === ws) {
+        wsConnections.delete(owner);
+        visits.disconnect(owner);
+      }
+    });
+
     // Hash IP for security logging (WebSocket bypasses Express middleware)
     const hashedIp = hashWebSocketIp(req);
     
@@ -553,6 +564,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
 
     const authenticatedUser = await storage.getUserBySessionToken(sessionToken);
+    if (ws.readyState !== WebSocket.OPEN) return;
     if (!authenticatedUser) {
       console.warn('WebSocket connection rejected: invalid session');
       logSecurityEvent({
@@ -567,6 +579,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     // Security: Check if user is banned
     const { ban, held } = await getSessionAccess(authenticatedUser.id);
+    if (ws.readyState !== WebSocket.OPEN) return;
     if (ban) {
       logSecurityEvent({
         event: SecurityEvent.AUTH_FAILURE,
@@ -583,10 +596,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return;
     }
 
-    // Store authenticated WebSocket connection. Close any prior socket for this
-    // user first — overwriting the map without closing it orphaned the old socket
-    // (and its live message handler) until the 5-min stale sweep, a reconnect-flood
-    // resource-amplification vector. One live socket per user. (audit B3)
+    // One live socket per user. The previous close can arrive asynchronously.
+    owner = authenticatedUser.id;
     const priorWs = wsConnections.get(authenticatedUser.id);
     if (priorWs && priorWs !== ws) {
       try { priorWs.close(1000, 'Replaced by a newer connection'); } catch { /* already closing */ }
@@ -595,6 +606,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     visits.visit(authenticatedUser);
     wsConnections.set(authenticatedUser.id, ws);
     await storage.updateUserLastActive(authenticatedUser.id, authenticatedUser.lastActive);
+    if (ws.readyState !== WebSocket.OPEN || wsConnections.get(owner) !== ws) return;
     ws.send(JSON.stringify({ type: 'authenticated', userId: authenticatedUser.id }));
 
     // Debug logging - development only
@@ -869,49 +881,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid message format' }));
       }
     });
-    
-    ws.on('close', () => {
-      // Remove connection
-      try {
-        for (const [userId, connection] of Array.from(wsConnections.entries())) {
-          if (connection === ws) {
-            visits.disconnect(userId);
-            wsConnections.delete(userId);
-            console.log(`WebSocket disconnected for user ${userId}`);
-            break;
-          }
-        }
-      } catch (error) {
-        console.error('Error removing WebSocket connection:', error);
-      }
-    });
-
-    ws.on('error', (error) => {
-      console.error('WebSocket error:', error);
-      // Remove connection on error
-      try {
-        for (const [userId, connection] of Array.from(wsConnections.entries())) {
-          if (connection === ws) {
-            visits.disconnect(userId);
-            wsConnections.delete(userId);
-            break;
-          }
-        }
-      } catch (err) {
-        console.error('Error cleaning up WebSocket on error:', err);
-      }
-    });
   });
-
-  // Periodic cleanup of stale WebSocket connections (every 5 minutes)
-  setInterval(() => {
-    for (const [userId, ws] of Array.from(wsConnections.entries())) {
-      if (ws.readyState === ws.CLOSED || ws.readyState === ws.CLOSING) {
-        wsConnections.delete(userId);
-        console.log(`Cleaned up stale WebSocket for user ${userId}`);
-      }
-    }
-  }, 5 * 60 * 1000);
 
   // Helper function to send bot messages
   async function sendBotMessage(ws: WebSocket, userId: string, botUser: User, content: string) {
