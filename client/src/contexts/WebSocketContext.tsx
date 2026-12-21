@@ -123,12 +123,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       ws.onopen = () => {
         if (isCleaningUp) return;
 
-        console.log('WebSocket connected (cookie-based auth)');
-        setIsConnected(true);
-        setConnectionStatus('connected');
-        reconnectAttemptRef.current = 0; // Reset reconnect attempts on successful connection
-
-        // Start heartbeat monitoring
+        // Keep HTTP fallback active until the server accepts the session.
         startHeartbeat(ws);
       };
 
@@ -148,7 +143,18 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           }
 
           if (data.type === 'authenticated') {
-            console.log('WebSocket authenticated');
+            if (data.userId !== user.id) return;
+            const recovering = reconnectAttemptRef.current > 0;
+            reconnectAttemptRef.current = 0;
+            setIsConnected(true);
+            setConnectionStatus('connected');
+            // Even a short outage can miss a message between fallback polls.
+            // Refresh active views and mark inactive histories stale.
+            if (recovering) {
+              void queryClient.invalidateQueries({ queryKey: ['/api/messages'] });
+              void queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+              void queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+            }
           } else if (data.type === 'newMessage') {
             console.log('Number of message handlers:', messageHandlersRef.current.size);
 

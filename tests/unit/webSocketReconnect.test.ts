@@ -24,7 +24,8 @@ vi.mock("@/lib/notificationSound", () => ({
   playNotificationSound: () => {},
   showBrowserNotification: () => {},
 }));
-vi.mock("@/lib/queryClient", () => ({ queryClient: { invalidateQueries: () => {} } }));
+const invalidateQueries = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/queryClient", () => ({ queryClient: { invalidateQueries } }));
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -68,6 +69,7 @@ async function mountProvider() {
 }
 
 beforeEach(() => {
+  invalidateQueries.mockClear();
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
   FakeWebSocket.instances = [];
@@ -84,6 +86,23 @@ afterEach(async () => {
 const latest = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
 
 describe("WebSocketProvider reconnection", () => {
+  it("refreshes missed chat data once after reauthentication, never on transport open", async () => {
+    await mountProvider();
+    const auth = (userId: string) => latest().onmessage?.({
+      data: JSON.stringify({ type: "authenticated", userId }),
+    });
+    await act(async () => { latest().serverOpens(); auth("u1"); });
+    expect(invalidateQueries).not.toHaveBeenCalled();
+    await act(async () => { latest().serverDrops(); });
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    await act(async () => { latest().serverOpens(); auth("other"); });
+    expect(invalidateQueries).not.toHaveBeenCalled();
+    await act(async () => { auth("u1"); auth("u1"); });
+    expect(invalidateQueries.mock.calls.map(([filter]) => filter.queryKey)).toEqual([
+      ["/api/messages"], ["/api/conversations"], ["/api/messages/unread/count"],
+    ]);
+  });
+
   it("waits for the backoff delay instead of reconnecting at once", async () => {
     await mountProvider();
     await act(async () => latest().serverOpens());
