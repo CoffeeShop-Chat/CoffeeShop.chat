@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -21,7 +22,7 @@ describe("password reset invalidates existing sessions", () => {
       .post("/api/users/anonymous")
       .send({ username: "reset_user", interests: ["coffee"], ageAttested: true });
     const userId = created.body.user.id as string;
-    const oldToken = created.body.sessionToken as string;
+    const oldToken = sessionFromCookie(created);
 
     // Sanity: the old token works before reset.
     const before = await request(app)

@@ -27,6 +27,7 @@ function TabLoadingFallback() {
 }
 
 export function MainApp() {
+  const [draft, setDraft] = useState('');
   const [activeTab, setActiveTab] = useState<TabType>('local');
   const queryClient = useQueryClient();
   const { onMessage } = useWebSocket();
@@ -97,7 +98,7 @@ export function MainApp() {
 
         <div id="main-content" tabIndex={-1} className="relative outline-none">
           <Suspense fallback={<TabLoadingFallback />}>
-            {activeTab === 'local' && <FeedTab />}
+            {activeTab === 'local' && <FeedTab newPost={draft} setNewPost={setDraft} />}
             {activeTab === 'active' && <ActiveUsersTab />}
             {activeTab === 'chat' && <ChatTab />}
             {activeTab === 'duels' && <DuelsTab />}

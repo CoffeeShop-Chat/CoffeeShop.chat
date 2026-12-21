@@ -359,13 +359,9 @@ export function validateTextLength(text: string, minLength: number, maxLength: n
   return length >= minLength && length <= maxLength;
 }
 
-// CSRF token validation (PostgreSQL-backed, replaces in-memory Map)
-export async function generateCsrfToken(userId: string): Promise<string> {
-  return storage.generateCsrfToken(userId);
-}
-
-export async function validateCsrfToken(userId: string, token: string): Promise<boolean> {
-  return storage.validateCsrfToken(userId, token);
+// Match the credential precedence of authenticateSession and authenticateUser.
+export function sessionCredential(req: Request): string | undefined {
+  return req.cookies?.sessionToken || req.headers.authorization?.replace("Bearer ", "");
 }
 
 // CSRF middleware for state-changing operations
@@ -388,12 +384,14 @@ export async function csrfProtection(req: Request, res: Response, next: NextFunc
   const csrfToken = req.headers['x-csrf-token'] as string;
 
   if (!csrfToken) {
-    return res.status(403).json({ message: 'Invalid CSRF token' });
+    return res.status(403).json({ code: 'CSRF_INVALID', message: 'Invalid CSRF token' });
   }
 
-  const isValid = await validateCsrfToken(authenticatedId, csrfToken);
+  const session = user ? sessionCredential(req) : undefined;
+  const isValid = (!user || !!session) &&
+    await storage.validateCsrfToken(authenticatedId, csrfToken, session);
   if (!isValid) {
-    return res.status(403).json({ message: 'Invalid CSRF token' });
+    return res.status(403).json({ code: 'CSRF_INVALID', message: 'Invalid CSRF token' });
   }
 
   next();

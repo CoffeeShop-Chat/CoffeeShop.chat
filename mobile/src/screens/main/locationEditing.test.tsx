@@ -1,7 +1,7 @@
 import React from 'react';
 import {Alert} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
-import {PaperProvider, Switch, TextInput} from 'react-native-paper';
+import {Appbar, PaperProvider, Switch, TextInput, Text} from 'react-native-paper';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
 import {CreatePostScreen} from './CreatePostScreen';
@@ -66,8 +66,11 @@ describe('buildLocationPatch — the exact PATCH /api/users/me payloads', () => 
   });
 });
 
-describe('CreatePostScreen has no location UI', () => {
-  it('renders no Switch and publishes content only', async () => {
+describe('CreatePostScreen destination', () => {
+  it('shows the confirmed city and submits its version without coordinates', async () => {
+    mockUser = {id: 'u1', username: 'me', city: 'Delhi', country: 'India', locationVersion: 'here'};
+    mockPost.mockResolvedValueOnce({id: 'post'});
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const queryClient = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}, mutations: {retry: false, gcTime: Infinity}}});
     let tree!: renderer.ReactTestRenderer;
     await act(async () => {
@@ -80,6 +83,12 @@ describe('CreatePostScreen has no location UI', () => {
       );
     });
     expect(tree.root.findAllByType(Switch)).toHaveLength(0);
+    expect(tree.root.findAllByType(Text).some(t => t.props.children === 'Posting from Delhi, India')).toBe(true);
+    await act(async () => tree.root.findByType(TextInput).props.onChangeText?.('hello'));
+    await act(async () => { tree.root.findAllByType(Appbar.Action).find(action => action.props.icon === 'check')!.props.onPress?.({} as any); });
+    expect(mockPost).toHaveBeenCalledWith('/api/posts', {content: 'hello', expectedLocationVersion: 'here'});
+    alert.mockRestore();
+    mockUser = {id: 'u1', username: 'me'};
     // Tear down like the sibling screen tests do — the autoFocus TextInput
     // schedules a Paper animation that otherwise fires after Jest teardown
     // ("import a file after the Jest environment has been torn down").

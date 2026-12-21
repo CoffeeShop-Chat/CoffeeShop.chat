@@ -126,6 +126,24 @@ describe("apiRequest — admin and user sessions side by side", () => {
     expect(userRefresh).not.toHaveBeenCalled();
   });
 
+  it("retries once with the returned user token before React has rerendered", async () => {
+    const refresh = vi.fn(async () => "fresh");
+    setCsrfTokenRefresher(refresh);
+    fetchMock.mockResolvedValueOnce(Response.json({ code: "CSRF_INVALID" }, { status: 403 }));
+    await apiRequest("POST", "/api/posts", { content: "draft" });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].headers["X-CSRF-Token"]).toBe("fresh");
+    expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
+  });
+
+  it.each(["CSRF_INVALID", "RESTRICTED"])("never loops or replays a policy denial (%s)", async code => {
+    setCsrfTokenRefresher(async () => "fresh");
+    fetchMock.mockImplementation(async () => Response.json({ code }, { status: 403 }));
+    await expect(apiRequest("POST", "/api/posts", { content: "draft" })).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(code === "CSRF_INVALID" ? 2 : 1);
+  });
+
   it("does not sign the regular user out when an admin request answers 401", async () => {
     fetchMock.mockResolvedValueOnce(fakeRes(401, JSON.stringify({ message: "Invalid or expired admin session" })));
     await expect(apiRequest("PUT", "/api/admin/join-policy", { rule: "code" })).rejects.toThrow();

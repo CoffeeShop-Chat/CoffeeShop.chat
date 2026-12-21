@@ -1,3 +1,4 @@
+import {sessionFromCookie} from "../helpers/auth";
 import { afterAll, beforeEach, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../server/app';
@@ -48,9 +49,9 @@ it('reserves the last place once and protects the previous city on a failed swit
   const r = await Promise.all(['DemoOne','DemoTwo'].map(username =>
     request(app).post(endpoint).send({ ...city, username, ageAttested: true })));
   expect(r.map(v => v.status).sort()).toEqual([200, 429]);
-  const winner = r.find(v => v.status === 200)!.body;
-  const auth = 'sessionToken=' + winner.sessionToken;
-  const csrf = await storage.generateCsrfToken(winner.user.id);
+  const winner = r.find(v => v.status === 200)!;
+  const auth = 'sessionToken=' + sessionFromCookie(winner);
+  const csrf = await storage.generateCsrfToken(winner.body.user.id, sessionFromCookie(winner));
   const patch = (values: object) => request(app).patch('/api/users/me').set('Cookie', auth).set('X-CSRF-Token', csrf).send(values);
   await patch(city).expect(200);
   await patch(second).expect(429);
@@ -79,8 +80,8 @@ it('holds a large immediate GPS jump across both update routes and still offers 
   const { app, save } = await setup();
   await save({...city, limit: 0}).expect(200);
   const first = await request(app).post(endpoint).send({...gps,ageAttested:true}).expect(200);
-  const auth = 'sessionToken=' + first.body.sessionToken;
-  const csrf = await storage.generateCsrfToken(first.body.user.id);
+  const auth = 'sessionToken=' + sessionFromCookie(first);
+  const csrf = await storage.generateCsrfToken(first.body.user.id, sessionFromCookie(first));
   const patch = (values: object) => request(app).patch('/api/users/me').set('Cookie',auth).set('X-CSRF-Token',csrf).send(values);
   const far = {latitude: 48.85, longitude: 2.35};
   const denied = await patch(far).expect(429);

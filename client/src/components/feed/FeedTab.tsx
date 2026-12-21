@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { StampAvatar } from '@/components/ui/StampAvatar';
-import { apiRequest } from '@/lib/queryClient';
+import { ApiError, apiRequest } from '@/lib/queryClient';
 import { useUser } from '@/contexts/UserContext';
 import { useToast } from '@/hooks/use-toast';
 import { UserActionDialog } from '@/components/ui/user-action-dialog';
@@ -12,9 +12,8 @@ import { PostReportDialog } from './PostReportDialog';
 import { FeedList } from './FeedList';
 import type { PostWithAuthor } from '@shared/schema';
 
-export function FeedTab() {
-  const [newPost, setNewPost] = useState('');
-  const { user, authReady, csrfToken } = useUser();
+export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: (value: string) => void }) {
+  const { user, setUser, authReady, csrfToken, locationStatus, setLocationStatus } = useUser();
   // Check for BOTH GPS coordinates AND city/country location
   // Use explicit null/undefined checks to handle valid 0,0 coordinates at equator/prime meridian
   const hasGPS = (user?.latitude !== null && user?.latitude !== undefined &&
@@ -30,24 +29,32 @@ export function FeedTab() {
   const queryClient = useQueryClient();
 
   const wordCount = newPost.trim().split(/\s+/).filter(word => word.length > 0).length;
-  const canPost = newPost.trim().length > 0 && wordCount <= 20 && !!csrfToken;
+  // The draft survives navigation, so its in-flight state has to survive too.
+  const publishKey = ["publish-post", user?.id];
+  const publishing = useIsMutating({ mutationKey: publishKey }) > 0;
+  const canPost = !publishing && newPost.trim().length > 0 && wordCount <= 20 && !!csrfToken &&
+    !!user?.locationVersion && locationStatus === "ready";
 
   // Fetch posts
   const { data: posts = [], isLoading, error: feedError } = useQuery({
-    queryKey: ['/api/posts', feedMode],
-    queryFn: async () => {
+    queryKey: ['/api/posts', feedMode, user?.id, user?.locationVersion],
+    queryFn: async ({ signal }) => {
       const endpoint = feedMode === 'local' ? '/api/posts/local' : '/api/posts/global';
-      const response = await apiRequest('GET', endpoint, undefined);
+      const response = await apiRequest('GET', endpoint, undefined, signal);
       return response.json() as Promise<PostWithAuthor[]>;
     },
-    enabled: authReady && !!user,
+    enabled: authReady && !!user && locationStatus !== "pending",
+    gcTime: 0,
     refetchInterval: 45000, // Every 45 s (was 20 s; load test 2026-12-16)
   });
 
   // Create post mutation
   const createPostMutation = useMutation({
+    mutationKey: publishKey,
     mutationFn: async (content: string) => {
-      const response = await apiRequest('POST', '/api/posts', { content });
+      const response = await apiRequest('POST', '/api/posts', {
+        content, expectedLocationVersion: user?.locationVersion,
+      });
       return response.json();
     },
     onSuccess: () => {
@@ -58,7 +65,19 @@ export function FeedTab() {
         description: "Your note is on the board."
       });
     },
-    onError: (error) => {
+    onError: async (error) => {
+      if (error instanceof ApiError && error.code === "LOCATION_CHANGED") {
+        setLocationStatus("pending");
+        try {
+          const current = await (await apiRequest("GET", "/api/users/me")).json();
+          if (current.id !== user?.id) throw new Error("Account changed");
+          setUser(current);
+          setLocationStatus({ error: "Your location changed. Confirm where to post this draft." });
+        } catch {
+          setLocationStatus({ error: "Could not check your new location. Reconnect and check your profile." });
+        }
+        return;
+      }
       toast({
         title: "Failed to post",
         description: error.message,
@@ -142,18 +161,44 @@ export function FeedTab() {
           <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
             —— {feedMode} · latest ——
           </div>
-          <h2 className="mt-1 font-display text-3xl leading-none">Brewing nearby</h2>
+          <h2 className="mt-1 font-display text-3xl leading-none">
+            {hasCity ? `${user.city} feed` : hasGPS ? "Brewing nearby" : "Global feed"}
+          </h2>
         </div>
         <span className="font-mono text-[11px] text-muted-foreground">
-          {feedMode === 'local' ? '50 km' : 'global'}
+          {hasCity ? 'city only' : hasGPS ? '50 km' : 'global'}
         </span>
       </div>
 
       {/* Composer */}
       <div className="rounded-xl border border-border bg-card p-3.5 shadow-paper-1">
+        <div className="mb-3 flex items-center justify-between gap-2 text-sm font-medium">
+          <span data-testid="post-location">
+            {locationStatus === "pending" ? "Checking location…" : hasCity
+              ? `Posting from ${user.city}, ${user.country}` : hasGPS ? "Posting nearby · GPS" : "Posting globally"}
+          </span>
+          <a href="#profile" className="text-primary underline">Change</a>
+        </div>
+        {user.newAccountPostLimit != null && (
+          <p className="mb-2 text-sm text-muted-foreground">
+            New accounts can publish {user.newAccountPostLimit} posts every 15 minutes.
+          </p>
+        )}
+        {typeof locationStatus === "object" && (
+          <div className="mb-3 space-y-2 rounded-lg bg-muted p-3 text-sm" role="alert">
+            <p>{locationStatus.error}</p>
+            <Button size="sm" variant="outline" onClick={() => setLocationStatus("ready")}>
+              {hasCity ? `Keep ${user.city}` : hasGPS ? "Keep GPS" : "Keep global feed"}
+            </Button>
+          </div>
+        )}
+        {createPostMutation.error instanceof ApiError && createPostMutation.error.status === 429 && (
+          <p role="alert" className="mb-2 text-sm text-destructive">{createPostMutation.error.message.replace(/^429: /, "")}</p>
+        )}
         <div className="flex items-start gap-2.5">
           <StampAvatar seed={user.username} size="sm" />
           <Textarea
+            disabled={publishing}
             value={newPost}
             onChange={(e) => setNewPost(e.target.value)}
             placeholder="Share a thought — twenty words, max."
@@ -172,6 +217,7 @@ export function FeedTab() {
             <Button
               variant="ghost"
               size="sm"
+              disabled={publishing}
               onClick={() => setNewPost('')}
               className="h-auto rounded-stamp px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground hover:text-foreground"
               data-testid="button-cancel-post"
@@ -196,7 +242,7 @@ export function FeedTab() {
         <p role="status" className="rounded-xl border p-4 text-sm">{feedError.message}</p>
       ) : <FeedList
         posts={posts}
-        isLoading={isLoading}
+        isLoading={isLoading || locationStatus === "pending"}
         feedMode={feedMode}
         currentUser={user}
         deletePostMutation={deletePostMutation}

@@ -1,11 +1,18 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public code?: string) {
+    super(`${status}: ${message}`);
+  }
+}
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
     
     // Parse error message if JSON
     let errorMessage = text;
+    let code: string | undefined;
     try {
       const parsed = JSON.parse(text);
       if (res.status === 403 && parsed.reviewSession === true && typeof window !== 'undefined') {
@@ -17,6 +24,7 @@ async function throwIfResNotOk(res: Response) {
       if (res.status === 403 && parsed.code === 'SAFETY_REVIEW' && !res.url?.includes('/api/auth/') && typeof window !== 'undefined') {
         window.dispatchEvent(new Event("account-safety-review"));
       }
+      code = parsed.code;
       if (parsed.message) {
         errorMessage = parsed.message;
       }
@@ -26,14 +34,14 @@ async function throwIfResNotOk(res: Response) {
     
     // Handle specific error cases
     if (res.status === 403 && errorMessage.includes('CSRF')) {
-      throw new Error('Failed to post: Your session may have expired. Please refresh the page and try again.');
+      throw new Error('Could not verify this request. Refresh the page and try again.');
     }
     
     if (res.status === 401) {
       throw new Error('Session expired. Please log in again.');
     }
     
-    throw new Error(`${res.status}: ${errorMessage}`);
+    throw new ApiError(res.status, errorMessage, code);
   }
 }
 
@@ -61,7 +69,7 @@ export function setSessionExpiredHandler(handler: () => void) {
   onSessionExpired = handler;
 }
 
-export function setCsrfTokenRefresher(refresher: () => Promise<void>) {
+export function setCsrfTokenRefresher(refresher: () => Promise<unknown>) {
   userCsrf.refresh = refresher;
 }
 
@@ -94,6 +102,7 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const headers: Record<string, string> = {};
 
@@ -127,8 +136,8 @@ export async function apiRequest(
     // If no token available, try to refresh it first
     if (!csrfToken && csrf.refresh) {
       console.log('No CSRF token available, attempting to refresh...');
-      await csrf.refresh();
-      csrfToken = csrf.get?.();
+      const fresh = await csrf.refresh();
+      csrfToken = typeof fresh === "string" ? fresh : csrf.get?.();
     }
     
     // If still no token, wait for it (with timeout)
@@ -144,12 +153,25 @@ export async function apiRequest(
     }
   }
 
-  const res = await fetch(url, {
+  const send = (requestHeaders: Record<string, string>) => fetch(url, {
     method,
-    headers,
+    headers: requestHeaders,
+    signal,
     body: data ? JSON.stringify(data) : undefined,
-    credentials: "include", // Send httpOnly cookies automatically
+    credentials: "include",
   });
+  let res = await send(headers);
+  // This code is emitted only before the handler runs. Never replay an
+  // ambiguous network failure or a refusal from a moderation policy.
+  if (requiresCsrf && !adminRequest && res.status === 403 && userCsrf.refresh) {
+    const error = await res.clone().json().catch(() => null);
+    if (error?.code === "CSRF_INVALID") {
+      const token = await userCsrf.refresh();
+      if (typeof token === "string" && token) {
+        res = await send({ ...headers, "X-CSRF-Token": token });
+      }
+    }
+  }
 
   // Detect session expiration and trigger handler. The handler signs the regular
   // user out, so an expired ADMIN session must not trigger it: that would end the

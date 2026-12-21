@@ -178,7 +178,7 @@ describe("single conversation", () => {
     const a = await createAuthedUser();
     const b = await createAuthedUser();
     await msg(a.id, me.id, 1);
-    const csrf = await storage.generateCsrfToken(me.id);
+    const csrf = await storage.generateCsrfToken(me.id, me.sessionToken);
     const withA = await request(app).post("/api/conversations")
       .set("Cookie", cookie(me)).set("X-CSRF-Token", csrf).send({ recipientId: a.id });
     const withB = await request(app).post("/api/conversations")

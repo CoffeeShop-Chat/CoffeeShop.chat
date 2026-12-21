@@ -1,4 +1,5 @@
 import { safeDbError } from "./logger";
+import { rankFaqs } from "./supportSearch";
 import {
   users,
   beanTransactions,
@@ -133,7 +134,7 @@ import { sessionCache } from './sessionCache';
 /** A single conversation returns at most this many of its latest messages. */
 export const CONVERSATION_HISTORY_LIMIT = 500;
 import { type SQL, eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt, gte, isNull, isNotNull, ilike, count, getTableColumns } from 'drizzle-orm';
-import { randomUUID, randomBytes, timingSafeEqual } from "crypto";
+import { randomUUID, randomBytes, timingSafeEqual, createHash, createHmac } from "crypto";
 import { hashQuestion } from './triviaDeduplication';
 import { hasProAccess } from './entitlements';
 import { snapCoord, discoveryBoundingBox, DISCOVERY_CANDIDATE_CAP } from './locationPrivacy';
@@ -208,6 +209,7 @@ export interface IStorage {
   
   // Post methods
   createPost(post: InsertPost): Promise<Post>;
+  publishPost(userId: string, content: string, expected: unknown): Promise<Post | null>;
   getLocalPosts(lat?: number, lng?: number, radiusKm?: number, limit?: number, country?: string, city?: string): Promise<FeedPost[]>;
   getGlobalPosts(limit?: number, onlyPostsWithoutLocation?: boolean): Promise<FeedPost[]>;
   deletePost(postId: string, userId: string): Promise<boolean>;
@@ -271,12 +273,13 @@ export interface IStorage {
   purgeExpiredReportEvidence(olderThanDays?: number): Promise<number>;
 
   // CSRF token methods (replaces in-memory storage)
-  generateCsrfToken(userId: string): Promise<string>;
-  validateCsrfToken(userId: string, token: string): Promise<boolean>;
+  generateCsrfToken(userId: string, session?: string): Promise<string>;
+  validateCsrfToken(userId: string, token: string, session?: string): Promise<boolean>;
   cleanupExpiredCsrfTokens(): Promise<void>;
   
   // Rate limiting methods (replaces in-memory storage)
   checkRateLimit(key: string, limit: number, windowMs: number): Promise<boolean>;
+  consumeLimit(key: string, limit: number, windowMs: number): Promise<Date | null>;
   cleanupExpiredRateLimits(): Promise<void>;
 
   // Admin methods
@@ -443,6 +446,19 @@ function mergeReportDetails(open: UserReport | PostReport, reasons: string[], no
     reasons: combined.length > 40 ? [...combined.slice(0, 10), ...combined.slice(-30)] : combined,
     customReason: (notes.length > 8 ? [notes[0], ...notes.slice(-7)] : notes).join("\n\n") || null,
   };
+}
+
+// A private, account-specific cache key. No coordinates go in URLs or query keys.
+export function locationVersion(user: Pick<User, "id" | "country" | "city" | "latitude" | "longitude">) {
+  return createHash("sha256").update(JSON.stringify([
+    user.id, user.country, user.city, user.latitude, user.longitude,
+  ])).digest("hex");
+}
+
+// The DB holds only a server-side key. The browser receives a different
+// authenticator for each session. Staff have a separate token namespace.
+export function sessionCsrf(key: string, session?: string) {
+  return createHmac("sha256", key).update(session === undefined ? "admin" : "user:" + session).digest("hex");
 }
 
 export class DatabaseStorage implements IStorage {
@@ -925,6 +941,20 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Post methods
+  // Read and stamp the same row under a lock. An intervening profile edit
+  // cannot move this post between the comparison and the insert.
+  async publishPost(userId: string, content: string, expected: unknown) {
+    return db.transaction(async tx => {
+      const [current] = await tx.select().from(users).where(eq(users.id, userId)).for("share");
+      if (!current || (expected !== undefined && expected !== locationVersion(current))) return null;
+      const { country, city, latitude, longitude } = current;
+      const [post] = await tx.insert(posts).values({
+        id: randomUUID(), userId, content, country, city, latitude, longitude, createdAt: new Date(),
+      }).returning();
+      return post;
+    });
+  }
+
   async createPost(postData: InsertPost): Promise<Post> {
     const [post] = await db
       .insert(posts)
@@ -946,7 +976,7 @@ export class DatabaseStorage implements IStorage {
     return post || null;
   }
 
-  // Keep the four location shapes distinct so a city-only feed still
+  // Keep the location modes distinct so a city-only feed still
   // works without PostGIS. Build the projection once per shape instead of
   // rebuilding its large set of author fields on every poll.
   private readonly cityFilter = and(eq(posts.country, sql.placeholder("country")), eq(posts.city, sql.placeholder("city")));
@@ -958,9 +988,7 @@ export class DatabaseStorage implements IStorage {
     all: this.feedPage().prepare("feed_all"),
     city: this.feedPage(this.cityFilter).prepare("feed_city"),
     recentGps: this.feedPage(this.gpsFilter, true).prepare("feed_recent_gps"),
-    recentLocal: this.feedPage(or(this.cityFilter, this.gpsFilter), true).prepare("feed_recent_local"),
     gps: this.feedPage(this.gpsFilter).prepare("feed_gps"),
-    local: this.feedPage(or(this.cityFilter, this.gpsFilter)).prepare("feed_local"),
     global: this.feedPage(and(isNull(posts.latitude), isNull(posts.longitude),
       isNull(posts.city), isNull(posts.country))).prepare("feed_global"),
   };
@@ -968,16 +996,17 @@ export class DatabaseStorage implements IStorage {
   async getLocalPosts(lat?: number, lng?: number, radiusKm: number = 50, limit = 100, country?: string, city?: string): Promise<FeedPost[]> {
     const byCity = country && city;
     const params = { limit, city, country, lat, lng, meters: radiusKm * 1000 };
+    if (byCity) return this.feeds.city.execute(params);
     if (lat !== undefined && lng !== undefined) {
       try {
         // In dense cities a spatial index can return thousands of hits to sort.
         // Try the newest posts in feed order first. A full page is exact because
         // every post outside this window sorts after it. A short page proves
         // nothing about older matches, so repeat the original unrestricted query.
-        const recent = await (byCity ? this.feeds.recentLocal : this.feeds.recentGps)
+        const recent = await this.feeds.recentGps
           .execute({ ...params, windowSize: Math.min(800, limit * 8) });
         if (recent.length === limit) return recent;
-        return await (byCity ? this.feeds.local : this.feeds.gps).execute(params);
+        return await this.feeds.gps.execute(params);
       } catch (error) {
         // Do not retry pool or statement timeouts with a fallback query.
         const cause = (error as { cause?: { code?: string } }).cause ?? error;
@@ -985,7 +1014,7 @@ export class DatabaseStorage implements IStorage {
         console.error('PostGIS unavailable, falling back to the non-GPS feed');
       }
     }
-    return (byCity ? this.feeds.city : this.feeds.all).execute(params);
+    return this.feeds.all.execute(params);
   }
 
   async getGlobalPosts(limit = 100, onlyPostsWithoutLocation = false): Promise<FeedPost[]> {
@@ -1583,58 +1612,30 @@ export class DatabaseStorage implements IStorage {
 
   // CSRF token methods (PostgreSQL-backed, replaces in-memory storage)
   // ATOMIC: Uses INSERT ... ON CONFLICT DO UPDATE to prevent race conditions
-  async generateCsrfToken(userId: string): Promise<string> {
-    // Generate cryptographically secure random token
-    const token = randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-    
-    // Atomic upsert: Replace existing token or create new one in single query
-    // This prevents race conditions where concurrent requests could create duplicates
-    await db
-      .insert(csrfTokens)
-      .values({
-        id: randomUUID(),
-        userId,
-        token,
-        expiresAt
-      })
+  async generateCsrfToken(userId: string, session?: string): Promise<string> {
+    // v2 distinguishes private keys from pre-migration tokens exposed to JS.
+    // Reuse an unexpired key atomically even on simultaneous initial page loads.
+    const token = "v2:" + randomBytes(30).toString("hex");
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    const keep = sql`${csrfTokens.token} LIKE 'v2:%' AND ${csrfTokens.expiresAt} > (now() AT TIME ZONE 'UTC')`;
+    const [row] = await db.insert(csrfTokens).values({ userId, token, expiresAt })
       .onConflictDoUpdate({
         target: csrfTokens.userId,
         set: {
-          token,
-          expiresAt,
-          createdAt: new Date()
-        }
-      });
-    
-    return token;
+          token: sql`CASE WHEN ${keep} THEN ${csrfTokens.token} ELSE excluded.token END`,
+          expiresAt: sql`CASE WHEN ${keep} THEN ${csrfTokens.expiresAt} ELSE excluded.expires_at END`,
+        },
+      }).returning({ key: csrfTokens.token });
+    return sessionCsrf(row.key, session);
   }
 
-  async validateCsrfToken(userId: string, token: string): Promise<boolean> {
-    // Fetch token by userId only (not by token value to prevent timing attacks)
-    const [stored] = await db
-      .select()
-      .from(csrfTokens)
-      .where(and(
-        eq(csrfTokens.userId, userId),
-        gt(csrfTokens.expiresAt, new Date())
-      ));
-    
-    if (!stored) {
-      return false;
-    }
-    
-    // Use constant-time comparison to prevent timing attacks
-    // This prevents attackers from guessing tokens character-by-character
-    try {
-      return timingSafeEqual(
-        Buffer.from(stored.token),
-        Buffer.from(token)
-      );
-    } catch {
-      // Lengths don't match (timingSafeEqual throws if buffers have different lengths)
-      return false;
-    }
+  async validateCsrfToken(userId: string, token: string, session?: string): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/.test(token)) return false;
+    const [row] = await db.select().from(csrfTokens).where(and(
+      eq(csrfTokens.userId, userId), gt(csrfTokens.expiresAt, new Date())
+    ));
+    if (!row?.token.startsWith("v2:")) return false;
+    return timingSafeEqual(Buffer.from(sessionCsrf(row.token, session)), Buffer.from(token));
   }
 
   async cleanupExpiredCsrfTokens(): Promise<void> {
@@ -1644,6 +1645,11 @@ export class DatabaseStorage implements IStorage {
   // Rate limiting methods (PostgreSQL-backed, replaces in-memory storage)
   // ATOMIC: Uses INSERT ... ON CONFLICT DO UPDATE to prevent race conditions
   async checkRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+    return (await this.consumeLimit(key, limit, windowMs)) === null;
+  }
+
+  // null = allowed. Return the existing window end on refusal, even on repeated attempts.
+  async consumeLimit(key: string, limit: number, windowMs: number): Promise<Date | null> {
     const now = new Date();
     const resetAt = new Date(now.getTime() + windowMs);
     
@@ -1685,7 +1691,7 @@ export class DatabaseStorage implements IStorage {
       .returning();
     
     // Check limit AFTER atomic update
-    return result.count <= limit;
+    return result.count <= limit ? null : result.resetAt;
   }
 
   async cleanupExpiredRateLimits(): Promise<void> {
@@ -2900,37 +2906,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async searchFaqs(query: string): Promise<SupportFaqEntry[]> {
-    // Match whole words. A one-letter word like "I" used to score
-    // every keyword containing that letter, even in unrelated answers.
-    const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const stopWords = new Set(['a', 'an', 'can', 'do', 'how', 'i', 'is', 'my', 'the', 'to']);
-    const terms = new Set(words(query).filter(word => !stopWords.has(word)));
-    if (!terms.size) return [];
-    const matches = (text: string) => {
-      const tokens = new Set(words(text));
-      let count = 0;
-      for (const term of terms) if (tokens.has(term)) count++;
-      return count;
-    };
-
-    // Get all active FAQs
-    const allFaqs = await db
-      .select()
-      .from(supportFaqEntries)
-      .where(eq(supportFaqEntries.isActive, true));
-
-    // Score and filter FAQs based on keyword matches
-    const scoredFaqs = allFaqs
-      .map(faq => {
-        const score = 10 * matches(faq.keywords.join(' ')) +
-          5 * matches(faq.question) + 2 * matches(faq.answer);
-        return { ...faq, score };
-      })
-      .filter(faq => faq.score > 0)
-      .sort((a, b) => b.score - a.score);
-
-    // Return top matches without score
-    return scoredFaqs.map(({ score, ...faq }) => faq);
+    const faqs = await db.select().from(supportFaqEntries).where(eq(supportFaqEntries.isActive, true));
+    return rankFaqs(query, faqs);
   }
 
   async createFaqEntry(data: InsertSupportFaqEntry): Promise<SupportFaqEntry> {

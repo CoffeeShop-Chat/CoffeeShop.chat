@@ -17,13 +17,13 @@ beforeEach(async () => { await resetDb(); });
 
 async function setLocation(u: TestUser, latitude: number, longitude: number) {
   return request(app).post("/api/users/location")
-    .set("Cookie", cookie(u)).set("X-CSRF-Token", await storage.generateCsrfToken(u.id))
+    .set("Cookie", cookie(u)).set("X-CSRF-Token", await storage.generateCsrfToken(u.id, u.sessionToken))
     .send({ latitude, longitude });
 }
 
 async function patchLocation(u: TestUser, body: object) {
   return request(app).patch("/api/users/me")
-    .set("Cookie", cookie(u)).set("X-CSRF-Token", await storage.generateCsrfToken(u.id))
+    .set("Cookie", cookie(u)).set("X-CSRF-Token", await storage.generateCsrfToken(u.id, u.sessionToken))
     .send(body);
 }
 
@@ -35,7 +35,12 @@ describe("location change limit", () => {
     }
     const res = await setLocation(u, 20, 20);
     expect(res.status).toBe(429);
-    expect(res.body.message).toMatch(/changed your location/i);
+    expect(res.body.message).toMatch(/location/i);
+    expect(res.body.code).toBe("LOCATION_LIMIT");
+    expect(+res.headers["retry-after"]).toBeGreaterThan(3500);
+    const refused = await patchLocation(u, { country: "India", city: "Delhi" });
+    expect(refused.body.resetAt).toBe(res.body.resetAt);
+    expect((await storage.getUser(u.id))?.latitude).toBe(19);
   });
 
   it("does not count sending the same place again", async () => {
@@ -52,7 +57,7 @@ describe("location change limit", () => {
     // Keep each step below the separate sudden-jump threshold.
     const res = await patchLocation(u, { latitude: 20, longitude: 20 });
     expect(res.status).toBe(429);
-    expect(res.body.message).toMatch(/changed your location/i);
+    expect(res.body.message).toMatch(/change your location/i);
   });
 
   it("does not limit profile edits that leave the location alone", async () => {

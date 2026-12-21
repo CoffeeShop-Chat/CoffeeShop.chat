@@ -128,7 +128,7 @@ Active connections are held in a module-level `Map<string, WebSocket>` keyed by 
 GeoWhisper uses **httpOnly cookie sessions** — there is no JWT or `Authorization` header.
 
 ### Anonymous Users
-On `POST /api/users/anonymous`, the server inserts a row in `users`, then inserts a row in `anonymous_sessions` (UUID token, `expiresAt`). The token is set as a `sessionToken` cookie and is also sent back in the JSON response for the mobile app.
+On `POST /api/users/anonymous`, the server inserts a row in `users`, then inserts a row in `anonymous_sessions` (UUID token, `expiresAt`). Web and mobile clients both receive the session through the HttpOnly `sessionToken` cookie.
 
 ### Registered Users (Email)
 `POST /api/login` validates credentials against `userCredentials.passwordHash` (bcrypt). On success the same custom `sessionToken` scheme is used — a row is issued in `anonymous_sessions` and set as an httpOnly `sessionToken` cookie (not express-session; there is no `connect.sid` cookie or `sessions` table). A successful password reset invalidates the user's existing sessions.

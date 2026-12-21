@@ -251,7 +251,7 @@ it("preserves the original moderator after a replacement ban and leaves unverifi
   await request(app)
     .post("/api/ban-appeal")
     .set("Cookie", cookie(subject))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(subject.id))
+    .set("X-CSRF-Token", await storage.generateCsrfToken(subject.id, subject.sessionToken))
     .send({ version: body.ban.version, statement: "private statement" })
     .expect(201);
   const [appeal] = await db.select().from(banAppeals);

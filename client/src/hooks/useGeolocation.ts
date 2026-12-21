@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 interface LocationState {
   latitude: number | null;
@@ -29,44 +29,48 @@ export function useGeolocation() {
 
     setLocation(prev => ({ ...prev, loading: true, error: null }));
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setLocation({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          error: null,
-          loading: false,
-          permission: 'granted'
-        });
-      },
-      (error) => {
-        let errorMessage = 'Failed to get location';
-        
-        switch (error.code) {
-          case error.PERMISSION_DENIED:
-            errorMessage = 'Location access denied by user';
-            break;
-          case error.POSITION_UNAVAILABLE:
-            errorMessage = 'Location information unavailable';
-            break;
-          case error.TIMEOUT:
-            errorMessage = 'Location request timed out';
-            break;
+    return new Promise<Pick<GeolocationCoordinates, "latitude" | "longitude"> | undefined>(resolve => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude });
+          setLocation({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            error: null,
+            loading: false,
+            permission: 'granted'
+          });
+        },
+        (error) => {
+          resolve(undefined);
+          let errorMessage = 'Failed to get location';
+
+          switch (error.code) {
+            case error.PERMISSION_DENIED:
+              errorMessage = 'Location access denied by user';
+              break;
+            case error.POSITION_UNAVAILABLE:
+              errorMessage = 'Location information unavailable';
+              break;
+            case error.TIMEOUT:
+              errorMessage = 'Location request timed out';
+              break;
+          }
+
+          setLocation(prev => ({
+            ...prev,
+            error: errorMessage,
+            loading: false,
+            permission: 'denied'
+          }));
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 300000 // 5 minutes
         }
-        
-        setLocation(prev => ({
-          ...prev,
-          error: errorMessage,
-          loading: false,
-          permission: 'denied'
-        }));
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 300000 // 5 minutes
-      }
-    );
+      );
+    });
   };
 
   const clearLocation = () => {

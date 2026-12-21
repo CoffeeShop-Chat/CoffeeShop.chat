@@ -1,3 +1,4 @@
+import {sessionFromCookie} from "../helpers/auth";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -53,7 +54,7 @@ async function signup(username: string, cookies = "", profile?: string) {
     ?.split(";")[0];
   return {
     id: result.body.user.id as string,
-    sessionToken: result.body.sessionToken as string,
+    sessionToken: sessionFromCookie(result),
     username,
     budget,
     text: result.text,
@@ -117,7 +118,7 @@ it("limits a valid banned session, allows replies, and releases only its own res
     request(app)
       .post("/api/messages")
       .set("Cookie", cookie(from))
-      .set("X-CSRF-Token", await storage.generateCsrfToken(from.id))
+      .set("X-CSRF-Token", await storage.generateCsrfToken(from.id, from.sessionToken))
       .send({ receiverId: to.id, content: "Hello" });
   expect((await send(next, peer)).status).toBe(403);
   expect((await send(peer, next)).status).toBe(200);

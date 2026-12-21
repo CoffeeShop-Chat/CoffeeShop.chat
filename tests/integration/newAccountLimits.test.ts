@@ -29,13 +29,13 @@ async function makeOld(u: TestUser) {
 
 async function dm(sender: TestUser, receiverId: string, content = "hello") {
   return request(app).post("/api/messages")
-    .set("Cookie", cookie(sender)).set("X-CSRF-Token", await storage.generateCsrfToken(sender.id))
+    .set("Cookie", cookie(sender)).set("X-CSRF-Token", await storage.generateCsrfToken(sender.id, sender.sessionToken))
     .send({ receiverId, content });
 }
 
 async function post(u: TestUser, content: string) {
   return request(app).post("/api/posts")
-    .set("Cookie", cookie(u)).set("X-CSRF-Token", await storage.generateCsrfToken(u.id))
+    .set("Cookie", cookie(u)).set("X-CSRF-Token", await storage.generateCsrfToken(u.id, u.sessionToken))
     .send({ content });
 }
 
@@ -111,7 +111,7 @@ describe("links while new", () => {
     const author = await createAuthedUser();
     const existing = await storage.createPost({ userId: author.id, content: "a post" } as any);
     const c = await request(app).post(`/api/posts/${existing.id}/comments`)
-      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id))
+      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken))
       .send({ content: "see www.example.org" });
     expect(c.status).toBe(400);
   });
@@ -119,11 +119,11 @@ describe("links while new", () => {
   it("refuses a link in the bio, on both profile routes", async () => {
     const a = await createAuthedUser();
     const patch = await request(app).patch("/api/users/me")
-      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id))
+      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken))
       .send({ bio: "dm me on t.me/someone" });
     expect(patch.status).toBe(400);
     const put = await request(app).put("/api/users/profile")
-      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id))
+      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken))
       .send({ bio: "dm me on t.me/someone" });
     expect(put.status).toBe(400);
   });
@@ -145,7 +145,11 @@ describe("post cap while new", () => {
   it("allows 3 posts in 15 minutes and refuses the 4th", async () => {
     const a = await createAuthedUser();
     for (let i = 0; i < 3; i++) expect((await post(a, `post ${i}`)).status).toBe(200);
-    expect((await post(a, "post 4")).status).toBe(429);
+    const refusal = await post(a, "post 4");
+    expect(refusal.status).toBe(429);
+    expect(refusal.body.code).toBe("NEW_POST_LIMIT");
+    expect(refusal.body.message).toMatch(/3 times every 15 minutes/);
+    expect(+refusal.headers["retry-after"]).toBeGreaterThan(0);
   });
 
   it("keeps the normal cap for older accounts", async () => {

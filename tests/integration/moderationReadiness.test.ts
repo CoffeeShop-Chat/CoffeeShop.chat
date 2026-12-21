@@ -5,7 +5,7 @@ import request from "supertest";
 import { sql } from "drizzle-orm";
 import { anonymousSessions, csrfTokens, users } from "@shared/schema";
 import { createApp } from "../../server/app";
-import { storage } from "../../server/storage";
+import { sessionCsrf, storage } from "../../server/storage";
 import { alertUrgent } from "../../server/moderationAlerts";
 import { getPauses, setPause } from "../../server/incident";
 import { moderationCounts } from "../../server/moderationQueue";
@@ -33,7 +33,7 @@ afterAll(async () => {
 // CSRF, the actual application limiters and database-backed moderation rules.
 async function accounts(size: number) {
   const people = Array.from({length:size}, () => ({
-    id:randomUUID(), sessionToken:randomUUID(), token:randomUUID(),
+    id:randomUUID(), sessionToken:randomUUID(), key:"v2:"+randomUUID(),
   }));
   const expiresAt = new Date(Date.now()+3600_000);
   const createdAt = new Date(Date.now()-7*86_400_000);
@@ -41,7 +41,7 @@ async function accounts(size: number) {
     const chunk = people.slice(i,i+200);
     await db.insert(users).values(chunk.map(({id}) => ({id,username:"qa-"+id,createdAt})));
     await db.insert(anonymousSessions).values(chunk.map(({id,sessionToken}) => ({userId:id,sessionToken,expiresAt})));
-    await db.insert(csrfTokens).values(chunk.map(({id,token}) => ({userId:id,token,expiresAt})));
+    await db.insert(csrfTokens).values(chunk.map(({id,key}) => ({userId:id,token:key,expiresAt})));
   }
   return people;
 }
@@ -49,7 +49,7 @@ async function accounts(size: number) {
 type Person = Awaited<ReturnType<typeof accounts>>[number];
 function post(a: Person, path: string, body: object) {
   return request(ctx.server).post(path).set("Cookie","sessionToken="+a.sessionToken)
-    .set("X-CSRF-Token",a.token).send(body);
+    .set("X-CSRF-Token",sessionCsrf(a.key, a.sessionToken)).send(body);
 }
 
 async function traffic(n: number, hit: (i: number) => PromiseLike<{status:number}>) {

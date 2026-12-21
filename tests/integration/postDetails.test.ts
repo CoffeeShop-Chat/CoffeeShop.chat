@@ -172,7 +172,7 @@ describe("POST /api/posts never echoes back raw coordinates", () => {
     await db.update(users)
       .set({ latitude: 51.50741234, longitude: -0.12781234 })
       .where(eq(users.id, me.id));
-    csrf = await storage.generateCsrfToken(me.id);
+    csrf = await storage.generateCsrfToken(me.id, me.sessionToken);
   });
 
   it("strips the post's own latitude/longitude and sanitizes the author", async () => {

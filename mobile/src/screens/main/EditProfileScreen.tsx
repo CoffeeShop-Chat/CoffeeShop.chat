@@ -30,12 +30,7 @@ import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 
 /**
- * The exact payload PATCH /api/users/me expects per selector state. The 'city'
- * payload must OMIT the latitude/longitude keys (absent, not null): the
- * handler's coord branches run after its city branch, so explicit nulls would
- * clobber the server-filled spoofed city coordinates.
- * Returns null when the selection hasn't changed (don't rewrite identical
- * values on every unrelated profile edit).
+ * City mode sends only the selected place. The server supplies coordinates.
  */
 export function buildLocationPatch(
   loc: LocationData,
@@ -88,7 +83,7 @@ export function EditProfileScreen() {
     if (user?.city) {
       return {type: 'city', city: user.city, country: user.country ?? undefined};
     }
-    if (user?.latitude && user?.longitude) {
+    if (user?.latitude != null && user?.longitude != null) {
       return {type: 'gps', latitude: user.latitude, longitude: user.longitude};
     }
     // A global user is a valid state, not a missing one — this is what

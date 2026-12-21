@@ -1329,6 +1329,8 @@ export const CITY_COORDINATES: Record<string, { latitude: number; longitude: num
 
 // Extended types for API responses
 export type UserWithInterests = User & {
+  locationVersion?: string;
+  newAccountPostLimit?: number;
   interests: string[];
   distance?: number;
   matchPercentage?: number;
@@ -1337,6 +1339,7 @@ export type UserWithInterests = User & {
 };
 
 export type PostWithAuthor = Post & {
+  likedByMe?: boolean;
   author: Omit<User, "ageAttestedAt" | "joinedVia" | "signupIpHash">;
   distance?: number;
 };

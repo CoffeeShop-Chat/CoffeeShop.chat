@@ -98,7 +98,7 @@ it("wakes on an HTTP report after startup and does not resend on the next sweep"
   const { app } = await createApp();
   const reporter = await createAuthedUser();
   const target = await createAuthedUser();
-  const token = await storage.generateCsrfToken(reporter.id);
+  const token = await storage.generateCsrfToken(reporter.id, reporter.sessionToken);
   const accepted = async () => (await db.select().from(moderationDeliveries))
     .filter(row => row.key.startsWith("urgent/") && row.sentAt);
   const stop = startModerationAlerts();

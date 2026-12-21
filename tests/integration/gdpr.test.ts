@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -27,7 +28,7 @@ async function newUser(username: string) {
   const res = await request(app)
     .post("/api/users/anonymous")
     .send({ username, interests: ["Music"], ageAttested: true });
-  return { id: res.body.user.id as string, token: res.body.sessionToken as string };
+  return { id: res.body.user.id as string, token: sessionFromCookie(res) };
 }
 
 async function csrfFor(token: string) {

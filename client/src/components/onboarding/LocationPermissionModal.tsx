@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { MapPin, Globe, Loader2 } from 'lucide-react';
 import { useGeolocation } from '@/hooks/useGeolocation';
-import { useToast } from '@/hooks/use-toast';
 
 interface LocationPermissionModalProps {
   onLocationGranted: (location: { latitude: number; longitude: number }) => void;
@@ -11,22 +10,14 @@ interface LocationPermissionModalProps {
 }
 
 export function LocationPermissionModal({ onLocationGranted, onGlobalMode }: LocationPermissionModalProps) {
-  const { requestLocation, hasLocation, latitude, longitude, loading, error } = useGeolocation();
-  const { toast } = useToast();
+  const { requestLocation, loading, error } = useGeolocation();
   const [requesting, setRequesting] = useState(false);
 
   const handleEnableLocation = async () => {
     setRequesting(true);
-    await requestLocation();
-    
-    if (hasLocation && latitude && longitude) {
-      onLocationGranted({ latitude, longitude });
-    } else if (error) {
-      toast({
-        title: "Location Error",
-        description: error,
-        variant: "destructive"
-      });
+    const coords = await requestLocation();
+    if (coords) {
+      onLocationGranted(coords);
     }
     setRequesting(false);
   };

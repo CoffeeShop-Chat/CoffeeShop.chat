@@ -26,7 +26,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await waitForPendingFlags(); });
 
-async function csrf(u: TestUser) { return storage.generateCsrfToken(u.id); }
+async function csrf(u: TestUser) { return storage.generateCsrfToken(u.id, u.sessionToken); }
 
 async function autoReports(userId: string) {
   return db.select().from(userReports).where(and(

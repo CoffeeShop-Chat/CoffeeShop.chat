@@ -26,6 +26,7 @@ export async function loadSimilarityIndex(): Promise<SimilarityIndex> {
 export function createImportGuard() {
   let index: SimilarityIndex | null = null;
   return async function acceptable(interest: string, question: string, correctAnswer: string, wrongAnswers: string[]): Promise<boolean> {
+    if (interest === "Travel" && /\bGreek\s+alphabet\b/i.test(question)) return false;
     if ([question, correctAnswer, ...wrongAnswers].some(hasHtmlEntity)) return false;
     index ??= await loadSimilarityIndex();
     const candidate = { interest, question, correctAnswer };

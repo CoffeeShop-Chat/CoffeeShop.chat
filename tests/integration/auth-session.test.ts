@@ -1,3 +1,4 @@
+import { sessionFromCookie } from "../helpers/auth";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -10,7 +11,7 @@ import { hashPassword } from "../../server/passwordUtils";
 let app: Express;
 
 // Session tokens are UUIDs (server/routes.ts uses randomUUID() for anonymous sessions);
-// CSRF tokens are 64-hex (storage.ts uses randomBytes(32).toString('hex')). Keep them distinct.
+// CSRF tokens are 64-hex session authenticators. Keep them distinct.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64_RE = /^[a-f0-9]{64}$/;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000; // SESSION_TTL_MS default (2592000 s)
@@ -30,20 +31,22 @@ async function createAnonUser(username: string) {
 }
 
 describe("anonymous session", () => {
-  it("creates a session: returns a UUID token and sets an httpOnly cookie", async () => {
+  it("creates a session: sets a UUID in an HttpOnly cookie only", async () => {
     const res = await createAnonUser("alice_test");
     expect(res.status).toBeLessThan(400);
-    expect(res.body.sessionToken).toMatch(UUID_RE);
+    expect(res.body.user.locationVersion).toMatch(HEX64_RE);
+    expect(res.body).not.toHaveProperty("sessionToken");
+    expect(sessionFromCookie(res)).toMatch(UUID_RE);
     const setCookie = res.headers["set-cookie"]?.find((line: string) => line.startsWith("sessionToken=")) ?? "";
     expect(setCookie).toMatch(/sessionToken=/);
     expect(setCookie).toMatch(/HttpOnly/i);
   });
 
   it("validates the session token on an authenticated route", async () => {
-    const { body } = await createAnonUser("bob_test");
+    const signup = await createAnonUser("bob_test");
     const res = await request(app)
       .get("/api/csrf-token")
-      .set("Cookie", `sessionToken=${body.sessionToken}`);
+      .set("Cookie", `sessionToken=${sessionFromCookie(signup)}`);
     expect(res.status).toBe(200);
     expect(res.body.csrfToken).toMatch(HEX64_RE);
   });
@@ -83,7 +86,7 @@ describe("anonymous session", () => {
     const [row] = await db
       .select()
       .from(anonymousSessions)
-      .where(eq(anonymousSessions.sessionToken, res.body.sessionToken));
+      .where(eq(anonymousSessions.sessionToken, sessionFromCookie(res)));
     expect(row).toBeTruthy();
     // DB expiresAt ≈ now + 30 days (±1 min)
     expect(Math.abs(row.expiresAt.getTime() - before - THIRTY_DAYS_MS)).toBeLessThanOrEqual(60_000);
@@ -159,12 +162,13 @@ describe("password login session TTL (30 days)", () => {
     const before = Date.now();
     const res = await request(app).post("/api/auth/login").send({ email, password });
     expect(res.status).toBe(200);
-    expect(res.body.sessionToken).toMatch(HEX64_RE);
+    expect(res.body).not.toHaveProperty("sessionToken");
+    expect(sessionFromCookie(res)).toMatch(HEX64_RE);
 
     const [row] = await db
       .select()
       .from(anonymousSessions)
-      .where(eq(anonymousSessions.sessionToken, res.body.sessionToken));
+      .where(eq(anonymousSessions.sessionToken, sessionFromCookie(res)));
     expect(row).toBeTruthy();
     expect(Math.abs(row.expiresAt.getTime() - before - THIRTY_DAYS_MS)).toBeLessThanOrEqual(60_000);
 
@@ -176,8 +180,8 @@ describe("password login session TTL (30 days)", () => {
 
 describe("session rotation on email link (L-4)", () => {
   it("invalidates the pre-upgrade session token after link-email", async () => {
-    const { body } = await createAnonUser("rotate_test");
-    const oldToken = body.sessionToken as string;
+    const signup = await createAnonUser("rotate_test");
+    const oldToken = sessionFromCookie(signup);
     // Sanity: old token works first
     const before = await request(app).get("/api/csrf-token").set("Cookie", `sessionToken=${oldToken}`);
     expect(before.status).toBe(200);

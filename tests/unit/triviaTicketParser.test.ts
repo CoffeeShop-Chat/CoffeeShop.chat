@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseTriviaQuestion } from "@/components/chat/TriviaTicket";
+import { activeTriviaIndex, parseTriviaQuestion } from "@/components/chat/TriviaTicket";
 
 // The exact format TriviaBot emits (server/triviaGameEngine.ts#formatQuestionMessage).
 const SAMPLE = `Here's an easy question about Technology:
@@ -48,4 +48,15 @@ describe("parseTriviaQuestion", () => {
     expect(r!.interest).toBe("Food");
     expect(r!.options).toEqual(["A", "B"]);
   });
+});
+
+it("keeps a question available after help and stats, and closes it on answer or skip", () => {
+  const bot = (content: string) => ({ senderId: "bot", content });
+  const me = (content: string) => ({ senderId: "player", content });
+  const thread = [bot(SAMPLE), me("help"), bot("Commands"), me("stats"), bot("Score")];
+  expect(activeTriviaIndex(thread, "bot")).toBe(0);
+  for (const answer of ["4", "Apple", "skip", "stop"]) {
+    expect(activeTriviaIndex([...thread, me(answer)], "bot")).toBe(-1);
+  }
+  expect(activeTriviaIndex([...thread, me("skip"), bot(SAMPLE)], "bot")).toBe(6);
 });

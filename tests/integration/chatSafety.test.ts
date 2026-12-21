@@ -25,15 +25,15 @@ afterAll(() => ctx.server.close());
 
 async function send(user: TestUser, target: TestUser, content = "hello") {
   return request(ctx.app).post("/api/messages").set("Cookie", cookie(user))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id)).send({ receiverId: target.id, content });
+    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id, user.sessionToken)).send({ receiverId: target.id, content });
 }
 async function privacy(user: TestUser, allowNewDms: unknown) {
   return request(ctx.app).put("/api/users/me/dm-privacy").set("Cookie", cookie(user))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id)).send({ allowNewDms });
+    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id, user.sessionToken)).send({ allowNewDms });
 }
 async function dismiss(user: TestUser, id: string) {
   return request(ctx.app).post(`/api/messages/${id}/dismiss-prompt`).set("Cookie", cookie(user))
-    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id)).send({});
+    .set("X-CSRF-Token", await storage.generateCsrfToken(user.id, user.sessionToken)).send({});
 }
 function history(user: TestUser, other: TestUser) {
   return request(ctx.app).get(`/api/messages/${other.id}`).set("Cookie", cookie(user)).expect(200);
@@ -49,7 +49,7 @@ describe("DM privacy", () => {
     await request(ctx.app).get("/api/users/me/dm-privacy").set("Cookie", cookie(a)).expect({ allowNewDms: false });
     expect((await send(b,a)).body.message).toBe("this user doesn't accept direct message");
     await request(ctx.app).post("/api/conversations").set("Cookie", cookie(c))
-      .set("X-CSRF-Token", await storage.generateCsrfToken(c.id)).send({recipientId:a.id}).expect(403);
+      .set("X-CSRF-Token", await storage.generateCsrfToken(c.id, c.sessionToken)).send({recipientId:a.id}).expect(403);
     expect((await send(a,b)).status).toBe(200);
     expect((await send(b,a)).status).toBe(200);
     expect((await send(c,a)).status).toBe(403);
