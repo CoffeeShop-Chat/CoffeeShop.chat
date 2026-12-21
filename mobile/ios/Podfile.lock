@@ -2641,7 +2641,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - SocketRocket
     - Yoga
-  - RNKeychain (10.0.0):
+  - RNKeychain (11.0.0):
     - boost
     - DoubleConversion
     - fast_float
@@ -3169,7 +3169,7 @@ SPEC CHECKSUMS:
   RNFBMessaging: c304c1d8949f996d3eed1cf4eeba33148d13b4ea
   RNFS: 89de7d7f4c0f6bafa05343c578f61118c8282ed8
   RNGestureHandler: e1cf8ef3f11045536eed6bd4f132b003ef5f9a5f
-  RNKeychain: a2c134ab796272c3d605e035ab727591000b30f3
+  RNKeychain: faa86357dabbf6d6ad6a0286472fd89f6c30a46a
   RNPermissions: a31e8836acdd42570a8f16f04da327423028ddc1
   RNScreens: d821082c6dd1cb397cc0c98b026eeafaa68be479
   RNVectorIcons: 791f13226ec4a3fd13062eda9e892159f0981fae

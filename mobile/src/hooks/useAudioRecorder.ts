@@ -7,84 +7,106 @@ import AudioRecorderPlayer, {
   type AudioSet,
 } from 'react-native-audio-recorder-player';
 import RNFS from 'react-native-fs';
+import {MAX_VOICE_SECONDS, voiceCachePath} from './voiceCache';
 
-// react-native-audio-recorder-player v4 exports a ready-made singleton instance
-// as its default export (v3 exported the class). Calling `new` on it throws
-// `TypeError: constructor is not callable` under Hermes. Use the instance directly.
-const audioRecorderPlayer = AudioRecorderPlayer;
-
-interface UseAudioRecorderReturn {
-  isRecording: boolean;
-  recordingDuration: number;
-  startRecording: () => Promise<void>;
-  stopRecording: () => Promise<{audioBase64: string; duration: number} | null>;
-  cancelRecording: () => Promise<void>;
-  hasPermission: boolean;
-  requestPermission: () => Promise<boolean>;
+interface Recording {
+  path: string;
+  seconds: number;
+  started?: boolean;
+  sending?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  stopping?: Promise<void>;
 }
 
-const MAX_DURATION = 30; // 30 seconds max
+// The limit, Send and screen cleanup may coincide. Stop the singleton once.
+function stopMicrophone(recording: Recording): Promise<void> {
+  if (!recording.stopping) {
+    if (recording.timer != null) clearTimeout(recording.timer);
+    AudioRecorderPlayer.removeRecordBackListener();
+    recording.stopping = AudioRecorderPlayer.stopRecorder().then(() => {});
+  }
+  return recording.stopping;
+}
 
-export function useAudioRecorder(): UseAudioRecorderReturn {
-  const [isRecording, setIsRecording] = useState(false);
+async function discardRecording(recording: Recording) {
+  if (recording.started) await stopMicrophone(recording).catch(() => {});
+  if (recording.path) await RNFS.unlink(recording.path).catch(() => {});
+}
+
+export function useAudioRecorder() {
+  const [phase, setPhase] = useState<'idle' | 'recording' | 'ready'>('idle');
   const [recordingDuration, setRecordingDuration] = useState(0);
   const [hasPermission, setHasPermission] = useState(false);
-  const recordingPath = useRef<string>('');
-  const autoStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const active = useRef<Recording | null>(null);
+  const mounted = useRef(false);
 
-  // Request microphone permission
+  useEffect(() => {
+    mounted.current = true;
+    if (Platform.OS === 'android') {
+      PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO)
+        .then(granted => {
+          if (mounted.current && !active.current) setHasPermission(granted);
+        })
+        .catch(() => {});
+    } else {
+      // iOS requests access when the native recorder starts.
+      setHasPermission(true);
+    }
+    return () => {
+      mounted.current = false;
+      const recording = active.current;
+      active.current = null;
+      // A pending native start owns its cleanup until it resolves.
+      if (recording?.started) discardRecording(recording);
+    };
+  }, []);
+
   const requestPermission = useCallback(async (): Promise<boolean> => {
+    if (Platform.OS !== 'android') return true;
     try {
-      if (Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.request(
-          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-          {
-            title: 'Microphone Permission',
-            message:
-              'CoffeeShop needs access to your microphone to record voice messages.',
-            buttonNeutral: 'Ask Me Later',
-            buttonNegative: 'Cancel',
-            buttonPositive: 'OK',
-          },
-        );
-        const isGranted = granted === PermissionsAndroid.RESULTS.GRANTED;
-        setHasPermission(isGranted);
-        return isGranted;
-      } else {
-        // iOS permissions are handled through Info.plist
-        // The permission dialog will show automatically when recording starts
-        setHasPermission(true);
-        return true;
-      }
-    } catch (error) {
-      console.error('Permission request error:', error);
+      const result = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+        {
+          title: 'Microphone Permission',
+          message:
+            'CoffeeShop needs access to your microphone to record voice messages.',
+          buttonNeutral: 'Ask Me Later',
+          buttonNegative: 'Cancel',
+          buttonPositive: 'OK',
+        },
+      );
+      const granted = result === PermissionsAndroid.RESULTS.GRANTED;
+      if (mounted.current) setHasPermission(granted);
+      return granted;
+    } catch {
       return false;
     }
   }, []);
 
-  // Start recording
+  const reset = useCallback((recording: Recording) => {
+    if (active.current !== recording) return;
+    active.current = null;
+    setPhase('idle');
+    setRecordingDuration(0);
+  }, []);
+
   const startRecording = useCallback(async () => {
-    if (!hasPermission) {
-      const granted = await requestPermission();
-      if (!granted) {
-        Alert.alert(
-          'Permission Required',
-          'Microphone access is needed to record voice messages.',
-        );
-        return;
-      }
+    if (!mounted.current || active.current) return;
+    const recording: Recording = {path: '', seconds: 0};
+    active.current = recording;
+    const granted = hasPermission || (await requestPermission());
+    if (active.current !== recording) return;
+    if (!granted) {
+      reset(recording);
+      Alert.alert(
+        'Permission Required',
+        'Microphone access is needed to record voice messages.',
+      );
+      return;
     }
 
+    recording.path = voiceCachePath('record');
     try {
-      const path = Platform.select({
-        ios: `${RNFS.CachesDirectoryPath}/voice_message.m4a`,
-        android: `${RNFS.CachesDirectoryPath}/voice_message.mp4`,
-      });
-
-      recordingPath.current = path || '';
-
-      // v4 turned AVEncodingOption from a runtime enum into a string-union type,
-      // so `AVEncodingOption.aac` is `undefined.aac` at runtime. Use the literal.
       const audioSet: AudioSet = {
         AudioEncoderAndroid: AudioEncoderAndroidType.AAC,
         AudioSourceAndroid: AudioSourceAndroidType.MIC,
@@ -92,126 +114,80 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
         AVNumberOfChannelsKeyIOS: 1,
         AVFormatIDKeyIOS: 'aac',
       };
-
-      await audioRecorderPlayer.startRecorder(path, audioSet);
-
-      audioRecorderPlayer.addRecordBackListener(e => {
-        const seconds = Math.floor(e.currentPosition / 1000);
-        setRecordingDuration(seconds);
-      });
-
-      setIsRecording(true);
-
-      // Set up auto-stop at 30 seconds
-      autoStopTimer.current = setTimeout(async () => {
-        if (isRecording) {
-          Alert.alert(
-            'Maximum Duration',
-            'Voice messages are limited to 30 seconds.',
-          );
-        }
-      }, MAX_DURATION * 1000);
-    } catch (error) {
-      console.error('Start recording error:', error);
-      Alert.alert('Error', 'Failed to start recording');
-    }
-  }, [hasPermission, requestPermission, isRecording]);
-
-  // Stop recording and return base64 data
-  const stopRecording = useCallback(async (): Promise<{
-    audioBase64: string;
-    duration: number;
-  } | null> => {
-    try {
-      // Clear auto-stop timer
-      if (autoStopTimer.current) {
-        clearTimeout(autoStopTimer.current);
-        autoStopTimer.current = null;
+      await AudioRecorderPlayer.startRecorder(recording.path, audioSet);
+      recording.started = true;
+      if (active.current !== recording) {
+        await discardRecording(recording);
+        return;
       }
 
-      await audioRecorderPlayer.stopRecorder();
-      audioRecorderPlayer.removeRecordBackListener();
-      setIsRecording(false);
-
-      const duration = recordingDuration;
-      setRecordingDuration(0);
-
-      if (duration < 1) {
-        Alert.alert('Too Short', 'Voice message must be at least 1 second.');
-        // Clean up file
-        if (recordingPath.current) {
-          await RNFS.unlink(recordingPath.current).catch(() => {});
+      // Preserve the stopped clip until the user explicitly sends or discards it.
+      const finishAtLimit = async () => {
+        if (active.current !== recording || recording.stopping) return;
+        recording.seconds = MAX_VOICE_SECONDS;
+        setRecordingDuration(MAX_VOICE_SECONDS);
+        try {
+          await stopMicrophone(recording);
+          if (active.current === recording) setPhase('ready');
+        } catch {
+          if (active.current !== recording) return;
+          reset(recording);
+          await discardRecording(recording);
+          Alert.alert('Error', 'Could not finish recording.');
         }
+      };
+      setPhase('recording');
+      recording.timer = setTimeout(finishAtLimit, MAX_VOICE_SECONDS * 1000);
+      AudioRecorderPlayer.addRecordBackListener(({currentPosition}) => {
+        if (active.current !== recording || recording.stopping) return;
+        if (currentPosition >= MAX_VOICE_SECONDS * 1000) {
+          finishAtLimit();
+          return;
+        }
+        recording.seconds = Math.floor(currentPosition / 1000);
+        setRecordingDuration(recording.seconds);
+      });
+    } catch {
+      if (active.current === recording) {
+        reset(recording);
+        Alert.alert('Error', 'Failed to start recording');
+      }
+      await discardRecording(recording);
+    }
+  }, [hasPermission, requestPermission, reset]);
+
+  const stopRecording = useCallback(async () => {
+    const recording = active.current;
+    if (!recording?.started || recording.sending) return null;
+    recording.sending = true;
+    try {
+      await stopMicrophone(recording);
+      if (active.current !== recording) return null;
+      if (recording.seconds < 1) {
+        Alert.alert('Too Short', 'Voice message must be at least 1 second.');
         return null;
       }
-
-      // Read file and convert to base64
-      const base64Audio = await RNFS.readFile(recordingPath.current, 'base64');
-
-      // Clean up file
-      await RNFS.unlink(recordingPath.current).catch(() => {});
-
-      return {
-        audioBase64: base64Audio,
-        duration,
-      };
-    } catch (error) {
-      console.error('Stop recording error:', error);
+      const audioBase64 = await RNFS.readFile(recording.path, 'base64');
+      if (active.current !== recording) return null;
+      return {audioBase64, duration: recording.seconds};
+    } catch {
       return null;
+    } finally {
+      reset(recording);
+      await discardRecording(recording);
     }
-  }, [recordingDuration]);
+  }, [reset]);
 
-  // Cancel recording without saving
   const cancelRecording = useCallback(async () => {
-    try {
-      // Clear auto-stop timer
-      if (autoStopTimer.current) {
-        clearTimeout(autoStopTimer.current);
-        autoStopTimer.current = null;
-      }
-
-      await audioRecorderPlayer.stopRecorder();
-      audioRecorderPlayer.removeRecordBackListener();
-      setIsRecording(false);
-      setRecordingDuration(0);
-
-      if (recordingPath.current) {
-        await RNFS.unlink(recordingPath.current).catch(() => {});
-      }
-    } catch (error) {
-      console.error('Cancel recording error:', error);
-    }
-  }, []);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (autoStopTimer.current) {
-        clearTimeout(autoStopTimer.current);
-      }
-      audioRecorderPlayer.stopRecorder().catch(() => {});
-      audioRecorderPlayer.removeRecordBackListener();
-    };
-  }, []);
-
-  // Check permission on mount
-  useEffect(() => {
-    const checkPermission = async () => {
-      if (Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.check(
-          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-        );
-        setHasPermission(granted);
-      } else {
-        // iOS - assume permission will be requested when needed
-        setHasPermission(true);
-      }
-    };
-    checkPermission();
-  }, []);
+    const recording = active.current;
+    if (!recording) return;
+    reset(recording);
+    if (recording.started) await discardRecording(recording);
+  }, [reset]);
 
   return {
-    isRecording,
+    isRecording: phase === 'recording',
+    hasDraft: phase === 'ready',
     recordingDuration,
     startRecording,
     stopRecording,

@@ -1,3 +1,4 @@
+import * as Keychain from 'react-native-keychain';
 const fetchMock = jest.fn();
 (globalThis as any).fetch = fetchMock;
 
@@ -16,6 +17,7 @@ jest.mock('@react-native-cookies/cookies', () => ({
 }));
 const mockKeychain: Record<string, string> = {};
 jest.mock('react-native-keychain', () => ({
+  STORAGE_TYPE: {AES_GCM_NO_AUTH: 'KeystoreAESGCM_NoAuth'},
   getGenericPassword: jest.fn(async ({service}: {service: string}) =>
     service in mockKeychain ? {password: mockKeychain[service]} : false,
   ),
@@ -156,6 +158,11 @@ describe('sign-in data is kept per server', () => {
     await apiClient.post('/api/x', { a: 1 });
     expect(fetchMock.mock.calls[0][0]).toBe('https://chat.example.org/api/csrf-token');
     expect(fetchMock.mock.calls[1][1].headers['X-CSRF-Token']).toBe('csrf-from-B');
+    expect(Keychain.setGenericPassword).toHaveBeenCalledWith(
+      'csrf_token',
+      'csrf-from-B',
+      expect.objectContaining({storage: 'KeystoreAESGCM_NoAuth'}),
+    );
     expect(mockKeychain).toEqual({
       'csrf_token:coffeeshop.chat': 'csrf-test-token',
       'csrf_token:chat.example.org': 'csrf-from-B',

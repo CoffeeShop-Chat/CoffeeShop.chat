@@ -3,13 +3,17 @@ import {View, StyleSheet, ScrollView, Linking, Pressable} from 'react-native';
 import {Button, Text, Checkbox, Surface, ActivityIndicator} from 'react-native-paper';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {AnonymousSignupData} from '@services/authApi';
-import Markdown from 'react-native-markdown-display';
+import Markdown, {MarkdownIt} from 'react-native-markdown-display';
 import {fetchTos} from '@services/tosApi';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {useServer} from '@contexts/ServerContext';
 import {serverHost} from '@utils/serverAddress';
 import {TERMS_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
+
+// The selected server supplies the document. Keep its punctuation literal
+// and render only explicit Markdown links, without fetching remote images.
+const termsParser = new MarkdownIt({html: false, linkify: false, typographer: false}).disable('image');
 
 type TermsRouteParams = {Terms: {userData?: AnonymousSignupData}};
 
@@ -101,6 +105,7 @@ export function TermsOfServiceScreen() {
                 <ActivityIndicator style={styles.tosLoader} color={theme.colors.primary} />
               ) : tosContent ? (
                 <Markdown
+                  markdownit={termsParser}
                   style={{
                     // react-native-markdown-display's default text/link styles carry
                     // no color (falls back to RN's Android black default) — fine on
@@ -110,8 +115,12 @@ export function TermsOfServiceScreen() {
                     link: {color: theme.colors.cremaText, textDecorationLine: 'underline'},
                   }}
                   onLinkPress={url => {
-                    Linking.openURL(url.startsWith('/') ? `${server}${url}` : url);
-                    return false; // we handled it — suppress the default handler
+                    if (/^\/(?!\/)/.test(url)) {
+                      Linking.openURL(`${server}${url}`);
+                    } else if (/^(https?:\/\/|mailto:)/i.test(url)) {
+                      Linking.openURL(url);
+                    }
+                    return false; // Suppress the renderer's default URL handler.
                   }}>
                   {tosContent}
                 </Markdown>
