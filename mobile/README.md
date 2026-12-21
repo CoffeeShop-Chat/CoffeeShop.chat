@@ -263,7 +263,7 @@ See `mobile/android/app/FIREBASE_SETUP.md` for detailed instructions.
 1. Android Studio (latest stable)
 2. JDK 17
 3. Android SDK (API Level 33+)
-4. Node.js 20+
+4. Node.js 20.19.4 or newer
 5. Physical Android device or emulator
 
 #### Installation
@@ -271,7 +271,7 @@ See `mobile/android/app/FIREBASE_SETUP.md` for detailed instructions.
 ```bash
 # Install dependencies
 cd mobile
-npm install
+npm ci
 
 # Copy environment file
 cp .env.example .env
@@ -582,7 +582,7 @@ Verify (joining rules — nearby):
 6b. (Android 12+) Choose **Approximate** in the permission dialog → "This check needs your precise
    location. Tap Check again and allow precise location." (with "…, or enter a code." under nearby-or-code);
    **Check again** offers the upgrade to Precise and then proceeds.
-6c. (iOS — needs `cd ios && pod install`, and your Firebase project's `GoogleService-Info.plist` at
+6c. (iOS — needs [the locked CocoaPods setup](ios/IOS_SETUP_INSTRUCTIONS.md#step-3-install-cocoapods-dependencies), and your Firebase project's `GoogleService-Info.plist` at
    `ios/CoffeeShopMobile/GoogleService-Info.plist` (gitignored; the build fails without it). Run on the simulator on 2026-12-02 for inside / outside / refused with the
    permission set by `xcrun simctl privacy booted grant|revoke location com.coffeeshopmobile`; the steps below,
    which need a tap on the system prompt, have **not** been run.) The first **Check my location**
@@ -702,3 +702,14 @@ unexpected split when adding new request/socket error handling.
 ---
 
 **Full Implementation Plan:** `.claude/plans/warm-skipping-nygaard.md`
+
+### Mobile build dependencies
+
+The mobile lockfile uses npm overrides while React Native 0.82, its CLI and the Markdown renderer still request older dependencies. Keep the following checks together when changing the overrides.
+
+- The Markdown renderer uses markdown-it 14. The Terms tests render the real component and exercise links and offline fallback.
+- Glob 14 and minimatch 11 support the code generation and build tools. Keep minimatch 3 for consumers using its older callable API. Babel uses the explicit aliases in `babel.config.js` because its optional root discovery expects the old glob default export.
+- The Edge launcher, rimraf and test-exclude overrides replace callers of the old glob callback API. Check the CLI configuration, Jest coverage, ESLint cache and native code generation alongside both release bundles.
+- The CLI parses native project metadata with fast-xml-parser. Firebase brings in gRPC.
+
+Run `npm ci --ignore-scripts`, `npm ls --all`, `npm audit`, `npm test -- --runInBand` and `npm run lint` from `mobile` using the CI npm version. Install the repository root dependencies first for the shared TypeScript types.

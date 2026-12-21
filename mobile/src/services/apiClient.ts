@@ -47,6 +47,8 @@ class ApiClient {
     this.csrfTokens.set(server, token);
     try {
       await Keychain.setGenericPassword('csrf_token', token, {
+        // Android caches this token without prompting during background refresh.
+        storage: Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH,
         service: csrfKeychainService(server),
       });
     } catch (error) {

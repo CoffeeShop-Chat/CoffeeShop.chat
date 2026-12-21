@@ -55,15 +55,16 @@ jobs:
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
+          working-directory: mobile
+          bundler-cache: true
       - name: Prepare the iOS simulator workspace
         if: matrix.language == 'swift'
         working-directory: mobile/ios
         run: |
-          gem install cocoapods -v 1.17.0 --no-document
           # React Native generates local podspecs for the current Xcode toolchain.
           # Verify the locked versions and every external registry checksum.
           cp Podfile.lock "$RUNNER_TEMP/Podfile.lock"
-          pod install
+          bundle exec pod install
           ruby -ryaml - "$RUNNER_TEMP/Podfile.lock" <<'RUBY'
           previous, installed = [ARGV.fetch(0), "Podfile.lock"].map do |file|
             YAML.safe_load_file(file, permitted_classes: [Symbol])

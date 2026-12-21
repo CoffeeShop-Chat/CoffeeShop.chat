@@ -8,7 +8,6 @@ const mockFetchTos = jest.fn();
 const mockNavigation = {navigate: jest.fn(), goBack: jest.fn()};
 let mockServer = 'https://coffeeshop.chat';
 let mockIsDefault = true;
-let mockOnLinkPress: ((url: string) => boolean) | undefined;
 
 jest.mock('@services/tosApi', () => ({fetchTos: (...a: unknown[]) => mockFetchTos(...a)}));
 jest.mock('@contexts/ServerContext', () => ({
@@ -18,18 +17,6 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useRoute: () => ({params: {userData: {username: 'walk_in', interests: ['Coffee'], ageAttested: true}}}),
 }));
-// The real renderer is not what is under test; keep the text and the link handler.
-jest.mock('react-native-markdown-display', () => {
-  const {Text} = require('react-native');
-  return {
-    __esModule: true,
-    default: (props: {children: string; onLinkPress: (url: string) => boolean}) => {
-      mockOnLinkPress = props.onLinkPress;
-      return <Text>{props.children}</Text>;
-    },
-  };
-});
-
 import {TermsOfServiceScreen} from './TermsOfServiceScreen';
 
 let mounted: renderer.ReactTestRenderer | undefined;
@@ -67,7 +54,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockServer = 'https://coffeeshop.chat';
   mockIsDefault = true;
-  mockOnLinkPress = undefined;
   openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
 });
 afterEach(() => {
@@ -124,14 +110,31 @@ describe("TermsOfServiceScreen — another server's Terms", () => {
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Location', expect.anything());
   });
 
-  it('links point at that server, not at the default one', async () => {
-    mockFetchTos.mockResolvedValue('See the [Privacy Policy](/PRIVACY.md).');
+  it('renders literal punctuation and HTML with the installed parser', async () => {
+    mockFetchTos.mockResolvedValue('# Terms\n\nCoffee... (c) <b>rules</b>');
+    const tree = await mount();
+    expect(text(tree)).toContain('Coffee... (c) <b>rules</b>');
+  });
+
+  it('opens explicit web links and ignores custom schemes', async () => {
+    mockFetchTos.mockResolvedValue(
+      '[Local](/PRIVACY.md) [External](https://elsewhere.example/page) [Other](custom:page)',
+    );
     const tree = await mount();
 
-    mockOnLinkPress!('/PRIVACY.md');
+    const tapLink = (label: string) => {
+      const link = tree.root.findAll(
+        n => typeof n.props.onPress === 'function' && n.findAll(child => child.props.children === label).length > 0,
+      )[0];
+      link.props.onPress();
+    };
+    tapLink('Local');
     expect(openURL).toHaveBeenLastCalledWith('https://chat.example.org/PRIVACY.md');
-    mockOnLinkPress!('https://elsewhere.example/page');
+    tapLink('External');
     expect(openURL).toHaveBeenLastCalledWith('https://elsewhere.example/page');
+
+    tapLink('Other');
+    expect(openURL).toHaveBeenCalledTimes(2);
 
     for (const [label, path] of [
       ['Terms', '/terms'],
