@@ -43,7 +43,7 @@ export const friendsApi = {
 
   /** Send a friend request to `addresseeId`. */
   send: (addresseeId: string) =>
-    apiClient.post<{status: FriendStatus}>('/api/friends/requests', {
+    apiClient.post<{status: 'pending' | 'friends'}>('/api/friends/requests', {
       addresseeId,
     }),
 

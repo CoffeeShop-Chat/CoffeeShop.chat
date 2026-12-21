@@ -141,3 +141,49 @@ it("after No, respects a new request to stop in this direction only, on history 
   await waitForPendingFlags();
   expect((await history(b,a)).body.at(-1).safetyPrompt).toBe("threat");
 });
+
+describe("profile privacy", () => {
+  it("persists online visibility, redacts other accounts' views, and restores it on opt-in", async () => {
+    const location = { city: "Dhaka", country: "Bangladesh" };
+    const [a,b] = await Promise.all([createAuthedUser(location),createAuthedUser(location)]);
+    const preference = "/api/users/me/online-status";
+    const read = (user: TestUser, url: string) => request(ctx.app).get(url).set("Cookie", cookie(user));
+    const update = async (body: object) => request(ctx.app).put(preference).set("Cookie", cookie(a))
+      .set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken)).send(body);
+    await read(a, preference).expect({ showOnlineStatus: true });
+    await request(ctx.app).put(preference).set("Cookie", cookie(a)).send({showOnlineStatus: false}).expect(403);
+    expect((await update({showOnlineStatus:"false"})).status).toBe(400);
+    expect((await update({showOnlineStatus:false, id:b.id})).status).toBe(400);
+    expect((await update({showOnlineStatus:false})).body).toEqual({showOnlineStatus:false});
+    await read(a, preference).expect({ showOnlineStatus: false });
+    await read(b, preference).expect({ showOnlineStatus: true });
+    expect((await read(a, "/api/users/me")).body.lastActive).toBeTruthy();
+    expect((await send(a,b)).status).toBe(200);
+    const profile = (await read(b, "/api/users/" + a.id)).body;
+    expect(profile.lastActive).toBeNull();
+    expect(profile).not.toHaveProperty("showOnlineStatus");
+    expect((await read(b,"/api/users/active")).body.users.find((x: {id:string}) => x.id === a.id)).toMatchObject({lastActive:null});
+    expect((await read(b,"/api/conversations")).body[0].otherUser).toMatchObject({id:a.id,lastActive:null});
+    const post = await request(ctx.app).post("/api/posts").set("Cookie", cookie(a))
+      .set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken)).send({content:"Activity privacy test"});
+    expect(post.status).toBe(200);
+    expect((await read(b, "/api/posts/local")).body[0].author.lastActive).toBeNull();
+    expect((await read(b, "/api/posts/" + post.body.id)).body.post.author.lastActive).toBeNull();
+    expect((await update({showOnlineStatus:true})).body).toEqual({showOnlineStatus:true});
+    expect((await read(b, "/api/users/" + a.id)).body.lastActive).toBeTruthy();
+  });
+
+  it("returns only the caller's outgoing ignores with the legacy IDs and minimal profiles", async () => {
+    const [a,b,c] = await Promise.all([createAuthedUser(),createAuthedUser(),createAuthedUser()]);
+    await storage.ignoreUser(a.id,b.id);
+    await storage.ignoreUser(c.id,a.id);
+    const list = () => request(ctx.app).get("/api/users/ignored").set("Cookie",cookie(a));
+    const {body} = await list().expect(200);
+    expect(body).toEqual({ignoredUserIds:[b.id],ignoredUsers:[
+      {id:b.id,username:b.username,avatarUrl:(await storage.getUser(b.id))!.avatarUrl},
+    ]});
+    await request(ctx.app).delete("/api/users/" + b.id + "/ignore").set("Cookie",cookie(a))
+      .set("X-CSRF-Token", await storage.generateCsrfToken(a.id,a.sessionToken)).expect(200);
+    await list().expect({ignoredUserIds:[],ignoredUsers:[]});
+  });
+});

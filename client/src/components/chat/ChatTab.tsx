@@ -49,7 +49,9 @@ function ConversationItem({
   formatDistance,
   getActivityStatus
 }: ConversationItemProps) {
-  const activityStatus = getActivityStatus(conversation.otherUser.lastActive || new Date());
+  const activityStatus = conversation.otherUser.lastActive
+    ? getActivityStatus(conversation.otherUser.lastActive)
+    : null;
   const userIsBot = isBot(conversation.otherUser.username);
   const bot = botAvatar(conversation.otherUser.username);
   const hasUnread = conversation.unreadCount > 0;
@@ -68,7 +70,7 @@ function ConversationItem({
           seed={conversation.otherUser.username}
           pattern={bot?.pattern}
           color={bot?.color}
-          online={!userIsBot && activityStatus.status === 'online'}
+          online={!userIsBot && activityStatus?.status === 'online'}
         />
         <div className="min-w-0 flex-1 overflow-hidden">
           <div className="flex items-baseline gap-1.5">
