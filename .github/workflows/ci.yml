@@ -90,5 +90,10 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit
       - run: ./node_modules/.bin/tsc --noEmit
       - run: npm test -- --runInBand
+      # Exercise the coverage reporter's glob matching, skipped by the normal test run.
+      - name: Check mobile coverage with a file pattern
+        run: >-
+          npm test -- --runInBand --coverage --coverageThreshold='{"./src/hooks/*.ts":{"lines":1}}'
+          --runTestsByPath src/hooks/voiceCache.test.tsx
       - name: Audit mobile packages and fail on high or critical issues
         run: npm audit --audit-level=high
