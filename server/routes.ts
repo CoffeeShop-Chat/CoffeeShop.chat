@@ -14,7 +14,7 @@ import { unlessPaused } from "./incident";
 import { sessionCache } from "./sessionCache";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
-import { watchSocket } from "./socketLiveness";
+import { startBrowserHeartbeat, watchSocket } from "./socketLiveness";
 import { storage, locationVersion, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
@@ -607,7 +607,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     wsConnections.set(authenticatedUser.id, ws);
     await storage.updateUserLastActive(authenticatedUser.id, authenticatedUser.lastActive);
     if (ws.readyState !== WebSocket.OPEN || wsConnections.get(owner) !== ws) return;
-    ws.send(JSON.stringify({ type: 'authenticated', userId: authenticatedUser.id }));
+    const heartbeat = new URLSearchParams(req.url?.split('?')[1]).get('heartbeat') === '1';
+    ws.send(JSON.stringify({ type: 'authenticated', userId: authenticatedUser.id, ...(heartbeat && { heartbeat }) }));
+    if (heartbeat) startBrowserHeartbeat(ws);
 
     // Debug logging - development only
     if (process.env.NODE_ENV === 'development') {

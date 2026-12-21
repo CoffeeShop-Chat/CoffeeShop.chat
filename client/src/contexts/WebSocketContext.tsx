@@ -42,8 +42,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
   // Refs for reconnection logic
   const reconnectTimeoutRef = useRef<NodeJS.Timeout>();
-  const heartbeatIntervalRef = useRef<NodeJS.Timeout>();
-  const missedHeartbeats = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -58,10 +56,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     signalHandlersRef.current = signalHandlers;
   }, [signalHandlers]);
 
-  // No give-up limit: the backoff caps at 60 s, so a long outage costs one
-  // attempt a minute, and the page recovers by itself when the server is back.
-  const maxMissedHeartbeats = 3;
-
   // Exponential backoff with wide jitter, so a server restart is not followed
   // by every browser reconnecting in the same second (see reconnectBackoff.ts).
   const calculateBackoff = useCallback((attempt: number): number => reconnectDelayMs(attempt), []);
@@ -72,28 +66,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = undefined;
     }
-    if (heartbeatIntervalRef.current) {
-      clearInterval(heartbeatIntervalRef.current);
-      heartbeatIntervalRef.current = undefined;
-    }
-    missedHeartbeats.current = 0;
   }, []);
-
-  // Start heartbeat monitoring
-  const startHeartbeat = useCallback((ws: WebSocket) => {
-    cleanup();
-    heartbeatIntervalRef.current = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
-        missedHeartbeats.current += 1;
-
-        if (missedHeartbeats.current >= maxMissedHeartbeats) {
-          console.warn('Heartbeat timeout detected - closing connection');
-          ws.close();
-        }
-      }
-    }, 30000); // Ping every 30 seconds
-  }, [cleanup]);
 
   useEffect(() => {
     if (!user) {
@@ -107,28 +80,66 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    let ws: WebSocket;
+    let stopTimers = () => {};
+    let checkOnResume = () => {};
     let isCleaningUp = false;
 
     const connect = () => {
       if (isCleaningUp) return;
 
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
+      const wsUrl = `${protocol}//${window.location.host}/ws?heartbeat=1`;
 
-      ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
       setSocket(ws);
 
-      ws.onopen = () => {
-        if (isCleaningUp) return;
+      const current = () => !isCleaningUp && wsRef.current === ws;
+      let pingTimer: ReturnType<typeof setInterval> | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let missedPongs = 0;
+      let watchSilence = false;
+      let lastFrame = Date.now();
+      stopTimers = () => {
+        clearInterval(pingTimer);
+        clearTimeout(deadline);
+        checkOnResume = () => {};
+      };
 
-        // Keep HTTP fallback active until the server accepts the session.
-        startHeartbeat(ws);
+      // The browser may take a minute to finish closing a broken TCP path.
+      // Retire this generation first, so late events cannot affect its successor.
+      const retire = () => {
+        if (!current()) return;
+        stopTimers();
+        wsRef.current = null;
+        setSocket(null);
+        setIsConnected(false);
+        ws.close();
+        scheduleReconnect(watchSilence);
+      };
+      const checkSilence = () => {
+        if (!current() || !watchSilence || document.hidden) return;
+        clearTimeout(deadline);
+        const left = 6000 - (Date.now() - lastFrame);
+        if (left <= 0) retire();
+        else deadline = setTimeout(checkSilence, left);
+      };
+
+      // Bound an upgrade or authentication that never finishes.
+      deadline = setTimeout(retire, 15_000);
+      ws.onopen = () => {
+        if (!current()) return;
+        // Retain the old rate-limited ping and safety checks for every client.
+        pingTimer = setInterval(() => {
+          if (!current() || ws.readyState !== WebSocket.OPEN) return;
+          ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
+          if (++missedPongs >= 3) retire();
+        }, 30_000);
       };
 
       ws.onmessage = (event) => {
-        if (isCleaningUp) return;
+        if (!current()) return;
+        lastFrame = Date.now();
 
         try {
           const data = JSON.parse(event.data);
@@ -137,13 +148,19 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             window.dispatchEvent(new Event("account-safety-review"));
           }
           // Handle pong - reset missed heartbeats
+          if (data.type === 'heartbeat') return;
           if (data.type === 'pong') {
-            missedHeartbeats.current = 0;
+            missedPongs = 0;
             return;
           }
 
           if (data.type === 'authenticated') {
             if (data.userId !== user.id) return;
+            clearTimeout(deadline);
+            // Older servers don't advertise these application-level frames.
+            watchSilence = data.heartbeat === true;
+            checkOnResume = checkSilence;
+            checkSilence();
             const recovering = reconnectAttemptRef.current > 0;
             reconnectAttemptRef.current = 0;
             setIsConnected(true);
@@ -210,12 +227,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       };
 
       ws.onerror = (error) => {
-        if (isCleaningUp) return;
+        if (!current()) return;
         console.error('WebSocket error:', error);
       };
 
       ws.onclose = (event) => {
-        if (isCleaningUp) return;
+        if (!current()) return;
+        stopTimers();
+        wsRef.current = null;
+        setSocket(null);
 
         console.log('WebSocket closed', event.code, event.reason);
         setIsConnected(false);
@@ -234,10 +254,12 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       };
     };
 
-    const scheduleReconnect = () => {
+    const scheduleReconnect = (silent = false) => {
       if (isCleaningUp) return;
       const attempt = reconnectAttemptRef.current;
-      const delay = calculateBackoff(attempt);
+      // Silent connections have already waited six seconds. Spread the first
+      // replacement over another second, then use the normal retry backoff.
+      const delay = silent && attempt === 0 ? Math.random() * 1000 : calculateBackoff(attempt);
       console.log(`Reconnecting in ${Math.round(delay)}ms (attempt ${attempt + 1})`);
       setConnectionStatus('reconnecting');
       reconnectAttemptRef.current = attempt + 1;
@@ -255,7 +277,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       connect();
     };
     const onVisible = () => {
-      if (document.visibilityState === 'visible') retryNow();
+      if (document.visibilityState === 'visible') {
+        retryNow();
+        checkOnResume();
+      }
     };
     window.addEventListener('online', retryNow);
     document.addEventListener('visibilitychange', onVisible);
@@ -264,6 +289,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
     return () => {
       isCleaningUp = true;
+      stopTimers();
+      setIsConnected(false);
       window.removeEventListener('online', retryNow);
       document.removeEventListener('visibilitychange', onVisible);
       cleanup();
@@ -273,10 +300,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       }
       setSocket(null);
     };
-  }, [user, calculateBackoff, startHeartbeat, cleanup]);
+  }, [user, calculateBackoff, cleanup]);
 
   const sendMessage = useCallback((receiverId: string, content: string, clientId?: string) => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (!isConnected || !socket || socket !== wsRef.current || socket.readyState !== WebSocket.OPEN) {
       console.error('WebSocket not connected');
       return;
     }
@@ -288,7 +315,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       receiverId,
       content
     }));
-  }, [socket]);
+  }, [isConnected, socket]);
 
   const onMessage = useCallback((callback: (message: Message & { sender: User }) => void) => {
     setMessageHandlers(prev => {
@@ -323,12 +350,12 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const sendSignal = useCallback((payload: Record<string, unknown>) => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (!isConnected || !socket || socket !== wsRef.current || socket.readyState !== WebSocket.OPEN) {
       console.error('WebSocket not connected');
       return;
     }
     socket.send(JSON.stringify(payload));
-  }, [socket]);
+  }, [isConnected, socket]);
 
   const onSignal = useCallback((callback: (data: any) => void) => {
     setSignalHandlers((prev) => new Set(prev).add(callback));
