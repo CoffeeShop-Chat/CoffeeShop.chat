@@ -57,6 +57,7 @@
 	<true/>
 	<key>UIAppFonts</key>
 	<array>
+		<string>MaterialCommunityIcons.ttf</string>
 		<string>JetBrainsMono_400Regular.ttf</string>
 		<string>BricolageGrotesque_600SemiBold.ttf</string>
 		<string>Geist_500Medium.ttf</string>

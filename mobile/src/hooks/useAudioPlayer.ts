@@ -43,6 +43,7 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
         }
         if (tempFilePath.current !== path) return;
         audioRecorderPlayer.removePlayBackListener();
+        audioRecorderPlayer.removePlaybackEndListener();
         try {
           await RNFS.writeFile(path, audioBase64, 'base64');
         } finally {
@@ -57,17 +58,20 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
         await audioRecorderPlayer.startPlayer(path);
         if (tempFilePath.current !== path) return;
 
+        // iOS can send the end event just before the last progress tick.
+        const finish = () => {
+          if (tempFilePath.current !== path) return;
+          setIsPlaying(false);
+          setCurrentPosition(0);
+          setCurrentlyPlayingId(null);
+          void discardVoiceFile(tempFilePath, path);
+        };
+        audioRecorderPlayer.addPlaybackEndListener(finish);
         audioRecorderPlayer.addPlayBackListener(e => {
           if (tempFilePath.current !== path) return;
           setCurrentPosition(Math.floor(e.currentPosition / 1000));
           setDuration(Math.floor(e.duration / 1000));
-
-          if (e.currentPosition >= e.duration && e.duration > 0) {
-            setIsPlaying(false);
-            setCurrentPosition(0);
-            setCurrentlyPlayingId(null);
-            discardVoiceFile(tempFilePath, path);
-          }
+          if (e.currentPosition >= e.duration && e.duration > 0) finish();
         });
 
         setIsPlaying(true);
@@ -96,6 +100,7 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
     try {
       await audioRecorderPlayer.stopPlayer();
       audioRecorderPlayer.removePlayBackListener();
+      audioRecorderPlayer.removePlaybackEndListener();
       setIsPlaying(false);
       setCurrentPosition(0);
       setCurrentlyPlayingId(null);
@@ -111,6 +116,7 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
     return () => {
       audioRecorderPlayer.stopPlayer().catch(() => {});
       audioRecorderPlayer.removePlayBackListener();
+      audioRecorderPlayer.removePlaybackEndListener();
       discardVoiceFile(tempFilePath);
     };
   }, []);
