@@ -188,12 +188,15 @@ async function checkNewAccountDm(
   content: string | null | undefined,
 ): Promise<{ status: number; message: string } | null> {
   if (!isNewAccount(sender)) return null;
-  const known = await storage.hasEverMessaged(sender.id, receiverId)
-    || await storage.hasEverMessaged(receiverId, sender.id);
-  if (known) return null;
+  // No links in ANY message during the first day (founder decision
+  // 2026-12-22): checking only the first message to a stranger let a new
+  // account say "hi" and then send an off-platform link.
   if (containsLink(content)) {
     return { status: 400, message: LINKS_NOT_YET_MESSAGE };
   }
+  const known = await storage.hasEverMessaged(sender.id, receiverId)
+    || await storage.hasEverMessaged(receiverId, sender.id);
+  if (known) return null;
   const max = newAccountMaxNewContactsPerDay();
   const started = await storage.countNewContactsSince(sender.id, new Date(Date.now() - 24 * 60 * 60 * 1000));
   if (started >= max) {

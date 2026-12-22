@@ -8,7 +8,7 @@ import {
   type StaffAlertDetail,
 } from "@shared/staffAlerts";
 import { db } from "./db";
-import { readThresholds, scanStaffAlerts, thresholdKey } from "./staffSignals";
+import { readThresholds, scanStaffAlerts, staffAlertLock, thresholdKey } from "./staffSignals";
 import { requireAdmin, requireRole } from "./adminAuth";
 import { apiLimiter, csrfProtection, sanitizeText } from "./security";
 
@@ -34,10 +34,11 @@ const disposition = z
       .refine((s) => /[\p{L}\p{N}]/u.test(s)),
   })
   .strict();
-const summary = sql`a.id,u.username AS moderator,a.rule,a.hits AS count,a.total,a.threshold,
+const summary = sql`a.id,COALESCE(u.username,'(deleted account)') AS moderator,a.rule,a.hits AS count,a.total,a.threshold,
  a.opened_at AS "openedAt",a.last_at AS "lastAt",a.closed_at AS "closedAt"`;
 const visible = (actor: string) =>
-  sql`FROM staff_alerts a JOIN users u ON u.id=a.moderator_id WHERE a.moderator_id<>${actor}`;
+  // LEFT JOIN: an alert outlives the staff account it is about (2026-12-22).
+  sql`FROM staff_alerts a LEFT JOIN users u ON u.id=a.moderator_id WHERE a.moderator_id IS DISTINCT FROM ${actor}`;
 const unavailable = (res: Response) =>
   res
     .status(503)
@@ -125,7 +126,7 @@ export function registerStaffAlertRoutes(app: Express) {
       const adminId = req.admin!.userId;
       try {
         const saved = await db.transaction(async (tx) => {
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(8472013011)`);
+          await tx.execute(staffAlertLock);
           const old = await readThresholds(tx);
           if (JSON.stringify(old) !== JSON.stringify(input.data.previous))
             return false;
@@ -231,10 +232,10 @@ export function registerStaffAlertRoutes(app: Express) {
         const saved = await db.transaction(async (tx) => {
           // Serialize closing with background scans so an older snapshot
           // cannot reinsert an alert just after its open slot is released.
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(8472013011)`);
+          await tx.execute(staffAlertLock);
           const { rows } = await tx.execute(sql`
          UPDATE staff_alerts a SET closed_at=clock_timestamp(),reviewed_by=${adminId},note=${note},outcome=${outcome}
-         WHERE a.id=${id} AND a.moderator_id<>${adminId} AND a.closed_at IS NULL
+         WHERE a.id=${id} AND a.moderator_id IS DISTINCT FROM ${adminId} AND a.closed_at IS NULL
          AND EXISTS(SELECT FROM admin_action_logs v WHERE v.id=${viewId} AND v.admin_id=${adminId}
            AND v.target_id=a.id AND v.target_type='staff_alert' AND v.action='view_staff_alert'
            AND v.details->>'revision'=a.revision::text AND v.created_at>=(now() AT TIME ZONE 'UTC')-interval '30 minutes')

@@ -29,6 +29,7 @@ import {
   bannedUsers,
   ipBans,
   adminActionLogs,
+  staffAlerts,
   adminSessions,
   adminPasswordResetTokens,
   userCredentials,
@@ -2553,11 +2554,15 @@ export class DatabaseStorage implements IStorage {
       
       await tx.delete(csrfTokens).where(eq(csrfTokens.userId, userId));
       
-      await tx.delete(bannedUsers).where(
-        or(eq(bannedUsers.userId, userId), eq(bannedUsers.bannedBy, userId))
-      );
-      
-      await tx.delete(adminActionLogs).where(eq(adminActionLogs.adminId, userId));
+      // The person's own ban record goes with their account. Bans they issued
+      // as staff, their action log and alerts about them stay: deleting a
+      // moderator must never unban the members they banned or erase the
+      // record of what they did. Clear only the link to them, explicitly —
+      // never leave this bookkeeping to an FK (see CLAUDE.md). (2026-12-22)
+      await tx.delete(bannedUsers).where(eq(bannedUsers.userId, userId));
+      await tx.update(bannedUsers).set({ bannedBy: null }).where(eq(bannedUsers.bannedBy, userId));
+      await tx.update(adminActionLogs).set({ adminId: null }).where(eq(adminActionLogs.adminId, userId));
+      await tx.update(staffAlerts).set({ moderatorId: null }).where(eq(staffAlerts.moderatorId, userId));
 
       // Explicitly delete the crown-jewel identity/PII rows rather than relying
       // solely on ON DELETE CASCADE — a prod DB predating a migration can be

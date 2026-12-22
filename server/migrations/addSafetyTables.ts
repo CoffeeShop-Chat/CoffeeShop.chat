@@ -206,7 +206,7 @@ export async function addSafetyTables() {
       CREATE INDEX IF NOT EXISTS emergency_active_idx ON moderation_approvals((targets[1]),expires_at) WHERE kind='emergency';
       CREATE TABLE IF NOT EXISTS staff_alerts (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        moderator_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        moderator_id uuid REFERENCES users(id) ON DELETE SET NULL,
         rule text NOT NULL,scope text NOT NULL,hits integer NOT NULL,total integer,
         threshold text NOT NULL,events jsonb NOT NULL,revision uuid NOT NULL DEFAULT gen_random_uuid(),
         opened_at timestamptz NOT NULL DEFAULT now(),last_at timestamptz NOT NULL,
