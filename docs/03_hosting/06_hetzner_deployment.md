@@ -318,14 +318,32 @@ is the same pipeline aimed at the live database, with the app stopped first.
 
 **Updating** (future deploys):
 
+Production deploys **only `main` of the public repo** (`origin` on the box is
+`https://github.com/CoffeeShop-Chat/CoffeeShop.chat.git`, read-only over HTTPS). Never
+deploy a branch or a merge made on the server: between 20 and 22 December 2026
+production ran merges that existed only on the box, so neither repo matched the code
+serving users (fixed by public PR #35).
+
+Build and migrate first, while the old app keeps serving, and switch only when both
+succeed. A plain `up -d --build` stops the old app before the new `migrate` has passed,
+so a failed migration means downtime (2026-12-22: about 6 minutes, until the previous
+image was restored).
+
 ```bash
 cd /opt/geowhisper
-git pull
-docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+APP_DIR=/opt/geowhisper ./deploy/backup.sh          # encrypted backup first
+git fetch origin && git checkout main && git merge --ff-only origin/main
+docker tag geowhisper-app geowhisper-app:rollback-$(date +%Y%m%d-%H%M)   # current image
+C="docker compose -f docker-compose.prod.yml --env-file .env.production"
+$C build app migrate                                 # old app still serving
+$C up --no-deps --no-build migrate                   # must exit 0 before going on
+$C up -d --no-deps --no-build app                    # the switch: a few seconds
+curl -s -o /dev/null -w '%{http_code}\n' https://coffeeshop.chat/api/health   # 200
 ```
 
-The one-shot `migrate` service runs first; then the `app` container restarts on the
-new image. Smoke-test once now to confirm the update path is clean.
+If `migrate` fails, nothing has changed for users: read `docker logs geowhisper-migrate-1`,
+fix, and run it again. A long build over SSH can drop the connection; the build carries
+on, so reconnect and check `tail /tmp/<log>` instead of starting a second build.
 
 `db:push` in the `migrate` step drops the two geography GiST indexes
 (`posts_location_geog_gist_idx`, `users_location_geog_gist_idx`) because drizzle-kit does
@@ -333,7 +351,14 @@ not know them; the app recreates them at boot (`server/migrations/addGeographyIn
 On today's data that takes milliseconds. On a very large `posts` table the rebuild briefly
 blocks writes to it during startup.
 
-**Rolling back:**
+**Rolling back:** the quickest way is the image tagged before the deploy, with no rebuild:
+
+```bash
+docker tag geowhisper-app:rollback-<stamp> geowhisper-app
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --no-deps --no-build app
+```
+
+Or rebuild an older commit:
 
 ```bash
 git checkout <previous-commit>
