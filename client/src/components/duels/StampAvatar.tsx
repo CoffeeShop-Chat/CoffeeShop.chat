@@ -1,26 +1,22 @@
-import React from "react";
-import { cn } from "@/lib/utils";
+import { StampAvatar as SharedStampAvatar } from "@/components/ui/StampAvatar";
+import { botAvatar, type AvatarPattern } from "@/lib/avatar";
 
-const SIZES = {
-  sm: "w-8 h-8 text-base",
-  base: "w-11 h-11 text-lg",
-  lg: "w-20 h-20 text-4xl",
-} as const;
+/** DuelBot's fixed tile (espresso), as before; it has no generated avatar. */
+export const DUELBOT_COLOR = "#2B221A";
 
-// Deterministic warm-paper tint per name so tiles look generated, never random.
-const TINTS = [
-  "bg-secondary text-secondary-foreground",
-  "bg-primary text-primary-foreground",
-  "bg-crema-deep text-primary-foreground",
-  "bg-success text-primary-foreground",
-  "bg-warn text-primary-foreground",
-] as const;
-
-function tintFor(seed: string, isBot: boolean): string {
-  if (isBot) return "bg-secondary text-secondary-foreground";
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  return TINTS[h % TINTS.length];
+/**
+ * Props for the app-wide StampAvatar, so a person looks the same on the Duels
+ * page as everywhere else (the page used to tint by its own hash; 2026-12-17).
+ */
+export function duelAvatarProps(
+  name: string,
+  isBot: boolean,
+): { seed: string; pattern?: AvatarPattern; color?: string } {
+  const seed = name ?? "";
+  const fixed = botAvatar(seed);
+  if (fixed) return { seed, pattern: fixed.pattern, color: fixed.color };
+  if (isBot) return { seed, color: DUELBOT_COLOR };
+  return { seed };
 }
 
 export function StampAvatar({
@@ -31,21 +27,8 @@ export function StampAvatar({
 }: {
   name: string;
   isBot?: boolean;
-  size?: keyof typeof SIZES;
+  size?: "sm" | "base" | "lg";
   className?: string;
 }) {
-  const glyph = (name?.trim()?.[0] ?? "?").toUpperCase();
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "shrink-0 inline-flex items-center justify-center rounded-[10px] font-display leading-none",
-        SIZES[size],
-        tintFor(name ?? "", isBot),
-        className,
-      )}
-    >
-      {glyph}
-    </span>
-  );
+  return <SharedStampAvatar {...duelAvatarProps(name, isBot)} size={size} className={className} />;
 }

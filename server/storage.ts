@@ -3720,6 +3720,12 @@ export class DatabaseStorage implements IStorage {
         sql`NOT EXISTS (SELECT 1 FROM ${ignoredUsers} iu WHERE
               (iu.user_id = ${excludeUserId} AND iu.ignored_user_id = ${users.id})
            OR (iu.user_id = ${users.id} AND iu.ignored_user_id = ${excludeUserId}))`,
+        // Never offer someone you already have an open duel with, either way
+        // (walkthrough 2026-12-17: "Find a duel" matched the same person twice).
+        sql`NOT EXISTS (SELECT 1 FROM ${duels} od WHERE
+              od.status IN ('pending', 'active', 'awaiting_opponent')
+              AND ((od.challenger_id = ${excludeUserId} AND od.opponent_id = ${users.id})
+                OR (od.challenger_id = ${users.id} AND od.opponent_id = ${excludeUserId})))`,
         // band on coalesced rating (default 1500 when no stats row yet)
         sql`COALESCE(${userGameStats.glickoRating}, 1500) > ${minRating}`,
         sql`COALESCE(${userGameStats.glickoRating}, 1500) < ${maxRating}`,

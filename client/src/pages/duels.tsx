@@ -12,6 +12,7 @@ import {
   type EnrichedDuel,
 } from "@/lib/duelApi";
 import { StampAvatar } from "@/components/duels/StampAvatar";
+import { duelRowSummary } from "@/lib/duelRow";
 import { expiresInLabel } from "@/lib/duelExpiry";
 import { CountdownRing } from "@/components/duels/CountdownRing";
 import { VersusBlock } from "@/components/duels/VersusBlock";
@@ -155,8 +156,6 @@ function Rec({ n, label, tone }: { n: number; label: string; tone: string }) {
 
 function DuelRow({ d, onPlay }: { d: EnrichedDuel; onPlay: (d: EnrichedDuel) => void }) {
   const name = d.isBotOpponent ? "DuelBot" : d.opponentUsername ?? "Opponent";
-  const yourScore = d.uiStatus === "your-turn" ? "—" : String(d.yourScore);
-  const oppScore = d.opponentScore === null ? "—" : String(d.opponentScore);
   return (
     <div className="flex items-center gap-3 px-3.5 py-3.5 min-h-[44px]">
       <StampAvatar name={name} isBot={d.isBotOpponent} />
@@ -169,11 +168,8 @@ function DuelRow({ d, onPlay }: { d: EnrichedDuel; onPlay: (d: EnrichedDuel) => 
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2 mt-1.5">
-          <span className="font-mono text-[12px] text-foreground tabular-nums">
-            {yourScore} · {oppScore}
-          </span>
-          {d.meta && <span className="font-mono text-[10px] text-muted-foreground">· {d.meta}</span>}
+        <div className="mt-1.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+          {duelRowSummary(d)}
         </div>
       </div>
       {d.uiStatus === "your-turn" ? (
