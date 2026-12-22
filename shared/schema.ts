@@ -557,7 +557,8 @@ export const bannedUsers = pgTable("banned_users", {
   appealPolicy: text("appeal_policy").notNull().default("legacy"),
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
-  bannedBy: uuid("banned_by").notNull().references(() => users.id),
+  // Nullable: deleting a staff account keeps their bans in force (2026-12-22).
+  bannedBy: uuid("banned_by").references(() => users.id, { onDelete: "set null" }),
   reason: text("reason").notNull(),
   bannedAt: timestamp("banned_at").defaultNow().notNull(),
   expiresAt: timestamp("expires_at"), // null = permanent ban
@@ -680,7 +681,8 @@ export const moderationApprovals = pgTable("moderation_approvals", {
 // Free-form investigation notes are private to eligible super admins.
 export const staffAlerts = pgTable("staff_alerts", {
   id: uuid("id").primaryKey().defaultRandom(),
-  moderatorId: uuid("moderator_id").notNull().references(()=>users.id,{onDelete:"cascade"}),
+  // Nullable: alerts about a staff member outlive their account (2026-12-22).
+  moderatorId: uuid("moderator_id").references(()=>users.id,{onDelete:"set null"}),
   rule: text("rule").notNull(),
   scope: text("scope").notNull(),
   hits: integer("hits").notNull(),
@@ -838,7 +840,8 @@ export const adminLockdownAlerts = pgTable("admin_lockdown_alerts", {
 // Admin action logs for audit trail
 export const adminActionLogs = pgTable("admin_action_logs", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  adminId: uuid("admin_id").notNull().references(() => users.id),
+  // Nullable: the log outlives the staff account that wrote it (2026-12-22).
+  adminId: uuid("admin_id").references(() => users.id, { onDelete: "set null" }),
   action: varchar("action", { length: 50 }).notNull(), // ban_user, delete_post, delete_user, review_report
   targetType: varchar("target_type", { length: 20 }).notNull(), // user, post, report
   targetId: uuid("target_id").notNull(),

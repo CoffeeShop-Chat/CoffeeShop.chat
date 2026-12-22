@@ -95,11 +95,33 @@ describe("links while new", () => {
     expect(res.body.message).toBe(LINK_MESSAGE);
   });
 
-  it("allows a link in a conversation the other person started", async () => {
+  // Founder decision 2026-12-22: no links from a new account in ANY message for
+  // its first 24 hours. Only checking the first message to a stranger let a
+  // day-old account say "hi" and then send an off-platform link — the grooming
+  // pattern the Child Safety Policy names.
+  it("refuses a link after a harmless first message", async () => {
+    const a = await createAuthedUser();
+    const s = await createAuthedUser();
+    expect((await dm(a, s.id, "hi")).status).toBe(200);
+    const res = await dm(a, s.id, "add me here: wa.me/8801700000000");
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe(LINK_MESSAGE);
+  });
+
+  it("refuses a link even in a conversation the other person started", async () => {
     const a = await createAuthedUser();
     const s = await createAuthedUser();
     await storage.createMessage({ senderId: s.id, receiverId: a.id, content: "send me the link" });
-    expect((await dm(a, s.id, "here: example.com")).status).toBe(200);
+    const res = await dm(a, s.id, "here: example.com");
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe(LINK_MESSAGE);
+  });
+
+  it("still allows a plain reply in that conversation", async () => {
+    const a = await createAuthedUser();
+    const s = await createAuthedUser();
+    await storage.createMessage({ senderId: s.id, receiverId: a.id, content: "hello" });
+    expect((await dm(a, s.id, "hi, nice to meet you")).status).toBe(200);
   });
 
   it("refuses links in posts and comments", async () => {

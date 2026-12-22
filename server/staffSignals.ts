@@ -47,11 +47,17 @@ export async function readThresholds(tx: Tx) {
     : defaultThresholds;
 }
 
+// The staff-alert scan's own advisory lock. It used to share the moderation
+// pilot's key, so the pilot's try-lock failed while a scan ran and
+// silently dropped samples (2026-12-22). Every key has one owner
+// (tests/unit/advisoryLockKeys.test.ts).
+export const staffAlertLock = sql`SELECT pg_advisory_xact_lock(8472013018)`;
+
 // The worker and on-demand scans share the same transaction lock and clock.
 // Store a bounded set of original audit references, never chat text or audit payloads.
 export async function scanStaffAlerts() {
   return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(8472013011)`);
+    await tx.execute(staffAlertLock);
     const t = await readThresholds(tx);
     await tx.execute(sql`
    WITH recent AS MATERIALIZED (
