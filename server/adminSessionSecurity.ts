@@ -11,8 +11,12 @@ import { db } from "./db";
 import { PENDING_SESSION_MS } from "./adminTwoStep";
 
 // Retain only fixed labels. The user agent is a hint, never an identity check.
-export function deviceLabel(agent: string) {
-  const browser = /Edg[A-Za-z]*\//i.test(agent)
+export function deviceLabel(rawAgent: string) {
+  // Real user agents are a few hundred characters; a longer header is noise.
+  // Every pattern below is a fixed token, so matching stays linear (the old
+  // /Edg[A-Za-z]*\// backtracked on "edgedgedg…": CodeQL, PR #35).
+  const agent = String(rawAgent ?? "").slice(0, 512);
+  const browser = /\bEdg(?:e|A|iOS)?\//i.test(agent)
     ? "Edge"
     : /Firefox|FxiOS/i.test(agent)
     ? "Firefox"
