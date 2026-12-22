@@ -87,3 +87,28 @@ export function proposalUpdate(p: Proposal) {
     normalizedHash: hashQuestion(p.question),
   };
 }
+
+type LoggedVerdict = { approve: boolean; confidence: number; issues: string[] };
+
+/**
+ * Read a decision log (one JSON object per line, later lines win). Items with
+ * a decision other than "error" are settled. An item whose models answered but
+ * whose database step failed keeps both verdicts, so a re-run can apply them
+ * without asking the models again (a dropped DB tunnel on 2026-12-22 failed
+ * 483 writes after both models had already voted).
+ */
+export function readCheckLog(lines: string[]): { decided: Set<string>; prior: Map<string, { a: LoggedVerdict; b: LoggedVerdict }> } {
+  const decided = new Set<string>();
+  const prior = new Map<string, { a: LoggedVerdict; b: LoggedVerdict }>();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line);
+    if (e.decision !== "error") {
+      decided.add(e.id);
+      prior.delete(e.id);
+    } else if (e.a && e.b) {
+      prior.set(e.id, { a: e.a, b: e.b });
+    }
+  }
+  return { decided, prior };
+}

@@ -28,7 +28,7 @@ import { triviaQuestions } from "../shared/schema";
 import { makeClaudeProvider } from "../server/ai/cliProviders";
 import { mapLimit } from "../server/ai/concurrency";
 import { triageDecision } from "../server/ai/triagePending";
-import { sourceCheckUpdate, parseProposals, proposalUpdate } from "../server/ai/claudeCheck";
+import { sourceCheckUpdate, parseProposals, proposalUpdate, readCheckLog } from "../server/ai/claudeCheck";
 import type { RawCandidate } from "../server/ai/questionProvider";
 
 const arg = (name: string) => {
@@ -53,12 +53,8 @@ async function main() {
   // Dry runs and real runs keep separate logs; a run skips what its own log
   // already decided (errors are retried).
   const logFile = `data/claude-check-${mode}${apply ? "" : "-dryrun"}.jsonl`;
-  const decided = new Set(
-    existsSync(logFile)
-      ? readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
-          .filter((e) => e.decision !== "error").map((e) => e.id as string)
-      : [],
-  );
+  // Verdicts from items whose database step failed are reused, not re-asked.
+  const { decided, prior } = readCheckLog(existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : []);
 
   type Item = { id: string; cand: RawCandidate; proposal?: ReturnType<typeof parseProposals>[number] };
   let items: Item[];
@@ -84,7 +80,10 @@ async function main() {
   await mapLimit(items, Number(process.env.AI_CLAUDE_CONCURRENCY ?? 2), async (item) => {
     let entry: Record<string, unknown> = { id: item.id, at: new Date().toISOString() };
     try {
-      const [a, b] = await Promise.all([first.verifyAccuracy!(item.cand), second.verifyAccuracy!(item.cand)]);
+      const reused = prior.get(item.id);
+      const [a, b] = reused
+        ? [reused.a, reused.b]
+        : await Promise.all([first.verifyAccuracy!(item.cand), second.verifyAccuracy!(item.cand)]);
       const decision = triageDecision(a, b);
       entry = { ...entry, decision, a: { approve: a.approve, confidence: a.confidence, issues: a.issues }, b: { approve: b.approve, confidence: b.confidence, issues: b.issues } };
       counts[decision]++;

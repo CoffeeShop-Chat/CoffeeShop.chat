@@ -4,7 +4,7 @@
  * rules decide what each outcome does to a production row.
  */
 import { describe, it, expect } from "vitest";
-import { sourceCheckUpdate, parseProposals, proposalUpdate } from "../../server/ai/claudeCheck";
+import { sourceCheckUpdate, parseProposals, proposalUpdate, readCheckLog } from "../../server/ai/claudeCheck";
 
 describe("sourceCheckUpdate", () => {
   it("both models approve: stays live, relabelled as checked", () => {
@@ -52,5 +52,30 @@ describe("proposalUpdate", () => {
     expect(u.correctAnswer).toBe("A");
     expect(u.wrongAnswers).toEqual(["B", "C", "D"]);
     expect(u.normalizedHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("readCheckLog", () => {
+  const v = (approve: boolean) => ({ approve, confidence: 0.9, issues: [] });
+  it("marks decided items and keeps the verdicts of items whose write failed", () => {
+    const lines = [
+      JSON.stringify({ id: "a", decision: "publish", a: v(true), b: v(true), applied: true }),
+      JSON.stringify({ id: "b", decision: "error", a: v(true), b: v(false), message: "Failed query" }),
+      JSON.stringify({ id: "c", decision: "error", message: "claude CLI timed out" }),
+      "",
+    ];
+    const { decided, prior } = readCheckLog(lines);
+    expect([...decided]).toEqual(["a"]);
+    expect(prior.get("b")).toEqual({ a: v(true), b: v(false) });
+    expect(prior.has("c")).toBe(false); // no verdicts: ask the models again
+  });
+  it("a later success settles an item that failed before", () => {
+    const lines = [
+      JSON.stringify({ id: "b", decision: "error", a: v(true), b: v(true) }),
+      JSON.stringify({ id: "b", decision: "publish", a: v(true), b: v(true), applied: true }),
+    ];
+    const { decided, prior } = readCheckLog(lines);
+    expect(decided.has("b")).toBe(true);
+    expect(prior.has("b")).toBe(false);
   });
 });
