@@ -23,6 +23,13 @@ RUN npm ci
 
 COPY . .
 
+# The runtime user must be able to read every source file: the migrate step
+# runs scripts with tsx from /app at runtime. COPY keeps the build host's file
+# modes, and a checkout with owner-only (600) files made `ensure:trivia` fail
+# with EACCES and stopped a deploy (2026-12-22). Normalise instead of trusting
+# the host.
+RUN chmod -R a+rX /app
+
 # Client-side build-time vars are baked into the bundle here. They must be present
 # at `npm run build` time (compose passes them as build args from .env.production).
 # Empty is safe: analytics/web-push stay OFF when unset. (audit F-M08)
