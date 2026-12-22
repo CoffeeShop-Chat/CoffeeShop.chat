@@ -36,6 +36,8 @@ scripts/backup.local.env
 # Trivia DB export (scripts/export-trivia-questions.ts output). Not shipped: the question pool
 # mixes sources with different licences — see README "Trivia content".
 data/trivia-questions-export.json
+# Decision logs of scripts/claude-check-trivia.ts (question ids + verdicts)
+data/claude-check-*.jsonl
 
 # Private legal / audit working papers
 docs/10_governance/legal-review-package_*.md
