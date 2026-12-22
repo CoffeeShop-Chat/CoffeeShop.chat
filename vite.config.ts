@@ -5,6 +5,19 @@ import path from "path";
 export default defineConfig({
   plugins: [
     react(),
+    // Plugin to inject environment variables into HTML
+    {
+      name: 'html-transform',
+      transformIndexHtml(html: string) {
+        // Read the GA4 id from the build environment — never hardcode it, or every
+        // build (incl. dev/staging) would ship prod analytics. Empty → the inline
+        // loader's `startsWith('G-')` guard skips gtag entirely (analytics off). (F-M08)
+        return html.replace(
+          '%VITE_GA4_MEASUREMENT_ID%',
+          process.env.VITE_GA4_MEASUREMENT_ID ?? ''
+        );
+      },
+    },
   ],
   resolve: {
     alias: {

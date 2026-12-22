@@ -31,9 +31,13 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     
+    <!-- DNS Prefetch for external resources -->
+    <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
+    
     <!-- Preconnect to critical origins -->
     <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
 
     <!-- Café Quotidien type system: Bricolage Grotesque (display), Geist (body), JetBrains Mono (utility) -->
     <link
@@ -45,5 +49,25 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     
+    <!-- Defer Google Analytics to after page load -->
+    <script>
+      window.addEventListener('load', function() {
+        window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
+        if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+          var script = document.createElement('script');
+          script.async = true;
+          script.src = 'https://www.googletagmanager.com/gtag/js?id=' + window.GA4_MEASUREMENT_ID;
+          document.head.appendChild(script);
+
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          window.gtag = gtag;
+          gtag('js', new Date());
+          gtag('config', window.GA4_MEASUREMENT_ID, {
+            send_page_view: false
+          });
+        }
+      });
+    </script>
   </body>
 </html>

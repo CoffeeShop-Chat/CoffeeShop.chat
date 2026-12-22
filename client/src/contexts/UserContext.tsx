@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useRef } from 'react';
 import type { UserWithInterests } from '@shared/schema';
+import { trackUserCreated, setUserProperties, analyticsUserProperties } from '@/lib/analytics';
 import { queryClient } from '@/lib/queryClient';
 import { disableWebPush } from "@/lib/webPush";
 import { checkCurrentSession } from '@/lib/currentSession';
@@ -70,6 +71,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, []);
   const [authReady, setAuthReady] = useState(false);
 
+  const hasTrackedUser = useRef(false);
   const csrfRefreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const csrfRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const csrfLongRetryIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -106,6 +108,19 @@ export function UserProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('user', JSON.stringify(user));
     } else {
       localStorage.removeItem('user');
+    }
+  }, [user]);
+
+  // Track user creation and properties in GA4
+  useEffect(() => {
+    if (user && !hasTrackedUser.current) {
+      hasTrackedUser.current = true;
+
+      // Track user creation event
+      trackUserCreated(user.id.toString(), analyticsUserProperties(user));
+    } else if (user) {
+      // Update user properties if user data changes
+      setUserProperties(analyticsUserProperties(user));
     }
   }, [user]);
 

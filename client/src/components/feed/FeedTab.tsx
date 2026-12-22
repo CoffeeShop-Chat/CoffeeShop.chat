@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { useUser } from '@/contexts/UserContext';
 import { useToast } from '@/hooks/use-toast';
 import { UserActionDialog } from '@/components/ui/user-action-dialog';
 import { PostReportDialog } from './PostReportDialog';
+import { trackFeedPostCreated, trackFeedPostViewed } from '@/lib/analytics';
 import { FeedList } from './FeedList';
 import type { PostWithAuthor } from '@shared/schema';
 
@@ -57,12 +58,19 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
       });
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      const content = newPost.trim();
       setNewPost('');
       queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
       toast({
         title: "posted",
         description: "Your note is on the board."
+      });
+
+      // Track feed post creation
+      trackFeedPostCreated({
+        post_id: data?.id,
+        content_length: content.length,
       });
     },
     onError: async (error) => {
@@ -148,6 +156,16 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
       setReportDialogOpen(true);
     }
   };
+
+  // Track when posts are viewed
+  useEffect(() => {
+    if (posts.length > 0) {
+      // Track viewing the first post in the feed as a proxy for feed engagement
+      trackFeedPostViewed({
+        post_type: feedMode,
+      });
+    }
+  }, [posts.length, feedMode]);
 
   if (!user) return null;
 

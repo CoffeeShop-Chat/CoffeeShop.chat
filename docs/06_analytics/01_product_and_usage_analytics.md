@@ -1,16 +1,6 @@
 # Product and Usage Analytics
 
-## December 2026 web release candidate
-
-The launch build omits the GA4 loader, resource hints and event calls. Existing measurement IDs are ignored. The server policy excludes the analytics script and collection endpoints. Verify the built files and a fresh browser session before release. Google Fonts remains a separate external service. Mobile telemetry has a separate implementation.
-
-Keep tracking disabled until the consent flow and data collection have been reviewed. Never send full URLs, session values, account or post identifiers, precise locations or demographic properties. Use aggregate server metrics to monitor the launch.
-
-## Archived implementation before the launch candidate
-
-The following notes describe the previous code. They are retained for reference only.
-
-GeoWhisper used Google Analytics 4 (GA4) for product and usage analytics. All tracking is
+GeoWhisper uses Google Analytics 4 (GA4) for product and usage analytics. All tracking is
 client-side, deferred for performance, and deliberately free of personally identifiable
 information (PII).
 
@@ -113,11 +103,13 @@ Sends a `page_view` event. Defaults to `document.title`, `window.location.href`,
 setUserProperties(properties: UserProperties)
 ```
 
-Sets non-PII user dimensions: `interests`, `location` (city/region string, never
-coordinates), `age_range`, `gender`, and `user_type` (`'anonymous'` or `'registered'`).
-A `user_id` field exists in the interface but is **not** passed to `window.gtag` in
-`setUserProperties`; only a surrogate `userId` is forwarded in `trackUserCreated` via the
-`sign_up` event. No email addresses, real names, or precise GPS coordinates are ever sent.
+The web app sends exactly two user dimensions, built by `analyticsUserProperties()`
+(`client/src/lib/analytics.ts`): `location` = the person's **country** (or nothing) and
+`user_type` = `'anonymous'`. Age range, gender, interests, city, coordinates, usernames and
+user ids are never sent — the Privacy Policy promises "aggregate, anonymised usage
+measurement … approximate region". Until 2026-12-22 age range, gender and interests were
+sent too; pinned now by `tests/unit/analyticsUserProperties.test.ts`. The `sign_up` event
+carries no user id either.
 
 ### Tracked Events
 
@@ -148,10 +140,9 @@ in the analytics layer:
 
 - **No PII in events.** User display names, email addresses, and raw GPS coordinates are
   never passed to `window.gtag`.
-- **Surrogate IDs only.** Where a `user_id` is forwarded (e.g., `sign_up`), it is the
-  app's internal UUID, not a resolvable identity.
-- **Location is coarse.** The `location` user property, if set, represents a city or
-  district string — not a latitude/longitude pair. Coordinate data is rounded to 0.001°
+- **No IDs.** No user id is forwarded, not even with `sign_up`.
+- **Location is coarse.** The `location` user property, if set, is the country — never a
+  city, district or latitude/longitude pair. Coordinate data is rounded to 0.001°
   (~111 m) precision at the API layer and is never surfaced client-side in analytics calls.
 - **`user_type` dimension.** The `user_type` property (`'anonymous'` / `'registered'`)
   lets you segment the GA4 audience without identifying individuals.

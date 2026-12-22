@@ -5,6 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UserWithInterests } from '@shared/schema';
 
+vi.mock('@/lib/analytics', () => ({
+  trackUserCreated: vi.fn(),
+  setUserProperties: vi.fn(),
+  analyticsUserProperties: vi.fn(() => ({ user_type: 'anonymous' })),
+}));
 vi.mock('@/lib/queryClient', () => ({
   queryClient: { clear: vi.fn() },
 }));

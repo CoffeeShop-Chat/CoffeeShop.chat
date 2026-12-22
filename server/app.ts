@@ -65,6 +65,9 @@ export function buildScriptSrc(nonce: string, isProd: boolean): string[] {
   return [
     "'self'",
     isProd ? scriptNonce(nonce) : "'unsafe-inline'",
+    // Google Analytics 4 (founder decision 2026-12-16; see client/index.html).
+    "https://www.googletagmanager.com",
+    "https://www.google-analytics.com",
   ];
 }
 
@@ -170,7 +173,7 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: process.env.NODE_ENV === 'production'
-          ? ["'self'", (_req, res) => scriptNonce((res as Response).locals.nonce)]
+          ? ["'self'", (_req, res) => scriptNonce((res as Response).locals.nonce), "https://www.googletagmanager.com", "https://www.google-analytics.com"]
           : buildScriptSrc('', false),
         styleSrc: [
           "'self'",
@@ -189,6 +192,8 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
           "'self'",
           "wss:",
           "ws:",
+          "https://*.google-analytics.com",
+          "https://*.analytics.google.com",
         ],
         fontSrc: [
           "'self'",
