@@ -74,6 +74,7 @@ npx tsx --env-file=.env scripts/cross-verify-codex-validated.ts [--apply] # supp
 
 # Seeding / admin (run via tsx)
 npx tsx scripts/createAdmin.ts      # Create an admin user
+npx tsx scripts/checkReviewerCoverage.ts --email admin@example.org  # Preview reviewer loss before changing access
 npx tsx scripts/seedMockUsers.ts    # Seed mock users (refuses to run if NODE_ENV=production)
 
 # Closed-beta invite codes (needs DATABASE_URL; the joining rule gates signup)

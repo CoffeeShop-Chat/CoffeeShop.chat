@@ -1,3 +1,4 @@
+import {useGrant} from "./AdminPermissions";
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AlertCircle, HelpCircle, MinusCircle } from 'lucide-react';
 import {
@@ -32,10 +33,11 @@ function ago(value: string | null): string {
 function AccountRow({ u, checked, onToggle, secondary }: {
   u: NetworkUser; checked: boolean; onToggle: () => void; secondary?: boolean;
 }) {
+  const canBan=useGrant("bans");
   const id = `sn-${secondary ? 'near' : 'same'}-${u.id}`;
   return (
     <li className={`grid grid-cols-[28px_1fr_auto] items-center gap-3 px-4 py-3 ${u.isBanned ? 'bg-muted/60' : ''}`}>
-      <Checkbox id={id} checked={checked} disabled={u.isBanned} onCheckedChange={onToggle} aria-label={`Select ${u.username}`} />
+      {canBan?<Checkbox id={id} checked={checked} disabled={u.isBanned} onCheckedChange={onToggle} aria-label={`Select ${u.username}`} />:<span/>}
       <label htmlFor={id} className="min-w-0 space-y-0.5">
         <span className="block truncate text-sm font-medium text-foreground">{u.username}</span>
         <span className="block text-[12.5px] text-muted-foreground">
@@ -57,6 +59,7 @@ export default function SameNetworkPanel({ user, onClose, onChanged }: SameNetwo
   const [data, setData] = useState<SameNetworkResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const canBan=useGrant("bans");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<'ban' | 'block' | null>(null);
 
@@ -137,10 +140,10 @@ export default function SameNetworkPanel({ user, onClose, onChanged }: SameNetwo
         ) : (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              {canBan && <div className="flex items-center gap-2.5 text-[13px] font-medium">
                 <Checkbox id="sn-all" checked={allSelected} onCheckedChange={toggleAll} disabled={selectable.length === 0} />
                 <label htmlFor="sn-all">Select all not banned</label>
-              </div>
+              </div>}
               <span className="font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">Same network · {same.length}</span>
             </div>
             <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
@@ -198,7 +201,7 @@ export default function SameNetworkPanel({ user, onClose, onChanged }: SameNetwo
 
           <div className="flex-1 overflow-y-auto px-6 py-4">{body}</div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-6 py-4">
+          {canBan && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-6 py-4">
             <div className="flex flex-col gap-1">
               <Button
                 variant="outline"
@@ -215,7 +218,7 @@ export default function SameNetworkPanel({ user, onClose, onChanged }: SameNetwo
             <Button variant="destructive" onClick={() => setDialog('ban')} disabled={selectedUsers.length === 0}>
               Ban {selectedUsers.length > 0 ? `${selectedUsers.length} ` : ''}selected…
             </Button>
-          </div>
+          </div>}
         </SheetContent>
       </Sheet>
 

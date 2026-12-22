@@ -1,3 +1,4 @@
+import { addSafetyTables } from "../../server/migrations/addSafetyTables";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -19,7 +20,7 @@ const base = "/api/admin/moderation";
 const get = () => request(app).get(base).set("Cookie",auth.adminCookie).expect(200);
 const pause = (feature: string, minutes = 15) =>
   request(app).put(base+"/pauses").set("Cookie",auth.adminCookie).set("X-CSRF-Token",csrf).send({feature, minutes});
-beforeAll(async () => { ({ app } = await createApp()); });
+beforeAll(async () => { await addSafetyTables(); ({ app } = await createApp()); });
 beforeEach(async () => {
   await resetDb();
   auth = await seedAdminSession();

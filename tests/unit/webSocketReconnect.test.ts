@@ -143,3 +143,72 @@ describe("WebSocketProvider reconnection", () => {
     expect(FakeWebSocket.instances.length).toBe(before + 1);
   });
 });
+
+describe("browser heartbeat negotiation", () => {
+  function authenticate(heartbeat?: boolean) {
+    latest().serverOpens();
+    latest().onmessage?.({ data: JSON.stringify({ type: "authenticated", userId: "u1", heartbeat }) });
+  }
+
+  it("replaces a silent path without waiting for close and ignores late events", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    await mountProvider();
+    const old = latest();
+    expect(old.url).toContain("/ws?heartbeat=1");
+    await act(async () => { authenticate(true); });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        old.onmessage?.({ data: '{"type":"heartbeat"}' });
+      });
+    }
+    await act(async () => { vi.advanceTimersByTime(5999); });
+    expect(old.closedByClient).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(old.closedByClient).toBe(true);
+    expect(latest()).toBe(old);
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(latest()).not.toBe(old);
+    await act(async () => { authenticate(true); old.serverDrops(); vi.advanceTimersByTime(5000); });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(latest().closedByClient).toBe(false);
+    expect(invalidateQueries).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses the slower ping timeout with an older server", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    await mountProvider();
+    await act(async () => { authenticate(); vi.advanceTimersByTime(89_999); });
+    expect(latest().closedByClient).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(latest().closedByClient).toBe(true);
+  });
+
+  it("bounds stalled authentication and backs off before retrying", async () => {
+    await mountProvider();
+    await act(async () => { latest().serverOpens(); vi.advanceTimersByTime(15_000); });
+    expect(latest().closedByClient).toBe(true);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+});
+
+it("checks a suspended tab on return and cancels the pending retry on unmount", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  await mountProvider();
+  const first = latest();
+  await act(async () => {
+    first.serverOpens();
+    first.onmessage?.({ data: JSON.stringify({ type: "authenticated", userId: "u1", heartbeat: true }) });
+    vi.advanceTimersByTime(10_000);
+  });
+  expect(first.closedByClient).toBe(false);
+  hidden.mockReturnValue(false);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(first.closedByClient).toBe(true);
+  await act(async () => { root.render(null); });
+  await act(async () => { vi.advanceTimersByTime(20_000); });
+  expect(FakeWebSocket.instances).toHaveLength(1);
+});

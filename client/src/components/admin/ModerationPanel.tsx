@@ -1,3 +1,4 @@
+import {useGrant} from "./AdminPermissions";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronRight, Clock, RefreshCw } from "lucide-react";
@@ -122,6 +123,8 @@ function LocalSummary({ item }: { item: QueueItem }) {
 }
 
 export default function ModerationPanel({ canPause, initialDeadline = "all", openAppeals }: { canPause: boolean; initialDeadline?: DeadlineFilter; openAppeals?: () => void }) {
+  const canOpenEvidence=useGrant("evidence");
+  const canInvestigate=useGrant("investigations");
   const [offset, setOffset] = useState(0);
   const [deadline, setDeadline] = useState<DeadlineFilter>(initialDeadline);
   const [selected, select] = useState<QueueItem | null>(null);
@@ -232,11 +235,11 @@ export default function ModerationPanel({ canPause, initialDeadline = "all", ope
           {liveSelection?.confirmedCount && (
             <p className="rounded-lg border bg-muted/40 p-3 text-sm">
               <strong>{liveSelection.confirmedCount} confirmed cases in the last {confirmedHistoryDays} days.</strong>{" "}
-              Open the risk timeline to check those decisions. Assess this report on its own evidence.
+              {canInvestigate && "Open the risk timeline to check those decisions. "}Assess this report on its own evidence.
             </p>
           )}
           <Detail reportId={selected.id} onResolved={close} onWorkChanged={reload} />
-          {data.reviewEnabled && selected.kind !== "profile" && selected.kind !== "pilot" && <LocalSummary item={selected} />}
+          {canOpenEvidence && data.reviewEnabled && selected.kind !== "profile" && selected.kind !== "pilot" && <LocalSummary item={selected} />}
         </Card>
       ) : (
         <Card className="px-4 md:px-6">

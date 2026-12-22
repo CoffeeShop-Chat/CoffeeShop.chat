@@ -90,7 +90,7 @@ export async function getAgeCheck(userId: string) {
   return row ? describe(row) : null;
 }
 
-export async function reportsWithAgeStatus(reports: UserReport[]) {
+export async function reportsWithAgeStatus<T extends UserReport>(reports: T[]) {
   const ids = reports
     .filter((r) => r.status === "pending" && isAgeConcern(r))
     .map((r) => r.id);

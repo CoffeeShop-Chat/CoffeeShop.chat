@@ -43,6 +43,9 @@ async function enrol() {
   const setup = await agent.post("/api/admin/auth/two-step/setup").send({});
   const confirm = await agent.post("/api/admin/auth/two-step/setup/confirm").send({ code: totpCode(setup.body.secret, now()) });
   expect(confirm.status).toBe(200);
+  const pendingCookie = res.get("set-cookie")![0].split(";")[0];
+  expect(confirm.get("set-cookie")![0].split(";")[0]).not.toBe(pendingCookie);
+  await request(app).get("/api/admin/csrf-token").set("Cookie",pendingCookie).expect(401);
   return { agent, secret: setup.body.secret as string, backupCodes: confirm.body.backupCodes as string[] };
 }
 

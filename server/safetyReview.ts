@@ -44,6 +44,10 @@ export function safetyHoldQuery(userId: string | SQL) {
     UNION ALL
     SELECT 1 FROM age_checks c JOIN user_reports r ON r.id = c.report_id
     WHERE c.user_id = ${userId} AND r.reported_user_id = c.user_id AND r.status = 'pending'
+    UNION ALL
+    SELECT 1 FROM moderation_approvals h JOIN user_reports r ON r.id=h.report_id
+    WHERE h.kind='emergency' AND h.targets[1]=${userId} AND r.reported_user_id=h.targets[1]
+      AND r.status='pending' AND h.status IN ('pending','confirmed') AND h.expires_at>clock_timestamp()
     LIMIT 1`;
 }
 

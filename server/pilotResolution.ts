@@ -1,3 +1,4 @@
+import { queueReportReview } from "./qualitySelection";
 import { mayDecide, clearWork } from "./caseWork";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -11,6 +12,8 @@ import {
 import { categoryNames, comparisonLabel, isFlag, pilotCategories } from "@shared/moderationPilot";
 import { observationLanguages } from "@shared/moderationObservation";
 import { db } from "./db";
+
+class ProtectedBan extends Error {}
 
 export const pilotDecision = z.union([
   z.object({ action: z.literal("escalate") }).strict(),
@@ -99,10 +102,14 @@ export async function resolvePilot(input: {
         const appealPolicy = decision.feedback.category === "age" ? "age"
           : decision.feedback.category === "exploitation" ? "child_safety" : "standard";
         const ban = { appealPolicy, bannedBy: adminId, bannedAt: now, reason, expiresAt: null, isActive: true };
-        await tx
-          .insert(bannedUsers)
+        const [applied] = await tx.insert(bannedUsers)
           .values({ userId, ...ban })
-          .onConflictDoUpdate({ target: bannedUsers.userId, set: ban });
+          .onConflictDoUpdate({
+            target: bannedUsers.userId, set: ban,
+            setWhere: sql`banned_users.appeal_policy <> 'child_safety' OR NOT banned_users.is_active
+              OR banned_users.expires_at <= clock_timestamp() AT TIME ZONE 'UTC'`,
+          }).returning({id:bannedUsers.id});
+        if (!applied) throw new ProtectedBan();
       }
       await tx.insert(moderationActions).values({
         action: kind,
@@ -117,6 +124,10 @@ export async function resolvePilot(input: {
         .insert(adminActionLogs)
         .values({ adminId, ipAddress, action, targetType: "user", targetId: userId, details: { reportId } });
     }
+    await queueReportReview(tx,'user',reportId,decision.action);
     return { status, reason } as const;
+  }).catch(error => {
+    if (error instanceof ProtectedBan) { return {error:"An active child-safety ban already protects this account."} as const; }
+    throw error;
   });
 }

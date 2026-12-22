@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { WebSocket } from "ws";
 import { afterEach, expect, it, vi } from "vitest";
-import { watchSocket } from "../../server/socketLiveness";
+import { startBrowserHeartbeat, watchSocket } from "../../server/socketLiveness";
 
 function fixture() {
   vi.useFakeTimers();
@@ -47,5 +47,20 @@ it("handles errors before authentication and releases only once", () => {
   ws.emit("error", new Error("peer disconnected"));
   ws.emit("close");
   expect(release).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("sends browser heartbeats only while writable and clears the timer on close", () => {
+  vi.useFakeTimers();
+  const ws = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, bufferedAmount: 10, send: vi.fn(),
+  });
+  startBrowserHeartbeat(ws as unknown as WebSocket);
+  vi.advanceTimersByTime(2500);
+  expect(ws.send).not.toHaveBeenCalled();
+  ws.bufferedAmount = 0;
+  vi.advanceTimersByTime(2500);
+  expect(ws.send).toHaveBeenCalledWith('{"type":"heartbeat"}');
+  ws.emit("close");
   expect(vi.getTimerCount()).toBe(0);
 });

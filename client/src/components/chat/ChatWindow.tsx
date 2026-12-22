@@ -27,6 +27,7 @@ import { botAvatar } from '@/lib/avatar';
 import { UserReportDialog } from '@/components/user-report-dialog';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
 import { isBot } from '@/lib/botUtils';
+import { readChatHistory } from '@/lib/chatHistory';
 import { chatSendRoute } from '@/lib/chatSendRoute';
 import { TriviaTicket, parseTriviaQuestion, activeTriviaIndex } from '@/components/chat/TriviaTicket';
 import { AddFriend } from '@/components/friends/AddFriend';
@@ -89,10 +90,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   // Fetch conversation messages
   const { data: conversationMessages = [] } = useQuery({
     queryKey: ['/api/messages', userId],
-    queryFn: async () => {
-      const response = await apiRequest('GET', `/api/messages/${userId}`, undefined);
-      return response.json() as Promise<Message[]>;
-    },
+    queryFn: ({ signal, queryKey }) =>
+      readChatHistory(userId, signal, queryClient.getQueryData(queryKey) !== undefined) as Promise<Message[]>,
     enabled: authReady && !!user && !!userId,
     // While the socket is down, replies can't arrive live: check every 10 s.
     refetchInterval: isConnected ? false : 10_000,

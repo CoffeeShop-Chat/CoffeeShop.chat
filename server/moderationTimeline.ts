@@ -66,6 +66,7 @@ export async function moderationTimeline(
             WHEN context_type='pilot' THEN 'Context review'
             WHEN reasons->>0 = ${evasionReason} THEN 'Possible ban evasion'
             WHEN reasons->>0 IN ('safety: age_review','safety: age_disclosure') THEN 'Age concern'
+            WHEN reasons->>0 = 'safety: exploitation_review' THEN 'Child safety'
             WHEN reasons->>0 IN ('safety: exploitation','safety: grooming','safety: grooming_review') THEN 'Contact safety'
             ELSE 'Automatic flag' END AS category
         FROM user_reports WHERE reported_user_id=${userId}

@@ -1,3 +1,6 @@
+import { browserRecognitionDays } from "@shared/adminSecurity";
+import {storage} from "./storage";
+import { activeCorrection, due } from "./corrections";
 import { closeInactiveAppeals } from "./banAppeals";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
@@ -11,7 +14,7 @@ export function mailEnabled() {
 export async function lastDelivery() {
   const result = await db.execute<{last: string | null}>(sql`
     SELECT to_char(max(sent_at)::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last
-    FROM moderation_deliveries`);
+    FROM moderation_deliveries WHERE key NOT LIKE 'inactivity/%' AND key NOT LIKE 'access/%' AND key NOT LIKE 'lockdown/%'`);
   return result.rows[0].last;
 }
 
@@ -31,6 +34,23 @@ async function markSent(keys: string[]) {
 type Mailer = (subject: string, body: string) => Promise<void>;
 export async function deliverUrgentAlerts() {
   if (mailEnabled()) await alertUrgent(sendModerationEmail);
+}
+
+// A reminder belongs to an approval, so changing owners cannot cause
+// another alert. Notify the configured moderation inbox with counts only.
+export async function alertOverdueCorrections(deliver: Mailer) {
+  const {rows} = await db.execute<{key:string}>(sql`
+    INSERT INTO moderation_deliveries (key)
+    SELECT 'correction/' || c.id FROM moderation_corrections c
+    LEFT JOIN moderation_deliveries d ON d.key='correction/' || c.id
+    WHERE ${activeCorrection} AND now()>=${due} AND d.sent_at IS NULL
+      AND (d.claimed_at IS NULL OR d.claimed_at < now() - interval '5 minutes')
+    ORDER BY c.approved_at,c.id LIMIT 100
+    ${claim}`);
+  if (!rows.length) return;
+  await deliver("Overdue moderation corrections",
+    `Approved corrections awaiting verification after 24 hours — ${rows.length}. Open Quality reviews → Approved follow-up.`);
+  await markSent(rows.map(r=>r.key));
 }
 
 // One claim for the current stage, including after a restart or priority
@@ -90,9 +110,20 @@ export async function dailySummary(deliver: Mailer, now = new Date()) {
 
 export async function cleanupSafetyState() {
   await closeInactiveAppeals();
+  await storage.deleteExpiredAdminSessions();
+  await db.execute(sql`UPDATE admin_sign_in_alerts SET browser_hash=NULL
+    WHERE browser_hash IS NOT NULL AND signed_in_at <= now() - make_interval(days => ${browserRecognitionDays}::integer)`);
+  await db.execute(sql`UPDATE reviewer_emergency_tests SET receipt_hash=NULL
+    WHERE receipt_hash IS NOT NULL AND receipt_expires_at<=now()`);
   await db.execute(sql`DELETE FROM chat_dismissals WHERE dismissed_at < now() - interval '7 days'`);
   await db.execute(sql`DELETE FROM moderation_deliveries d
     WHERE claimed_at < now() - interval '30 days'
+      AND NOT EXISTS (SELECT FROM (SELECT episode,level,occurred_at FROM reviewer_shortage_events ORDER BY id DESC LIMIT 1) latest
+        WHERE d.key LIKE 'lockdown/shortage/%' AND latest.episode::text=split_part(d.key,'/',3)
+          AND (latest.level<>'recovered' OR latest.occurred_at>now()-interval '24 hours'))
+      AND NOT EXISTS (SELECT FROM incident_follow_ups t WHERE t.completed_at IS NULL
+        AND d.key LIKE 'lockdown/followup/%' AND t.id::text=split_part(d.key,'/',3))
+      AND NOT EXISTS (SELECT FROM moderation_corrections c WHERE ${activeCorrection} AND d.key='correction/' || c.id)
       AND NOT EXISTS (SELECT FROM user_reports WHERE status = 'pending' AND id::text = split_part(d.key, '/', 2))
       AND NOT EXISTS (SELECT FROM post_reports WHERE status = 'pending' AND id::text = split_part(d.key, '/', 2))`);
 }
@@ -118,6 +149,7 @@ export function startModerationAlerts() {
   };
   const check = () => {
     void urgent();
+    void alertOverdueCorrections(sendModerationEmail).catch(() => console.error("[moderation] Correction alert failed, will retry"));
     void dailySummary(sendModerationEmail).catch(() => console.error("[moderation] Summary failed, will retry"));
   };
   wakeWorker = wake;

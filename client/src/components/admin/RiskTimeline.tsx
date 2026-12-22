@@ -1,3 +1,4 @@
+import {useGrant} from "./AdminPermissions";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ArrowLeft, History, RefreshCw } from "lucide-react";
@@ -343,6 +344,7 @@ export function RiskTimeline({
   currentCase?: string;
 }) {
   const [open, setOpen] = useState(false);
+  if(!useGrant("investigations"))return null;
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>

@@ -1,3 +1,5 @@
+import {EvidencePurpose} from "./SafeguardControls";
+import {evidenceRequired} from "@shared/moderationSafeguards";
 import { useState } from "react";
 import type { ContactReview } from "@shared/moderation";
 import { apiRequest } from "@/lib/queryClient";
@@ -63,11 +65,13 @@ export function ContactReviewPanel({
     id: string;
     messages: EvidenceMessage[];
   }>();
+  const [purposeId,setPurposeId]=useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
 
   async function run(action: "compare" | "view" | "limit", id?: string) {
+    setPurposeId(undefined);
     setBusy(true);
     setError("");
     setConfirmed(false);
@@ -92,8 +96,12 @@ export function ContactReviewPanel({
         const response = await apiRequest("GET", path);
         setSummary(await response.json());
       }
-    } catch {
+    } catch (error) {
       setOther(undefined);
+      if(action==="view" && id && error instanceof Error && error.message==="403: "+evidenceRequired){
+        setPurposeId(id);
+        return;
+      }
       setError(
         "Comparison unavailable. Reopen current evidence on pending cases from the past 30 days and check for an existing limit."
       );
@@ -165,6 +173,8 @@ export function ContactReviewPanel({
               </div>
             </div>
           )}
+          {purposeId && <EvidencePurpose key={purposeId} reportId={purposeId} onCancel={()=>setPurposeId(undefined)}
+            onLoaded={messages=>{setOther({id:purposeId,messages});setPurposeId(undefined);}}/>}
           {selected && other && (
             <>
               <h4 className="font-semibold">

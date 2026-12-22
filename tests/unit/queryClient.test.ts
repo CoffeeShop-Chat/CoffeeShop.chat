@@ -126,6 +126,18 @@ describe("apiRequest — admin and user sessions side by side", () => {
     expect(userRefresh).not.toHaveBeenCalled();
   });
 
+  it("refreshes once for an activity update rejected by CSRF protection", async () => {
+    const refresh = vi.fn(async () => "new-admin-token");
+    setAdminCsrfTokenRefresher(refresh);
+    fetchMock.mockResolvedValueOnce(Response.json({message:"Invalid CSRF token"},{status:403}));
+    await apiRequest("POST", "/api/admin/session/activity", { id:"same-session" });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sentCsrfToken()).toBe("admin-token");
+    expect(fetchMock.mock.calls[1][1].headers["X-CSRF-Token"]).toBe("new-admin-token");
+    expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
+  });
+
   it("retries once with the returned user token before React has rerendered", async () => {
     const refresh = vi.fn(async () => "fresh");
     setCsrfTokenRefresher(refresh);
