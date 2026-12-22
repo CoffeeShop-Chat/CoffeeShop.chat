@@ -23,6 +23,11 @@ RUN npm ci
 
 COPY . .
 
+# Client-side build-time vars are baked into the bundle here. They must be present
+# at `npm run build` time (compose passes them as build args from .env.production).
+# Empty is safe: analytics/web-push stay OFF when unset. (audit F-M08)
+ARG VITE_GA4_MEASUREMENT_ID=""
+ENV VITE_GA4_MEASUREMENT_ID=$VITE_GA4_MEASUREMENT_ID
 RUN npm run build
 
 ENV NODE_ENV=production

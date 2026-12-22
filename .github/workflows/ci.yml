@@ -54,6 +54,8 @@ jobs:
           VITE_UNUSED_LAUNCH_VARIABLE: UNUSED_LAUNCH_MARKER
         run: npm run build
       - name: Check the launch bundle
+        env:
+          VITE_GA4_MEASUREMENT_ID: G-LAUNCHCANARY
         run: node scripts/check-launch-build.mjs
       - name: Test load report thresholds
         run: python3 -I scripts/loadtest/test_analyze.py

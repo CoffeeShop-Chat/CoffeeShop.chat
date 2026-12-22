@@ -26,6 +26,7 @@ import { useWebSocket } from '@/contexts/WebSocketContext';
 import { botAvatar } from '@/lib/avatar';
 import { UserReportDialog } from '@/components/user-report-dialog';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
+import { trackChatSessionStart, trackChatMessage } from '@/lib/analytics';
 import { isBot } from '@/lib/botUtils';
 import { readChatHistory } from '@/lib/chatHistory';
 import { chatSendRoute } from '@/lib/chatSendRoute';
@@ -132,6 +133,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     if (userId && authReady && user) {
       refetchUser();
       refetchInterests();
+      // Track chat session start
+      trackChatSessionStart();
     }
   }, [userId, authReady, user, refetchUser, refetchInterests]);
 
@@ -275,6 +278,11 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     };
 
     setNewMessages(prev => [...prev, optimisticMessage]);
+
+    trackChatMessage({
+      message_length: content.length,
+      has_location: !!(user?.latitude || user?.city),
+    });
 
     if (sendRoute === 'socket') {
       sendMessage(userId, content, tempId);

@@ -77,6 +77,10 @@ services:
   app:
     build:
       context: .
+      args:
+        # Baked into the client bundle at build time. Sourced from .env.production
+        # via compose interpolation; empty → analytics off. (audit F-M08)
+        VITE_GA4_MEASUREMENT_ID: ${VITE_GA4_MEASUREMENT_ID:-}
     restart: unless-stopped
     env_file: .env.production
     logging: *default-logging

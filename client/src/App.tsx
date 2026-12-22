@@ -10,6 +10,7 @@ import { WebSocketProvider } from "@/contexts/WebSocketContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { trackPageView } from "@/lib/analytics";
 import { enableWebPush } from "@/lib/webPush";
 import { getNotificationSettings } from "@/lib/notificationSound";
 import Home from "@/pages/home";
@@ -76,6 +77,15 @@ function Router() {
   // everywhere else, where the admin routes below do not exist.
   const adminBase = adminPanelBase();
   const { underReview, banned, logout } = useUser();
+
+  // Track page views on route changes
+  useEffect(() => {
+    trackPageView({
+      page_path: location,
+      page_location: window.location.href,
+      page_title: document.title,
+    });
+  }, [location]);
 
   if ((underReview || banned) && !adminBase && !["/privacy", "/terms", "/child-safety", "/about"].includes(location)) {
     return <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-5 px-6">

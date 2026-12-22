@@ -10,6 +10,7 @@ import { ProfileTab } from "@/components/profile/ProfileTab";
 
 vi.mock("@/lib/analytics", () => ({
   trackUserCreated: vi.fn(), setUserProperties: vi.fn(), trackFeedPostViewed: vi.fn(), trackFeedPostCreated: vi.fn(),
+  analyticsUserProperties: vi.fn(() => ({ user_type: "anonymous" })),
 }));
 vi.mock("@/lib/webPush", () => ({ isWebPushConfigured: () => false }));
 vi.mock("@/contexts/ThemeContext", () => ({ useTheme: () => ({theme: "light"}) }));

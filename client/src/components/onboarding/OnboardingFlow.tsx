@@ -7,6 +7,7 @@ import type { PublicJoinPolicy } from '@shared/schema';
 import { fetchJoinPolicy, hasJoinPass, type JoinPass } from '@/lib/joinPolicy';
 import ReactMarkdown from 'react-markdown';
 import { Loader2, ArrowRight } from 'lucide-react';
+import { trackOnboardingStep, trackOnboardingCompleted } from '@/lib/analytics';
 
 // Editorial location glyphs (design assets: client/public/assets/icons/*.svg),
 // inlined so their currentColor strokes follow the surrounding text colour.
@@ -111,6 +112,11 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
 
   const handleContinue = () => {
     if (step === 'terms') {
+      // Track terms acceptance
+      trackOnboardingStep({
+        step: 'terms',
+        completed: true,
+      });
       setStep('location');
     }
   };
@@ -131,6 +137,13 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
       (position) => {
         const { latitude, longitude } = position.coords;
         setIsRequestingLocation(false);
+
+        // Track onboarding completion with location
+        trackOnboardingStep({
+          step: 'location',
+          completed: true,
+        });
+        trackOnboardingCompleted();
 
         // Pass coordinates directly to onComplete to avoid async state issues
         onComplete({
@@ -315,6 +328,8 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
             <button
               className="flex w-full items-start gap-3.5 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary"
               onClick={() => {
+                trackOnboardingStep({ step: 'location', completed: true });
+                trackOnboardingCompleted();
                 onComplete({ latitude: null, longitude: null, country: null, city: null, ...joinPass });
               }}
               data-testid="button-without-location"
@@ -352,6 +367,13 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
           onClose={() => setShowLocationModal(false)}
           onSelect={(country, city) => {
             setShowLocationModal(false);
+
+            // Track onboarding completion with custom location
+            trackOnboardingStep({
+              step: 'location',
+              completed: true,
+            });
+            trackOnboardingCompleted();
 
             // Complete onboarding with selected country and city
             onComplete({
