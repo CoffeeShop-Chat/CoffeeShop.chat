@@ -136,13 +136,13 @@ const active = await req('GET', '/api/users/active?latitude=23.8103&longitude=90
 const seeded = (active.json ?? []).slice(0, 3).map(u => ({ id: u.id, username: u.username }));
 
 // Admin session (account from scripts/createAdmin.ts; smoke-test.mjs convention).
-const adminLogin = await req('POST', '/api/admin/auth/login', { body: { email: 'admin@coffeeshop.test', password: 'DevTest1234!' } });
+const adminLogin = await req('POST', '/api/admin/auth/login', { body: { email: 'admin@coffeeshop.test', password: process.env.QA_ADMIN_PASSWORD } });
 
 writeFileSync('/tmp/prelaunch-audit/fixtures.json', JSON.stringify({
   base: BASE,
   userA, userB, seeded,
   adminOk: adminLogin.status === 200,
-  adminNote: adminLogin.status === 200 ? 'admin session via cookie jar — re-login per task' : `admin login failed (${adminLogin.status}) — create via: npx tsx scripts/createAdmin.ts, or reset via: npx tsx scripts/resetAdminPassword.ts --email admin@coffeeshop.test --password 'DevTest1234!'`,
+  adminNote: adminLogin.status === 200 ? 'admin session via cookie jar — re-login per task' : `admin login failed (${adminLogin.status}) — create via: npx tsx scripts/createAdmin.ts, or reset via: npx tsx scripts/resetAdminPassword.ts --email admin@coffeeshop.test --password "$QA_ADMIN_PASSWORD"`,
 }, null, 2));
 console.log('fixtures written; adminOk =', adminLogin.status === 200);
 ```
