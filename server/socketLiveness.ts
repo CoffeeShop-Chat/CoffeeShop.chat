@@ -26,3 +26,15 @@ export function watchSocket(ws: WebSocket, release: () => void) {
     release();
   });
 }
+
+// Browser JavaScript cannot observe protocol ping frames. Opted-in web clients
+// use these small one-way frames to detect a silent path without extra queries.
+export function startBrowserHeartbeat(ws: WebSocket) {
+  const timer = setInterval(() => {
+    if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount === 0) {
+      ws.send('{"type":"heartbeat"}');
+    }
+  }, 2500);
+  timer.unref();
+  ws.once("close", () => clearInterval(timer));
+}

@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { like } from 'drizzle-orm';
 import { z } from 'zod';
 import { serverSettings } from '../shared/schema';
-import { requireAdmin } from './adminAuth';
+import { requireAccess } from './adminAuth';
 import { apiLimiter, csrfProtection } from './security';
 import { CityCapacity, cityKey } from './cityCapacity';
 import { db } from './db';
@@ -23,12 +23,12 @@ export async function registerCitySettings(app: Express, capacity: CityCapacity)
   }
 
   const path = '/api/admin/city-capacity';
-  app.get(path, requireAdmin, apiLimiter, (_req, res) => {
+  app.get(path, requireAccess("settings"), apiLimiter, (_req, res) => {
     res.set('Cache-Control', 'no-store').json(capacity.snapshot());
   });
 
   const saving = new Set<string>();
-  app.put(path, requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.put(path, requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     const parsed = schema.safeParse(req.body);
     const key = parsed.success && cityKey(parsed.data.country, parsed.data.city);
     if (!parsed.success || !key) return res.status(400).json({ message: 'Invalid city or limit.' });

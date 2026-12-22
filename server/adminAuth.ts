@@ -1,3 +1,7 @@
+import { blockedCategory, recordBlock } from "./lockdownIncidents";
+import { permittedDuringLockdown } from "./lockdownPolicy";
+import {recordAdminRequest} from "./adminSessionSecurity";
+import { effectivePermissions, type Permission } from "@shared/adminPermissions";
 import type { Request, Response, NextFunction } from 'express';
 import { storage } from './storage';
 import { logSecurityEvent, SecurityEvent } from './logger';
@@ -11,6 +15,7 @@ declare module 'express' {
       id: string;
       userId: string;
       role: AdminRole;
+      permissions: Permission[];
     };
   }
 }
@@ -23,7 +28,7 @@ declare module 'express' {
 export async function isUserAdmin(userId: string): Promise<{ id: string; userId: string; role: AdminRole } | null> {
   try {
     const admin = await storage.getAdminByUserId(userId);
-    if (!admin) return null;
+    if (!admin || admin.suspendedAt) return null;
 
     return {
       id: admin.id,
@@ -75,14 +80,35 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
     return res.status(401).json({ message: 'Finish signing in first.', code: 'SECOND_STEP_REQUIRED' });
   }
 
+  if (result.lockdown && !permittedDuringLockdown(req)) {
+    await recordBlock(result.lockdown, blockedCategory(req));
+    return res.status(423).json({
+      code: "ADMIN_LOCKDOWN",
+      message: "Emergency lockdown is active. This operation is temporarily frozen.",
+    });
+  }
+  await recordAdminRequest(result.session);
+
   // Attach admin info to request
   req.admin = {
     id: result.admin.id,
     userId: result.admin.userId,
     role: result.admin.role as AdminRole,
+    permissions: effectivePermissions(result.admin.role,result.admin.permissions,result.temporary.map(t=>t.permission)),
   };
 
   next();
+}
+
+// Evaluated from the current database row on every fully signed-in request.
+export function requireAccess(permission: Permission) {
+  return (req: Request, res: Response, next: NextFunction) => requireAdmin(req, res, () => {
+    if (req.admin?.permissions.includes(permission)) return next();
+    return res.status(403).json({
+      message: "This tool is outside your moderator permissions.",
+      code: "PERMISSION_REQUIRED",
+    });
+  });
 }
 
 /**

@@ -1,9 +1,11 @@
+import { browserRecognitionDays } from "@shared/adminSecurity";
+import {recordAdminRequest} from "./adminSessionSecurity";
 import type { Express, Request, Response, NextFunction } from "express";
 import type { Admin } from "@shared/schema";
 import { storage } from "./storage";
 import { requireAdmin } from "./adminAuth";
 import { csrfProtection, loginLimiter, apiLimiter } from "./security";
-import { logSecurityEvent, SecurityEvent } from "./logger";
+import { logSecurityEvent, SecurityEvent, safeDbError } from "./logger";
 import {
   checkCurrentCode,
   confirmPendingSecret,
@@ -47,6 +49,7 @@ async function requirePendingAdmin(req: PendingRequest, res: Response, next: Nex
   const result = token ? await storage.getAdminSession(token) : undefined;
   if (!token || !result) return res.status(401).json({ message: "Sign in with your password first." });
   if (result.session.secondStepAt) return res.status(409).json({ message: "You are already signed in." });
+  await recordAdminRequest(result.session);
   req.pending = { admin: result.admin, token };
   next();
 }
@@ -75,11 +78,14 @@ async function wrongCode(req: Request, res: Response, admin: Admin) {
   return res.status(401).json({ message: WRONG_CODE, attemptsRemaining: MAX_FAILED_ATTEMPTS - failed });
 }
 
-async function completeSignIn(req: Request, res: Response, admin: Admin, token: string) {
-  await storage.resetAdminFailedLoginAttempts(admin.id);
-  await storage.updateAdminLastLogin(admin.id);
-  await finishSession(token);
-  res.cookie("adminSessionToken", token, adminCookieOptions(FULL_SESSION_MS));
+async function completeSignIn(req: Request, res: Response, admin: Admin, token: string, backup = false) {
+  const name = "adminBrowser_" + admin.id;
+  const full = await finishSession(token, admin.id, req.cookies?.[name], backup);
+  res.cookie("adminSessionToken", full.token, adminCookieOptions(FULL_SESSION_MS));
+  if (full.browser) res.cookie(name, full.browser, {
+    ...adminCookieOptions(browserRecognitionDays * 86400_000),
+    path: "/api/admin/auth/two-step",
+  });
   logSecurityEvent({
     event: SecurityEvent.SESSION_CREATED,
     ipAddress: (req as any).hashedIp,
@@ -125,12 +131,12 @@ export function registerAdminTwoStepRoutes(app: Express) {
         ok = await checkCurrentCode(admin, code);
       }
       if (!ok) return wrongCode(req, res, admin);
-      await completeSignIn(req, res, admin, token);
+      await completeSignIn(req, res, admin, token, usedBackup);
       const backupCodesLeft = await unusedBackupCodeCount(admin.id);
       if (usedBackup) await audit(req, admin, "two_step_backup_code_used", { backupCodesLeft });
       res.json({ message: "Signed in", admin: publicAdmin(admin), backupCodesLeft });
     } catch (error) {
-      console.error("Admin two-step verify error:", error);
+      console.error("Admin two-step verify error:", safeDbError(error));
       res.status(500).json({ message: "Sign-in failed" });
     }
   });
@@ -158,7 +164,7 @@ export function registerAdminTwoStepRoutes(app: Express) {
       await audit(req, admin, "enable_two_step");
       res.json({ message: "Two-step sign-in is on", admin: publicAdmin(admin), backupCodes: result.backupCodes });
     } catch (error) {
-      console.error("Admin two-step confirm error:", error);
+      console.error("Admin two-step confirm error:", safeDbError(error));
       res.status(500).json({ message: "Could not finish set-up" });
     }
   });

@@ -1,3 +1,4 @@
+import { queueReportReview } from "./qualitySelection";
 import { reportAppealPolicy } from "@shared/banAppeals";
 import { mayDecide, clearWork } from "./caseWork";
 import { and, eq, sql } from "drizzle-orm";
@@ -16,6 +17,8 @@ import {
   type FlagAssessment,
 } from "@shared/moderation";
 import { db } from "./db";
+
+class ProtectedBan extends Error {}
 
 // Called only from the authenticated admin action route. Lock the specific
 // case before any side effects so a concurrent dismissal cannot race a ban.
@@ -88,13 +91,14 @@ export async function resolveSafetyHold(input: {
         expiresAt: null,
         isActive: true,
       };
-      await tx
-        .insert(bannedUsers)
-        .values({ userId, ...ban })
-        .onConflictDoUpdate({
-          target: bannedUsers.userId,
-          set: ban,
-        });
+      const [applied] = await tx.insert(bannedUsers)
+          .values({ userId, ...ban })
+          .onConflictDoUpdate({
+            target: bannedUsers.userId, set: ban,
+            setWhere: sql`banned_users.appeal_policy <> 'child_safety' OR NOT banned_users.is_active
+              OR banned_users.expires_at <= clock_timestamp() AT TIME ZONE 'UTC'`,
+          }).returning({id:bannedUsers.id});
+        if (!applied) throw new ProtectedBan();
       await tx.insert(moderationActions).values({
         action: "ban",
         userId,
@@ -124,6 +128,10 @@ export async function resolveSafetyHold(input: {
         resolvedSafetyHold: isHoldCase(report) || !!closedCheck,
       },
     });
+    await queueReportReview(tx,'user',reportId,action);
     return status;
+  }).catch(error => {
+    if (error instanceof ProtectedBan) { return; }
+    throw error;
   });
 }

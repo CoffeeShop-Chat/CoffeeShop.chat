@@ -72,7 +72,7 @@ export function useCaseWork<
 }
 
 export function canDecide(work?: CaseWork) {
-  return !work || (!work.requestedByMe && (work.owner === null || work.mine));
+  return !work || (!work.conflict && !work.requestedByMe && (work.owner === null || work.mine));
 }
 
 export function CaseControls({
@@ -132,6 +132,7 @@ export function CaseControls({
         {work && (
           <>
             <div className="mr-auto" role="status">
+              {work.conflict && <p className="font-semibold text-warn-text">Personal connection detected. Another moderator must review this case.</p>}
               {work.secondReview && (
                 <p className="font-semibold text-warn-text">
                   {work.requestedByMe
@@ -161,6 +162,8 @@ export function CaseControls({
             >
               <RefreshCw className="size-4" />
             </Button>
+            {work.conflict && work.canEscalate && !work.owner && !work.secondReview &&
+              <Button size="sm" variant="outline" disabled={change.isPending} onClick={escalate}>Refer to another moderator</Button>}
             {canDecide(work) && (
               <>
                 {work.mine ? (

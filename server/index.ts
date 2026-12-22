@@ -261,6 +261,19 @@ try {
 
   const { startModerationAlerts } = await import("./moderationAlerts");
   startModerationAlerts();
+  const { startModeratorInactivity } = await import("./moderatorInactivity");
+  startModeratorInactivity();
+  const { startTemporaryAccess } = await import("./temporaryAccess");
+  startTemporaryAccess();
+  const { startAccessRequestAlerts } = await import("./accessRequestAlerts");
+  startAccessRequestAlerts();
+  const { startLockdownAlerts } = await import("./lockdownAlerts");
+  const { closeLockdownStreams } = await import("./lockdownStream");
+  startLockdownAlerts();
+  const { startFollowUpReminders } = await import("./incidentFollowUpMail");
+  startFollowUpReminders();
+  const { startStaffAlerts } = await import("./staffSignals");
+  startStaffAlerts();
   const { startObservations } = await import("./moderationObservation");
   startObservations();
   const { startPilot } = await import("./moderationPilot");
@@ -303,6 +316,7 @@ try {
     log(`${signal} received, starting graceful shutdown...`);
 
     // Open WebSockets keep server.close() from finishing; close them first.
+    closeLockdownStreams();
     const closedSockets = closeAllWebSockets();
     if (closedSockets > 0) log(`Closed ${closedSockets} WebSocket connection(s)`);
 

@@ -1,3 +1,6 @@
+import {canUse} from "./permissionQueries";
+import {urgentReasons} from "./moderationQueue";
+import {reportConflict} from "./moderationConflicts";
 import { eq, sql } from "drizzle-orm";
 import { adminActionLogs, moderationCaseWork } from "@shared/schema";
 import type {
@@ -27,15 +30,23 @@ async function readWork(
       ids.map((id) => sql`${id}::uuid`),
       sql`,`
     )}]) AS id)
-    SELECT s.id, u.username AS owner, coalesce(a.user_id=${adminId},false) AS mine,
+    SELECT s.id, ${reportConflict(adminId,sql`s.id`)} AS conflict, u.username AS owner, coalesce(a.user_id=${adminId},false) AS mine,
+      EXISTS(SELECT FROM (SELECT context_type AS kind,reasons FROM user_reports
+        WHERE id=s.id AND status='pending' AND reporter_id<>${adminId} AND reported_user_id<>${adminId}
+        AND NOT EXISTS(SELECT FROM admins staff WHERE staff.user_id=reported_user_id)
+        AND NOT EXISTS(SELECT FROM banned_users b WHERE b.user_id=reported_user_id AND b.is_active
+          AND (b.expires_at IS NULL OR b.expires_at>clock_timestamp() AT TIME ZONE 'UTC'))
+        AND NOT EXISTS(SELECT FROM moderation_approvals h WHERE h.kind='emergency' AND
+          (h.report_id=s.id OR (h.targets[1]=reported_user_id AND h.created_at>clock_timestamp()-interval '24 hours')))
+        ) er WHERE ${urgentReasons}) AS "emergencyEligible",
       CASE WHEN a.id IS NOT NULL THEN to_char(w.claim_until AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS until,
       coalesce(w.requested_by,p.escalated_by) IS NOT NULL AS "secondReview",
       coalesce(coalesce(w.requested_by,p.escalated_by)=${adminId},false) AS "requestedByMe",
-      EXISTS(SELECT FROM admins WHERE user_id<>${adminId}) AS "canEscalate"
+      EXISTS(SELECT FROM admins candidate WHERE candidate.user_id<>${adminId} AND ${canUse(sql`candidate`,"cases")} AND NOT ${reportConflict(sql`candidate.user_id`,sql`s.id`)}) AS "canEscalate"
     FROM selected s
     LEFT JOIN moderation_case_work w ON w.report_id=s.id
     LEFT JOIN moderation_pilot_reviews p ON p.report_id=s.id
-    LEFT JOIN admins a ON a.user_id=w.owner_id AND w.claim_until>clock_timestamp()
+    LEFT JOIN admins a ON a.user_id=w.owner_id AND ${canUse(sql`a`,"cases")} AND w.claim_until>clock_timestamp() AND NOT ${reportConflict(sql`w.owner_id`,sql`s.id`)}
     LEFT JOIN users u ON u.id=a.user_id`);
   return new Map(rows.map(({ id, ...work }) => [id, work]));
 }
@@ -80,7 +91,7 @@ export async function pendingWork(kind: Kind, ids: string[], adminId: string) {
 
 export async function mayDecide(tx: Tx, id: string, adminId: string) {
   const work = (await readWork([id], adminId, tx)).get(id.toLowerCase());
-  return !!work && !work.requestedByMe && (work.owner === null || work.mine);
+  return !!work && !work.conflict && !work.requestedByMe && (work.owner === null || work.mine);
 }
 
 export async function clearWork(tx: Tx, id: string) {
@@ -105,6 +116,7 @@ export async function changeWork(
       FROM ${source(kind)} WHERE id=${id} AND status='pending' FOR UPDATE`);
     if (!report) return { error: "Case no longer pending." } as const;
     const work = (await readWork([id], adminId, tx)).get(id.toLowerCase())!;
+    if (work.conflict && action !== "escalate") return {error:"A different moderator must handle this case."} as const;
     if (work.requestedByMe)
       return { error: "Another moderator must complete this review." } as const;
     if (work.owner !== null && !work.mine)
@@ -115,7 +127,7 @@ export async function changeWork(
       return { error: "Already claimed. Renew to extend your time." } as const;
     if (
       action === "escalate" &&
-      (report.pilot || work.secondReview || !work.canEscalate)
+      ((report.pilot && !work.conflict) || work.secondReview || !work.canEscalate)
     )
       return {
         error:

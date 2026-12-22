@@ -1,9 +1,16 @@
+import {canUse} from "./permissionQueries";
+import {reportConflict} from "./moderationConflicts";
 import { sql } from "drizzle-orm";
 import { contactCases } from "./contactReviewQueries";
 import { evasionReason, repeatCaseThreshold } from "@shared/moderation";
 import { confirmedCases } from "./confirmedCases";
 import type { Counts, DeadlineCounts, DeadlineFilter, FlagQuality, QueueItem } from "@shared/moderation";
 import { db } from "./db";
+
+export const urgentReasons=sql`reasons ?| array['Threats of violence or harm','Inappropriate contact with minors','Suspected underage account','Child abuse or exploitation',
+          'Self-harm or suicide content','Doxxing','Doxxing (sharing personal information)']
+          OR (kind = 'pilot' AND reasons->>0 IN ('Priority context review','Second review requested'))
+          OR (kind = 'auto' AND reasons->>0 ~ '(csae|direct_threat|^safety: )')`;
 
 // Calculate severity from current reasons, including a new reason on an old
 // case. Only the server can set context_type 'auto'. Do not copy transcripts,
@@ -16,10 +23,7 @@ export const reportDeadlines = sql`
       (w.requested_by IS NOT NULL OR (kind='pilot' AND reasons->>0='Second review requested')) AS second_review,
       CASE
         WHEN w.requested_by IS NOT NULL THEN 'urgent'
-        WHEN reasons ?| array['Threats of violence or harm','Inappropriate contact with minors','Suspected underage account','Child abuse or exploitation',
-          'Self-harm or suicide content','Doxxing','Doxxing (sharing personal information)']
-          OR (kind = 'pilot' AND reasons->>0 IN ('Priority context review','Second review requested'))
-          OR (kind = 'auto' AND reasons->>0 ~ '(csae|direct_threat|^safety: )') THEN 'urgent'
+        WHEN ${urgentReasons} THEN 'urgent'
         WHEN reasons ?| array['Bullying or harassment','Targeted harassment','Stalking or unwanted contact',
           'Location tracking or surveillance','Sharing private information without consent',
           'Revealing personal details','Hate speech or discrimination','Sexual content or solicitation',
@@ -31,7 +35,7 @@ export const reportDeadlines = sql`
       END AS priority
     FROM reports r
     LEFT JOIN moderation_case_work w ON w.report_id=r.id
-    LEFT JOIN admins a ON a.user_id=w.owner_id AND w.claim_until>now()
+    LEFT JOIN admins a ON a.user_id=w.owner_id AND ${canUse(sql`a`,"cases")} AND w.claim_until>now() AND NOT ${reportConflict(sql`w.owner_id`,sql`r.id`)}
   ), deadlines AS (
     SELECT *, opened + CASE WHEN priority='urgent' THEN interval '24 hours' ELSE interval '5 days' END AS due_at
     FROM prioritized

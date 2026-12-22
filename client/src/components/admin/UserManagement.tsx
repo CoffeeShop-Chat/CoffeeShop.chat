@@ -1,3 +1,5 @@
+import {useGrant} from "./AdminPermissions";
+import {JustificationDialog} from "./SafeguardControls";
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -25,12 +27,15 @@ interface User {
   lastActive: string;
   isBanned: boolean;
   banReason?: string;
+  banPolicy?: string;
   bannedAt?: string;
   bannedBy?: string;
   banExpiresAt?: string;
 }
 
 export default function UserManagement() {
+  const canBan=useGrant("bans");
+  const canDelete=useGrant("deleteAccounts");
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -61,7 +66,7 @@ export default function UserManagement() {
     }
   }, []);
 
-  useEffect(() => { loadIpBans(); }, [loadIpBans]);
+  useEffect(() => { if(canBan) loadIpBans(); }, [loadIpBans,canBan]);
 
   function setSelectedIds(ids: Set<string>) {
     const names = new Map<string, string>(selected);
@@ -168,23 +173,24 @@ export default function UserManagement() {
     }
   }
 
-  async function handleUnbanUser(userId: string) {
+  async function handleUnbanUser(userId: string,reason?:string) {
     try {
-      await apiRequest('POST', `/api/admin/users/${userId}/unban`, undefined);
+      const res=await apiRequest('POST', `/api/admin/users/${userId}/unban`,reason?{reason}:undefined);
+      const {pending}=await res.json();
 
       toast({
         title: 'Success',
-        description: 'User unbanned successfully',
+        description: pending ? 'Sent to a different super admin for approval. The ban remains active.' : 'User unbanned successfully',
       });
 
       setSelectedUser(null);
       setActionType(null);
       loadUsers();
     } catch (error) {
-      console.error('Error unbanning user:', error);
+      if(reason) throw error;
       toast({
         title: 'Error',
-        description: 'Failed to unban user',
+        description: error instanceof Error && error.message.startsWith('409: ') ? error.message.slice(5) : 'Failed to unban user',
         variant: 'destructive',
       });
     }
@@ -248,7 +254,7 @@ export default function UserManagement() {
           >
             All users
           </button>
-          <button
+          {canBan && <button
             role="tab"
             aria-selected={view === 'networks'}
             onClick={() => setView('networks')}
@@ -256,9 +262,9 @@ export default function UserManagement() {
           >
             Blocked networks
             <span className="rounded-full bg-card px-2 py-px font-mono text-[11px] text-foreground">{ipBans?.length ?? 0}</span>
-          </button>
+          </button>}
         </div>
-        {view === 'users' && (
+        {canBan && view === 'users' && (
           <div className="pb-2">
             <Button
               size="sm"
@@ -385,7 +391,7 @@ export default function UserManagement() {
                           <Share2 className="w-4 h-4 mr-1" aria-hidden="true" />
                           Same network
                         </Button>
-                        {user.isBanned ? (
+                        {canBan && (user.isBanned ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -409,8 +415,8 @@ export default function UserManagement() {
                             <UserX className="w-4 h-4 mr-1" />
                             Ban
                           </Button>
-                        )}
-                        <Button
+                        ))}
+                        {canDelete && <Button
                           size="sm"
                           variant="destructive"
                           onClick={() => {
@@ -420,7 +426,7 @@ export default function UserManagement() {
                         >
                           <Trash2 className="w-4 h-4 mr-1" />
                           Delete
-                        </Button>
+                        </Button>}
                       </div>
                     </td>
                   </tr>
@@ -510,6 +516,11 @@ export default function UserManagement() {
 
       {/* Unban Dialog */}
       {selectedUser && actionType === 'unban' && (
+        selectedUser.banPolicy==='child_safety' ?
+        <JustificationDialog title={'Request an unban for '+selectedUser.username+'?'}
+          description="This child-safety ban stays active unless a different super admin approves within 24 hours."
+          action="Request unban" onConfirm={reason=>handleUnbanUser(selectedUser.id,reason)}
+          onClose={()=>{setActionType(null);setSelectedUser(null);}}/> :
         <DeleteConfirmDialog
           title="Unban User"
           description={`Are you sure you want to unban ${selectedUser.username}? They will be able to access the platform again.`}

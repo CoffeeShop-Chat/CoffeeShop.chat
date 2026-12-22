@@ -1,5 +1,17 @@
+import { recordBlock } from "./lockdownIncidents";
+import { registerAdminLockdown, currentLockdown } from "./adminLockdown";
+import { registerSecurityAudit } from "./securityAudit";
+import {adminClock} from "./sessionClock";
+import {registerAdminSecurity} from "./adminSecurity";
+import {beginAdminSession} from "./adminSessionSecurity";
+import {registerAdminAccess} from "./adminAccess";
+import {effectivePermissions} from "@shared/adminPermissions";
+import {registerApprovals} from "./moderationApprovals";
+import { registerEvidence } from "./evidenceAccess";
+import { hasConflict } from "./moderationConflicts";
+import {conflictMessage} from "@shared/moderationSafeguards";
 import { appealPolicies } from "@shared/banAppeals";
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import { withCaseWork } from "./caseWork";
 import { resolveReport } from "./reportResolution";
 import { withGuidance } from "./enforcementGuidance";
@@ -12,7 +24,7 @@ import { requestAgeCheck, refreshAgeCheck, reportsWithAgeStatus } from "./ageVer
 import { reportsWithEvasionStatus } from "./banEvasion";
 import { flagAssessments, isAgeConcern, isHoldCase, isEvasionCase } from "@shared/moderation";
 import { registerModerationRoutes } from "./moderationRoutes";
-import { requireAdmin } from './adminAuth';
+import { requireAdmin, requireAccess } from './adminAuth';
 import { apiLimiter, loginLimiter, sanitizeText, csrfProtection, passwordResetLimiter } from './security';
 import { logSecurityEvent, SecurityEvent, safeDbError } from './logger';
 import { hashPassword, verifyPassword, validatePasswordStrength, validateEmail, DUMMY_PASSWORD_HASH } from './passwordUtils';
@@ -59,7 +71,12 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== ADMIN AUTHENTICATION ROUTES ==========
 
   // The second sign-in step (required for every admin): server/adminTwoStepRoutes.ts.
+  app.use("/api/admin", (_req,res,next)=>{ res.set("Cache-Control","no-store"); next(); });
   registerAdminTwoStepRoutes(app);
+  registerAdminAccess(app);
+  registerAdminLockdown(app);
+  registerAdminSecurity(app);
+  registerSecurityAudit(app);
 
   // Admin login - NO authenticateSession middleware (this creates the session)
   app.post('/api/admin/auth/login', loginLimiter, async (req, res) => {
@@ -80,7 +97,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       // Get admin by email
       const admin = await storage.getAdminByEmail(email.toLowerCase().trim());
 
-      if (!admin) {
+      if (!admin || admin.suspendedAt) {
         // Run a bcrypt compare against a dummy hash so response timing doesn't
         // reveal whether the email belongs to an admin (enumeration oracle). (audit B7)
         await verifyPassword(password, DUMMY_PASSWORD_HASH);
@@ -148,16 +165,21 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         });
       }
 
+      const incident = admin.role === "moderator" ? await currentLockdown() : null;
+      if (incident) {
+        await recordBlock(incident, "login");
+        return res.status(423).json({code:"ADMIN_LOCKDOWN",message:"Moderator sign-in is temporarily paused during emergency lockdown."});
+      }
+      if (admin.role === "moderator" && admin.accessReviewDueAt.getTime() <= Date.now()) {
+        return res.status(403).json({message:"Moderator access is awaiting quarterly review. Contact a super admin."});
+      }
+
       // The password is right, but sign-in is not finished: the session stays
       // half-open (no second_step_at, 10 minutes) until the second step. The
       // failed-attempt counter is cleared only then, so wrong codes and wrong
       // passwords share the 5-attempt limit.
-      const sessionToken = randomBytes(32).toString('hex');
-      await storage.createAdminSession({
-        adminId: admin.id,
-        sessionToken,
-        expiresAt: new Date(Date.now() + PENDING_SESSION_MS),
-      });
+      const sessionToken = await beginAdminSession(admin, req.get("user-agent") ?? "");
+      if (!sessionToken) return res.status(401).json({ message: 'Sign in again to continue.' });
       res.cookie('adminSessionToken', sessionToken, adminCookieOptions(PENDING_SESSION_MS));
 
       logSecurityEvent({
@@ -177,7 +199,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         }
       });
     } catch (error) {
-      console.error('Admin login error:', error);
+      console.error('Admin login error:', safeDbError(error));
       res.status(500).json({ message: 'Login failed' });
     }
   });
@@ -231,10 +253,13 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
 
       res.json({
         isAdmin: true,
+        clock: adminClock(result.session),
         admin: {
           id: result.admin.id,
           email: result.admin.email,
           role: result.admin.role,
+          temporary: result.temporary.map(t=>({...t,remainingMs:Math.max(0,Date.parse(t.expiresAt)-Date.now())})),
+          permissions: effectivePermissions(result.admin.role,result.admin.permissions,result.temporary.map(t=>t.permission)),
           mustChangePassword: result.admin.mustChangePassword
         }
       });
@@ -445,7 +470,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       const user = (req as any).user;
       const admin = await storage.getAdminByUserId(user.id);
 
-      if (!admin) {
+      if (!admin || admin.suspendedAt || (admin.role === "moderator" && await currentLockdown())) {
         return res.json({ isAdmin: false });
       }
 
@@ -465,7 +490,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== REPORT MANAGEMENT ==========
 
   // Get all reports (with filters)
-  app.get('/api/admin/reports', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/reports', requireAccess("cases"), apiLimiter, async (req, res) => {
     try {
       const { status, limit = '50', offset = '0' } = req.query;
 
@@ -479,15 +504,21 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         parseInt(offset as string), id
       );
 
-      const cases = await reportsWithEvasionStatus(await reportsWithAgeStatus(reports));
-      res.set('Cache-Control', 'no-store').json(await withCaseWork(await withGuidance(cases), (req as any).admin.userId));
+      const admin = (req as Request).admin!;
+      const aged = admin.permissions.includes("evidence") ? await reportsWithAgeStatus(reports) : reports;
+      const investigate = admin.permissions.includes("investigations");
+      const cases = investigate ? await reportsWithEvasionStatus(aged) : aged;
+      const queue = await withCaseWork(await withGuidance(cases), admin.userId);
+      res.json(investigate ? queue : queue.map(({reporter, ...row}) => ({
+        ...row, reporter: { id: reporter.id, username: reporter.username },
+      })));
     } catch (error) {
       console.error('Get admin reports error:', error);
       res.status(500).json({ message: 'Failed to fetch reports' });
     }
   });
 
-  app.post("/api/admin/reports/:id/age-verification", requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post("/api/admin/reports/:id/age-verification", requireAccess("evidence"), csrfProtection, apiLimiter, async (req, res) => {
     const reportId = req.params.id;
     res.set("Cache-Control", "no-store");
     if (!UUID_RE.test(reportId)) return res.status(400).json({message:"Invalid report."});
@@ -511,12 +542,15 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Take action on a report
-  app.patch('/api/admin/reports/:id/action', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.patch('/api/admin/reports/:id/action', requireAccess("cases"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const { action, adminNotes } = req.body;
       const admin = (req as any).admin;
 
+      if ((action === 'ban_user' || action === 'suspend_user') && !(req as Request).admin!.permissions.includes('bans')) {
+        return res.status(403).json({message:"Ban permission required."});
+      }
       if (!['dismiss', 'ban_user', 'warn_user', 'restrict_user', 'suspend_user', 'escalate'].includes(action)) {
         return res.status(400).json({ message: 'Invalid action' });
       }
@@ -604,33 +638,13 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  // Evidence transcript for a conversation report. Views are audit-logged
-  // (humans see DM content only here — spec §7).
-  app.get('/api/admin/reports/:id/evidence', requireAdmin, apiLimiter, async (req, res) => {
-    try {
-      const { id } = req.params;
-      const admin = (req as any).admin;
-      const evidence = await storage.getReportEvidence(id);
-      const audit = await storage.logAdminAction({
-        adminId: admin.userId,
-        action: 'review_report',
-        targetType: 'report',
-        targetId: id,
-        details: { viewedEvidence: true, rows: evidence.length },
-        ipAddress: (req as any).hashedIp,
-      });
-      if (!audit) return res.status(503).json({message:'Evidence audit is unavailable.'});
-      res.set('Cache-Control', 'no-store').json({ evidence });
-    } catch (error) {
-      console.error('Evidence fetch error:', safeDbError(error));
-      res.status(500).json({ message: 'Failed to load evidence' });
-    }
-  });
+  registerEvidence(app);
+  registerApprovals(app,disconnectUser,closeForReview);
 
   // ========== USER MANAGEMENT ==========
 
   // Get all users (with pagination and search)
-  app.get('/api/admin/users', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/users', requireAccess("investigations"), apiLimiter, async (req, res) => {
     try {
       const { limit = '50', offset = '0', search } = req.query;
 
@@ -648,7 +662,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Ban a user
-  app.post('/api/admin/users/:id/ban', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/users/:id/ban', requireAccess("bans"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const { reason, duration } = req.body; // duration in hours, null = permanent
@@ -658,6 +672,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         return res.status(400).json({ message: 'Ban reason is required' });
       }
 
+      if (await hasConflict(admin.userId,id)) return res.status(403).json({message:conflictMessage});
       const policy = z.enum(appealPolicies).default("legacy").safeParse(req.body.appealPolicy);
       if (!policy.success) return res.status(400).json({ message: "Invalid ban category." });
       const sanitizedReason = sanitizeText(reason, 500);
@@ -676,7 +691,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
           expiresAt,
           isActive: true,
         },
-        { reason: sanitizedReason, reportId: null, createdBy: admin.userId },
+        { reason: sanitizedReason, reportId: null, createdBy: admin.userId, directDuration: expiresAt ? duration : null },
       );
       disconnectUser(id);
 
@@ -712,7 +727,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
 
   // Accounts created from the same network as this user, and optionally the
   // accounts created within ±1 hour of it (?window=1h).
-  app.get('/api/admin/users/:id/same-network', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/users/:id/same-network', requireAccess("investigations"), apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       if (!UUID_RE.test(id)) return res.status(404).json({ message: 'User not found' });
@@ -733,60 +748,13 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  // Ban many accounts at once (a spam wave). Each ban goes through the same
-  // path as a single ban (history row, live socket closed, audit row).
-  // Accounts that are missing, already banned, or admins are skipped.
-  const bulkBanSchema = z.object({
-    userIds: z.array(z.string().regex(UUID_RE)).min(1).max(200),
-    reason: z.string().trim().min(1).max(500),
-  });
-  app.post('/api/admin/users/bulk-ban', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
-    const parsed = bulkBanSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ message: 'Send 1 to 200 user ids and a reason' });
-    }
-    const admin = (req as any).admin;
-    const reason = sanitizeText(parsed.data.reason, 500);
-    let banned = 0;
-    let skipped = 0;
-    for (const userId of Array.from(new Set(parsed.data.userIds))) {
-      try {
-        const target = await storage.getUser(userId);
-        if (!target || await storage.getActiveBan(userId) || await storage.getAdminByUserId(userId)) {
-          skipped++;
-          continue;
-        }
-        await storage.banUserWithHistory(
-          { userId, bannedBy: admin.userId, reason, appealPolicy:"standard", expiresAt: null, isActive: true },
-          { reason, reportId: null, createdBy: admin.userId },
-        );
-        disconnectUser(userId);
-        await storage.logAdminAction({
-          adminId: admin.userId,
-          action: 'ban_user',
-          targetType: 'user',
-          targetId: userId,
-          details: { reason, bulk: true },
-          ipAddress: (req as any).hashedIp,
-        });
-        banned++;
-      } catch (error) {
-        console.error('Bulk ban: one user failed:', safeDbError(error));
-        skipped++;
-      }
-    }
-    // Duplicate ids in the request count as skipped too.
-    skipped += parsed.data.userIds.length - new Set(parsed.data.userIds).size;
-    res.json({ banned, skipped });
-  });
-
   // Refuse new sign-ups from this user's sign-up network for 1–365 days.
   const ipBanSchema = z.object({
     userId: z.string().regex(UUID_RE),
     reason: z.string().trim().min(1).max(500),
     days: z.number().int().min(1).max(365),
   });
-  app.post('/api/admin/ip-bans', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/ip-bans', requireAccess("bans"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const parsed = ipBanSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -795,6 +763,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       const admin = (req as any).admin;
       const { userId, days } = parsed.data;
       const reason = sanitizeText(parsed.data.reason, 500);
+      if(await hasConflict(admin.userId,userId))return res.status(403).json({message:conflictMessage});
       const hash = await storage.getSignupIpHash(userId);
       if (!hash) {
         return res.status(409).json({ message: "This account's sign-up network is not known (it signed up before networks were recorded)." });
@@ -820,7 +789,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.get('/api/admin/ip-bans', requireAdmin, apiLimiter, async (_req, res) => {
+  app.get('/api/admin/ip-bans', requireAccess("bans"), apiLimiter, async (_req, res) => {
     try {
       res.json({ ipBans: await storage.listIpBans() });
     } catch (error) {
@@ -829,7 +798,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.delete('/api/admin/ip-bans/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/admin/ip-bans/:id', requireAccess("bans"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       if (!UUID_RE.test(id) || !(await storage.deleteIpBan(id))) {
@@ -851,33 +820,8 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  // Unban a user
-  app.post('/api/admin/users/:id/unban', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
-    try {
-      const { id } = req.params;
-      const admin = (req as any).admin;
-
-      await storage.unbanUser(id);
-
-      // Log admin action
-      await storage.logAdminAction({
-        adminId: admin.userId,
-        action: 'unban_user',
-        targetType: 'user',
-        targetId: id,
-        details: {},
-        ipAddress: (req as any).hashedIp,
-      });
-
-      res.json({ success: true, message: 'User unbanned successfully' });
-    } catch (error) {
-      console.error('Unban user error:', error);
-      res.status(500).json({ message: 'Failed to unban user' });
-    }
-  });
-
   // Grant Pro (Phase-1 billing stand-in; replaced by the Beans economy later)
-  app.post('/api/admin/users/:id/pro', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/users/:id/pro', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const { days } = req.body;
@@ -899,7 +843,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Revoke Pro
-  app.delete('/api/admin/users/:id/pro', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/admin/users/:id/pro', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const admin = (req as any).admin;
@@ -924,7 +868,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
 
   // Full policy INCLUDING the venue coordinates — admin only. The public
   // GET /api/join/policy never returns them.
-  app.get('/api/admin/join-policy', requireAdmin, apiLimiter, async (_req, res) => {
+  app.get('/api/admin/join-policy', requireAccess("settings"), apiLimiter, async (_req, res) => {
     try {
       res.json(await getJoinPolicy());
     } catch (error) {
@@ -933,7 +877,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.put('/api/admin/join-policy', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.put('/api/admin/join-policy', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const previousRule = (await getJoinPolicy()).rule;
@@ -960,7 +904,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== SERVER IDENTITY ==========
 
   // The name and operator that GET /api/server-info shows to people before they join.
-  app.get('/api/admin/server-identity', requireAdmin, apiLimiter, async (_req, res) => {
+  app.get('/api/admin/server-identity', requireAccess("settings"), apiLimiter, async (_req, res) => {
     try {
       res.json(await getServerIdentity());
     } catch (error) {
@@ -969,7 +913,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.put('/api/admin/server-identity', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.put('/api/admin/server-identity', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const identity = await setServerIdentity(req.body, admin.userId);
@@ -995,7 +939,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   const inviteRequestId = z.string().uuid();
 
   // Invite request review queue (closed beta).
-  app.get('/api/admin/invite-requests', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/invite-requests', requireAccess("settings"), apiLimiter, async (req, res) => {
     try {
       const raw = String(req.query.status ?? 'pending');
       const status: InviteRequestStatus =
@@ -1007,7 +951,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.post('/api/admin/invite-requests/:id/approve', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/invite-requests/:id/approve', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       if (!inviteRequestId.safeParse(req.params.id).success) return res.status(404).json({ message: 'Request not found' });
       const admin = (req as any).admin;
@@ -1046,7 +990,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.post('/api/admin/invite-requests/:id/deny', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/invite-requests/:id/deny', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       if (!inviteRequestId.safeParse(req.params.id).success) return res.status(404).json({ message: 'Request not found' });
       const admin = (req as any).admin;
@@ -1068,7 +1012,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
     }
   });
 
-  app.delete('/api/admin/invite-requests/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/admin/invite-requests/:id', requireAccess("settings"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       if (!inviteRequestId.safeParse(req.params.id).success) return res.status(404).json({ message: 'Request not found' });
       const admin = (req as any).admin;
@@ -1089,7 +1033,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Delete a user account
-  app.delete('/api/admin/users/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/admin/users/:id', requireAccess("deleteAccounts"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const admin = (req as any).admin;
@@ -1110,6 +1054,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         return res.status(400).json({ message: 'Cannot delete your own account' });
       }
 
+      if(await hasConflict(admin.userId,id))return res.status(403).json({message:conflictMessage});
       await storage.deleteUserCompletely(id);
 
       // Log admin action
@@ -1139,7 +1084,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== CONTENT MODERATION ==========
 
   // Get all posts (with pagination)
-  app.get('/api/admin/posts', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/posts', requireAccess("cases"), apiLimiter, async (req, res) => {
     try {
       const { limit = '50', offset = '0' } = req.query;
 
@@ -1148,7 +1093,11 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
         parseInt(offset as string)
       );
 
-      res.json(posts);
+      const investigate = (req as Request).admin!.permissions.includes("investigations");
+      res.json(investigate ? posts : posts.map(({id, userId, content, createdAt, author}) => ({
+        id, userId, content, createdAt,
+        author: { id: author.id, username: author.username, averageRating: author.averageRating },
+      })));
     } catch (error) {
       console.error('Get admin posts error:', error);
       res.status(500).json({ message: 'Failed to fetch posts' });
@@ -1156,12 +1105,12 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Delete any post
-  app.delete('/api/admin/posts/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/admin/posts/:id', requireAccess("cases"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const admin = (req as any).admin;
 
-      const deleted = await storage.deletePost(id); // No userId = admin delete
+      const deleted = await storage.deletePost(id, undefined, admin.userId);
 
       if (!deleted) {
         return res.status(404).json({ message: 'Post not found' });
@@ -1187,7 +1136,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== POST REPORT MANAGEMENT ==========
 
   // Get all post reports (with filters)
-  app.get('/api/admin/post-reports', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/post-reports', requireAccess("cases"), apiLimiter, async (req, res) => {
     try {
       const { status, limit = '50', offset = '0' } = req.query;
 
@@ -1223,7 +1172,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Take action on a post report
-  app.patch('/api/admin/post-reports/:id/action', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.patch('/api/admin/post-reports/:id/action', requireAccess("cases"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
       const { action, adminNotes } = req.body;
@@ -1266,7 +1215,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ========== TRIVIA QUESTION MANAGEMENT ==========
 
   // List questions with filtering and pagination
-  app.get('/api/admin/trivia/questions', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/trivia/questions', requireAccess("trivia"), apiLimiter, async (req, res) => {
     try {
       const filters = triviaQuestionFiltersSchema.parse(req.query);
 
@@ -1313,7 +1262,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Get single question
-  app.get('/api/admin/trivia/questions/:id', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/trivia/questions/:id', requireAccess("trivia"), apiLimiter, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -1336,7 +1285,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Create new question
-  app.post('/api/admin/trivia/questions', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/trivia/questions', requireAccess("trivia"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const data = insertTriviaQuestionSchema.parse(req.body);
@@ -1368,7 +1317,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Update question
-  app.put('/api/admin/trivia/questions/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.put('/api/admin/trivia/questions/:id', requireAccess("trivia"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const { id } = req.params;
@@ -1407,7 +1356,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Approve / reject an AI-generated question in the review queue
-  app.post('/api/admin/trivia/questions/:id/review', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/trivia/questions/:id/review', requireAccess("trivia"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const { decision } = req.body as { decision: 'approve' | 'reject' };
       if (decision !== 'approve' && decision !== 'reject') return res.status(400).json({ message: 'decision must be approve|reject' });
@@ -1420,7 +1369,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Delete question (soft or hard)
-  app.delete('/api/admin/trivia/questions/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.delete('/api/admin/trivia/questions/:id', requireAccess("trivia"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const { id } = req.params;
@@ -1482,7 +1431,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Bulk import questions
-  app.post('/api/admin/trivia/questions/bulk', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.post('/api/admin/trivia/questions/bulk', requireAccess("trivia"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const { questions } = bulkTriviaQuestionsSchema.parse(req.body);
@@ -1518,7 +1467,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Get question statistics
-  app.get('/api/admin/trivia/stats', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/trivia/stats', requireAccess("trivia"), apiLimiter, async (req, res) => {
     try {
       const stats = await storage.getQuestionStats();
       res.json(stats);
@@ -1533,7 +1482,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   // ==============================
 
   // Get bug reports
-  app.get('/api/admin/support/bug-reports', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/support/bug-reports', requireAccess("support"), apiLimiter, async (req, res) => {
     try {
       const { status, priority, page, limit } = req.query;
       const reports = await storage.getAllBugReports({
@@ -1550,7 +1499,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Update bug report
-  app.patch('/api/admin/support/bug-reports/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.patch('/api/admin/support/bug-reports/:id', requireAccess("support"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const { id } = req.params;
@@ -1580,7 +1529,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Get feature requests
-  app.get('/api/admin/support/feature-requests', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/support/feature-requests', requireAccess("support"), apiLimiter, async (req, res) => {
     try {
       const { status, priority, page, limit } = req.query;
       const requests = await storage.getAllFeatureRequests({
@@ -1597,7 +1546,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Update feature request
-  app.patch('/api/admin/support/feature-requests/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.patch('/api/admin/support/feature-requests/:id', requireAccess("support"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const { id } = req.params;
@@ -1627,7 +1576,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Get FAQ entries
-  app.get('/api/admin/support/faqs', requireAdmin, apiLimiter, async (req, res) => {
+  app.get('/api/admin/support/faqs', requireAccess("support"), apiLimiter, async (req, res) => {
     try {
       const faqs = await storage.getAllFaqEntries();
       res.json(faqs);
@@ -1638,7 +1587,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
   });
 
   // Update FAQ entry (admin only)
-  app.patch('/api/admin/support/faqs/:id', requireAdmin, csrfProtection, apiLimiter, async (req, res) => {
+  app.patch('/api/admin/support/faqs/:id', requireAccess("support"), csrfProtection, apiLimiter, async (req, res) => {
     try {
       const admin = (req as any).admin;
       const { id } = req.params;

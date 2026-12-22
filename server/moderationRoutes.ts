@@ -1,3 +1,8 @@
+import { hasConflict } from "./moderationConflicts";
+import {evidenceAccess} from "./staffSignals";
+import {conflictMessage} from "@shared/moderationSafeguards";
+import { registerStaffAlertRoutes } from "./staffAlertRoutes";
+import { registerQualityReviews } from "./qualityReviews";
 import { pendingAppeals } from "./banAppeals";
 import { accountabilityWindows } from "@shared/accountability";
 import { moderatorAccountability } from "./moderatorAccountability";
@@ -6,7 +11,7 @@ import { z } from "zod";
 import { moderationTimeline, timelineQuery } from "./moderationTimeline";
 import { changeWork, caseActivity, pendingWork } from "./caseWork";
 import { deadlineFilters, caseWorkActions } from "@shared/moderation";
-import { requireAdmin, requireRole } from "./adminAuth";
+import { requireAdmin, requireAccess, requireRole } from "./adminAuth";
 import { apiLimiter, csrfProtection } from "./security";
 import { getPauses, pauseInput, setPause } from "./incident";
 import { mailEnabled, lastDelivery, requestAlertCheck } from "./moderationAlerts";
@@ -23,6 +28,8 @@ import { sendModerationNotice } from "./moderationNotices";
 const adminOf = (req: Request) => (req as Request & { admin: { userId: string; role:string } }).admin;
 
 export function registerModerationRoutes(app: Express) {
+  registerQualityReviews(app);
+  registerStaffAlertRoutes(app);
   app.get("/api/admin/moderation/accountability", requireAdmin, requireRole("super_admin"), apiLimiter, async (req,res) => {
     res.set("Cache-Control","no-store");
     const query = z.object({days:z.enum(accountabilityWindows).default("30")}).strict().safeParse(req.query);
@@ -40,7 +47,7 @@ export function registerModerationRoutes(app: Express) {
     }
   });
 
-  app.get("/api/admin/moderation", requireAdmin, apiLimiter, async (req, res, next) => {
+  app.get("/api/admin/moderation", requireAccess("cases"), apiLimiter, async (req, res, next) => {
     const offset = z.coerce.number().int().min(0).max(1_000_000).safeParse(req.query.offset ?? 0);
     if (!offset.success) return res.status(400).json({ message: "Invalid offset" });
     const deadline = z.enum(deadlineFilters).default("all").safeParse(req.query.deadline);
@@ -59,14 +66,14 @@ export function registerModerationRoutes(app: Express) {
     } catch (error) { next(error); }
   });
 
-  app.get("/api/admin/moderation/deadlines", requireAdmin, apiLimiter, async (_req, res, next) => {
+  app.get("/api/admin/moderation/deadlines", requireAccess("cases"), apiLimiter, async (_req, res, next) => {
     res.set("Cache-Control", "no-store");
     try {
       res.json(await moderationDeadlines());
     } catch (error) { next(error); }
   });
 
-  app.get("/api/admin/users/:id/risk-timeline", requireAdmin, apiLimiter, async (req,res) => {
+  app.get("/api/admin/users/:id/risk-timeline", requireAccess("investigations"), apiLimiter, async (req,res) => {
     res.set("Cache-Control","no-store");
     const id = z.string().uuid().safeParse(req.params.id);
     const query = timelineQuery.safeParse(req.query);
@@ -85,7 +92,7 @@ export function registerModerationRoutes(app: Express) {
   });
 
   const caseParams = z.object({kind:z.enum(["user","post"]), id:z.string().uuid()});
-  app.get("/api/admin/moderation/:kind/work",requireAdmin,apiLimiter,async (req,res)=>{
+  app.get("/api/admin/moderation/:kind/work",requireAccess("cases"),apiLimiter,async (req,res)=>{
     res.set("Cache-Control","no-store");
     const kind=caseParams.shape.kind.safeParse(req.params.kind);
     const ids=z.array(z.string().uuid()).min(1).max(20).safeParse(
@@ -98,7 +105,7 @@ export function registerModerationRoutes(app: Express) {
       res.status(503).json({message:"Case ownership unavailable."});
     }
   });
-  app.post("/api/admin/moderation/:kind/:id/work", requireAdmin, csrfProtection, apiLimiter, async (req,res) => {
+  app.post("/api/admin/moderation/:kind/:id/work", requireAccess("cases"), csrfProtection, apiLimiter, async (req,res) => {
     res.set("Cache-Control","no-store");
     const params=caseParams.safeParse(req.params);
     const body=z.object({action:z.enum(caseWorkActions)}).strict().safeParse(req.body);
@@ -112,7 +119,7 @@ export function registerModerationRoutes(app: Express) {
       res.status(503).json({message:"Case change unavailable. Refresh to check ownership."});
     }
   });
-  app.get("/api/admin/moderation/:kind/:id/activity", requireAdmin, apiLimiter, async (req,res) => {
+  app.get("/api/admin/moderation/:kind/:id/activity", requireAccess("cases"), apiLimiter, async (req,res) => {
     res.set("Cache-Control","no-store");
     const params=caseParams.safeParse(req.params);
     if(!params.success) return res.status(400).json({message:"Invalid case."});
@@ -124,10 +131,11 @@ export function registerModerationRoutes(app: Express) {
   });
 
   const contactPath = "/api/admin/reports/:id/contact-review";
-  app.get(contactPath, requireAdmin, apiLimiter, async (req,res) => {
+  app.get(contactPath, requireAccess("evidence"), apiLimiter, async (req,res) => {
     res.set("Cache-Control","no-store");
     if (!z.string().uuid().safeParse(req.params.id).success) return res.sendStatus(400);
     try {
+      if(await hasConflict(adminOf(req).userId,req.params.id,true)) return res.status(403).json({message:conflictMessage});
       const result = await compareContactCases(req.params.id,adminOf(req).userId);
       if (!result) return res.status(409).json({message:"Open the current evidence on a recent contact case first."});
       res.json(result);
@@ -135,7 +143,7 @@ export function registerModerationRoutes(app: Express) {
       res.status(503).json({message:"Could not compare reports."});
     }
   });
-  app.post(contactPath, requireAdmin, csrfProtection, apiLimiter, async (req,res) => {
+  app.post(contactPath, requireAccess("evidence"), csrfProtection, apiLimiter, async (req,res) => {
     res.set("Cache-Control","no-store");
     const pair = z.object({
       id:z.string().uuid(), otherId:z.string().uuid(), confirmedSeparateConcerns:z.literal(true),
@@ -159,7 +167,7 @@ export function registerModerationRoutes(app: Express) {
     });
 
   // Comparison data is never attached to a report or used in queue ordering.
-  app.get("/api/admin/moderation/observations", requireAdmin, apiLimiter, async (req,res,next) => {
+  app.get("/api/admin/moderation/observations", requireAccess("cases"), apiLimiter, async (req,res,next) => {
     res.set("Cache-Control","no-store");
     const mode = observationMode();
     if (mode !== "enabled" || adminOf(req).role !== "super_admin") return res.json({mode});
@@ -199,7 +207,7 @@ export function registerModerationRoutes(app: Express) {
       } catch (error) { next(error); }
     });
 
-  app.post("/api/admin/moderation/:kind/:id/summary", requireAdmin, csrfProtection, apiLimiter,
+  app.post("/api/admin/moderation/:kind/:id/summary", requireAccess("evidence"), csrfProtection, apiLimiter,
     async (req, res) => {
       res.set("Cache-Control", "no-store");
       const { id, kind } = req.params;
@@ -214,6 +222,8 @@ export function registerModerationRoutes(app: Express) {
         }
         const report = kind === "post" ? await storage.getPostReportById(id) : await storage.getReportById(id);
         if (!report || ("contextType" in report && report.contextType === "pilot") || report.status !== "pending") return res.status(404).json({ message: "No pending report" });
+        if(await hasConflict(adminId,id,true))return res.status(403).json({message:conflictMessage});
+        if(kind==="user" && await evidenceAccess(id,adminId))return res.status(403).json({message:"Open the evidence with a recorded purpose instead."});
         const rows = await storage.getReportEvidence(id);
         if (!rows.length) return res.status(404).json({ message: "No captured evidence" });
         const audit = await storage.logAdminAction({

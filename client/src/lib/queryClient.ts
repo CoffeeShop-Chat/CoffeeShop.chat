@@ -15,6 +15,7 @@ async function throwIfResNotOk(res: Response) {
     let code: string | undefined;
     try {
       const parsed = JSON.parse(text);
+      code = parsed.code;
       if (res.status === 403 && parsed.reviewSession === true && typeof window !== 'undefined') {
         window.location.replace("/");
       }
@@ -24,7 +25,6 @@ async function throwIfResNotOk(res: Response) {
       if (res.status === 403 && parsed.code === 'SAFETY_REVIEW' && !res.url?.includes('/api/auth/') && typeof window !== 'undefined') {
         window.dispatchEvent(new Event("account-safety-review"));
       }
-      code = parsed.code;
       if (parsed.message) {
         errorMessage = parsed.message;
       }
@@ -172,10 +172,24 @@ export async function apiRequest(
       }
     }
   }
+  // Another tab or the one-hour CSRF expiry can invalidate an otherwise
+  // active panel. Retry only the session-bound activity update, once.
+  if (url === "/api/admin/session/activity" && res.status === 403 && adminCsrf.refresh) {
+    const error = await res.clone().json().catch(() => null);
+    if (error?.message === "Invalid CSRF token") {
+      const fresh = await adminCsrf.refresh();
+      if (typeof fresh === "string" && fresh) {
+        res = await send({ ...headers, "X-CSRF-Token": fresh });
+      }
+    }
+  }
 
   // Detect session expiration and trigger handler. The handler signs the regular
   // user out, so an expired ADMIN session must not trigger it: that would end the
   // user's own session (for an anonymous account, for good).
+  if (res.status === 401 && adminRequest && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("admin-session-expired"));
+  }
   if (res.status === 401 && onSessionExpired && !adminRequest) {
     onSessionExpired();
   }

@@ -1,7 +1,10 @@
+import { withinModeratorDeadlines } from "./inactivityPolicy";
+import { browserRecognitionDays } from "@shared/adminSecurity";
+import { createHash, randomBytes } from "crypto";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import QRCode from "qrcode";
 import { db } from "./db";
-import { admins, adminBackupCodes, adminSessions, type Admin } from "@shared/schema";
+import { admins, adminBackupCodes, adminSessions, adminSignInAlerts, type Admin } from "@shared/schema";
 import { generateTotpSecret, otpauthUrl, verifyTotp } from "./totp";
 import {
   decryptSecret,
@@ -58,14 +61,14 @@ export async function checkCurrentCode(admin: Admin, code: string): Promise<bool
   if (!admin.twoStepSecret) return false;
   const result = verifyTotp(decryptSecret(admin.twoStepSecret, requireKey()), code, { lastStep: admin.twoStepLastStep });
   if (!result.ok) return false;
-  return recordStep(admin.id, result.step);
+  return recordStep(admin.id, admin.twoStepSecret, result.step);
 }
 
-async function recordStep(adminId: string, step: number): Promise<boolean> {
+async function recordStep(adminId: string, secret:string, step: number): Promise<boolean> {
   const updated = await db
     .update(admins)
     .set({ twoStepLastStep: step })
-    .where(and(eq(admins.id, adminId), or(isNull(admins.twoStepLastStep), lt(admins.twoStepLastStep, step))))
+    .where(and(eq(admins.id, adminId), eq(admins.twoStepSecret,secret), or(isNull(admins.twoStepLastStep), lt(admins.twoStepLastStep, step))))
     .returning({ id: admins.id });
   return updated.length === 1;
 }
@@ -86,8 +89,9 @@ export async function confirmPendingSecret(
   const result = verifyTotp(decryptSecret(admin.twoStepPendingSecret, key), code);
   if (!result.ok) return { ok: false };
   const backupCodes = withBackupCodes ? generateBackupCodes() : [];
-  await db.transaction(async (tx) => {
-    await tx
+  const pending=admin.twoStepPendingSecret;
+  const confirmed=await db.transaction(async (tx) => {
+    const [updated]=await tx
       .update(admins)
       .set({
         twoStepSecret: admin.twoStepPendingSecret,
@@ -95,10 +99,14 @@ export async function confirmPendingSecret(
         twoStepEnabledAt: admin.twoStepEnabledAt ?? new Date(),
         twoStepLastStep: result.step,
       })
-      .where(eq(admins.id, admin.id));
+      .where(and(eq(admins.id, admin.id),eq(admins.twoStepPendingSecret,pending),
+        withBackupCodes ? isNull(admins.twoStepEnabledAt) : sql`${admins.twoStepEnabledAt} IS NOT NULL`))
+      .returning({id:admins.id});
+    if(!updated)return false;
     if (withBackupCodes) await replaceCodes(tx, admin.id, backupCodes, key);
+    return true;
   });
-  return { ok: true, backupCodes };
+  return confirmed ? { ok: true, backupCodes } : {ok:false};
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -142,14 +150,41 @@ export async function unusedBackupCodeCount(adminId: string): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** The second step is done: the session becomes a full, 24-hour one. */
-export async function finishSession(sessionToken: string): Promise<Date> {
-  const expiresAt = new Date(Date.now() + FULL_SESSION_MS);
-  await db
-    .update(adminSessions)
-    .set({ secondStepAt: new Date(), expiresAt })
-    .where(eq(adminSessions.sessionToken, sessionToken));
-  return expiresAt;
+/** Rotate the password-only cookie as part of the single-use transition. */
+export async function finishSession(sessionToken: string, adminId: string, marker: unknown, backup: boolean) {
+  const token = randomBytes(32).toString("hex");
+  const digest = (value: string) => createHash("sha256").update(adminId + ":" + value).digest("hex");
+  return db.transaction(async tx => {
+    // Use the same lock order as suspension and forced sign-out.
+    const now = new Date();
+    const [staff] = await tx.update(admins)
+      .set({ failedLoginAttempts: 0, lockedUntil: null, lastLogin: now })
+      .where(and(eq(admins.id, adminId), isNull(admins.suspendedAt), withinModeratorDeadlines))
+      .returning({id:admins.id});
+    if (!staff) throw new Error("Sign-in unavailable");
+    const [session] = await tx.update(adminSessions)
+      .set({ sessionToken: token, secondStepAt: now, lastSeenAt: now, lastInteractionAt: now,
+        expiresAt: new Date(now.getTime() + FULL_SESSION_MS) })
+      .where(and(eq(adminSessions.adminId, adminId), eq(adminSessions.sessionToken, sessionToken),
+        isNull(adminSessions.secondStepAt), sql`${adminSessions.expiresAt} > clock_timestamp() AT TIME ZONE 'UTC'`))
+      .returning({ id: adminSessions.id, device: adminSessions.device });
+    if (!session) throw new Error("Sign-in session expired");
+
+    // This cookie can only suppress repeat notifications, never a sign-in step.
+    if (typeof marker === "string" && /^[a-f0-9]{64}$/.test(marker)) {
+      const known = await tx.execute(sql`SELECT 1 FROM admin_sign_in_alerts
+        WHERE admin_id=${adminId} AND browser_hash=${digest(marker)}
+        AND device IS NOT DISTINCT FROM ${session.device}::text
+        AND signed_in_at > clock_timestamp() - make_interval(days => ${browserRecognitionDays}::integer)
+        LIMIT 1`);
+      if (known.rows.length) return { token };
+    }
+    const browser = randomBytes(32).toString("hex");
+    await tx.insert(adminSignInAlerts).values({
+      adminId, sessionId:session.id, device: session.device, backup, browserHash: digest(browser),
+    });
+    return { token, browser };
+  });
 }
 
 /**
@@ -165,5 +200,6 @@ export async function resetAdminTwoStep(adminId: string): Promise<void> {
       .where(eq(admins.id, adminId));
     await tx.delete(adminBackupCodes).where(eq(adminBackupCodes.adminId, adminId));
     await tx.delete(adminSessions).where(eq(adminSessions.adminId, adminId));
+    await tx.update(adminSignInAlerts).set({ browserHash: null }).where(eq(adminSignInAlerts.adminId, adminId));
   });
 }

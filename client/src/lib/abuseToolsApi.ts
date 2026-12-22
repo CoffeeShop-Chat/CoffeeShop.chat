@@ -33,7 +33,7 @@ export async function fetchSameNetwork(userId: string, withNearby: boolean): Pro
   return res.json();
 }
 
-export async function bulkBan(userIds: string[], reason: string): Promise<{ banned: number; skipped: number }> {
+export async function bulkBan(userIds: string[], reason: string): Promise<{ banned: number; skipped: number; pending?: boolean; requested?: number }> {
   const res = await apiRequest('POST', '/api/admin/users/bulk-ban', { userIds, reason });
   return res.json();
 }
