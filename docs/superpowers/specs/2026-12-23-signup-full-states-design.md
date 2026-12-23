@@ -89,8 +89,8 @@ Under the panel: **Start over** (clears the answers, returns to the first page).
 - A refusal stores the exact request payload in state (memory only) with the kind, the
   number of tries so far, and the countdown (from `retryAfterSeconds`, default 60).
 - Full: the countdown ticks once a second. At zero, or on "Try now", the same payload is
-  sent again. While the tab is hidden the countdown stops at zero and the retry waits for
-  the tab to become visible.
+  sent again. While the tab is hidden the countdown is paused, so no retry is sent from a
+  background tab; it carries on when the tab is visible again.
 - Network limit: no countdown; "Try again" sends the same payload.
 - The answer to a retry decides the next state: success → the app; full → the count rises
   and the countdown restarts; network limit → that screen; a taken username → the existing

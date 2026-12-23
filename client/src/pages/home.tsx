@@ -1,7 +1,8 @@
-import { useState, Suspense } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { lazyWithReload } from '@/lib/lazyWithReload';
 import { useMutation } from '@tanstack/react-query';
 import { isJoinRefused, type JoinPass } from '@/lib/joinPolicy';
+import { choiceLabel, refusalKind, type RefusalKind } from '@/lib/signupHold';
 import { useUser } from '@/contexts/UserContext';
 import { apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
@@ -20,7 +21,41 @@ import {
 // Lazy load onboarding and main app components
 const LandingPage = lazyWithReload(() => import('@/components/onboarding/LandingPage').then(m => ({ default: m.LandingPage })));
 const OnboardingFlow = lazyWithReload(() => import('@/components/onboarding/OnboardingFlow').then(m => ({ default: m.OnboardingFlow })));
+const SignupHold = lazyWithReload(() => import('@/components/onboarding/SignupHold').then(m => ({ default: m.SignupHold })));
 const MainApp = lazyWithReload(() => import('@/components/main/MainApp').then(m => ({ default: m.MainApp })));
+
+/** Everything POST /api/users/anonymous is sent. Held in memory only. */
+interface AnonymousSignup {
+  username: string;
+  ageRange?: string;
+  gender?: string;
+  bio?: string;
+  interests: string[];
+  latitude?: number | null;
+  longitude?: number | null;
+  country?: string | null;
+  city?: string | null;
+  inviteCode?: string;
+  joinLatitude?: number;
+  joinLongitude?: number;
+  ageAttested: boolean;
+}
+
+/**
+ * The last sign-up was refused because every place is taken or the visitor's
+ * network address is at its hourly limit. Their answers stay here, in React
+ * state only, so a retry needs nothing typed again.
+ */
+interface SignupHoldState {
+  kind: RefusalKind;
+  payload: AnonymousSignup;
+  /** Attempts refused so far. */
+  tries: number;
+  secondsLeft: number;
+  totalSeconds: number;
+}
+
+const DEFAULT_RETRY_SECONDS = 60;
 
 export default function Home() {
   const { user, setUser, authReady } = useUser();
@@ -40,23 +75,11 @@ export default function Home() {
   // Lifted from LandingPage so cancel/409-retry (which unmount LandingPage) don't
   // lose the pass the newcomer already earned (validated code or nearby position).
   const [joinPass, setJoinPass] = useState<JoinPass | null>(null);
+  const [hold, setHold] = useState<SignupHoldState | null>(null);
+  const [tabVisible, setTabVisible] = useState(() => document.visibilityState === 'visible');
 
   const createAnonymousUserMutation = useMutation({
-    mutationFn: async (userData: {
-      username: string;
-      ageRange?: string;
-      gender?: string;
-      bio?: string;
-      interests: string[];
-      latitude?: number | null;
-      longitude?: number | null;
-      country?: string | null;
-      city?: string | null;
-      inviteCode?: string;
-      joinLatitude?: number;
-      joinLongitude?: number;
-      ageAttested: boolean;
-    }) => {
+    mutationFn: async (userData: AnonymousSignup) => {
       const response = await apiRequest('POST', '/api/users/anonymous', userData);
       return response.json();
     },
@@ -64,8 +87,25 @@ export default function Home() {
       setUser(data.user);
       setLandingData(null);
       setJoinPass(null);
+      setHold(null);
     },
     onError: (error: any, variables) => {
+      // Full, or the network address at its limit: neither is the visitor's
+      // fault and both pass. Keep their answers and show the hold screen.
+      const kind = refusalKind(error);
+      if (kind) {
+        const wait = kind === 'full' ? (error.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS) : 0;
+        setHold((previous) => ({
+          kind,
+          payload: variables,
+          tries: (previous?.tries ?? 0) + 1,
+          secondsLeft: wait,
+          totalSeconds: wait,
+        }));
+        return;
+      }
+      setHold(null);
+
       console.error('Create user error:', error);
       console.error('Error message:', error.message);
 
@@ -149,6 +189,53 @@ export default function Home() {
       ageAttested: landingData.ageAttested,
     });
   };
+
+  const signupPending = createAnonymousUserMutation.isPending;
+  const sendSignup = createAnonymousUserMutation.mutate;
+  const waitingForSeat = hold?.kind === 'full' && !signupPending;
+
+  useEffect(() => {
+    const onChange = () => setTabVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+
+  // Count down to the next automatic try. Paused while the tab is hidden, so
+  // a forgotten background tab does not keep asking the server.
+  useEffect(() => {
+    if (!waitingForSeat || !tabVisible) return;
+    const timer = window.setInterval(() => {
+      setHold((current) =>
+        current && current.kind === 'full' && current.secondsLeft > 0
+          ? { ...current, secondsLeft: current.secondsLeft - 1 }
+          : current);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [waitingForSeat, tabVisible]);
+
+  const countdownOver = waitingForSeat && hold?.secondsLeft === 0;
+  useEffect(() => {
+    if (countdownOver && tabVisible && hold) sendSignup(hold.payload);
+    // Deliberately keyed on the moment the countdown ends (or the tab returns
+    // at zero), not on every change to the held payload.
+  }, [countdownOver, tabVisible]);
+
+  if (hold) {
+    return (
+      <Suspense fallback={<BrandedLoader />}>
+        <SignupHold
+          kind={hold.kind}
+          tries={hold.tries}
+          secondsLeft={hold.secondsLeft}
+          totalSeconds={hold.totalSeconds}
+          trying={signupPending}
+          choice={choiceLabel(hold.payload)}
+          onRetry={() => { if (!signupPending) sendSignup(hold.payload); }}
+          onStartOver={() => { setHold(null); setLandingData(null); }}
+        />
+      </Suspense>
+    );
+  }
 
   // Show branded loading while the anonymous profile is created
   if (createAnonymousUserMutation.isPending) {
