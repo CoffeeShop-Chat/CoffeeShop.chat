@@ -22,11 +22,12 @@
 import { enqueuePilot } from "./moderationPilot";
 import { requestAlertCheck } from "./moderationAlerts";
 import { randomUUID } from "crypto";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
-import { userReports, reportEvidence } from "@shared/schema";
-import { scanText, type FlagCategory } from "./contentFlagger";
+import { messages, userReports, reportEvidence } from "@shared/schema";
+import { normalizeForScan, scanText, type FlagCategory } from "./contentFlagger";
+import { advanceAfterMinorAge, advanceTerm, saysUnder18 } from "./minorContactRules";
 import { describeDbError } from "./pgErrors";
 
 export type FlaggedKind = "post" | "comment" | "bio" | "text";
@@ -38,6 +39,10 @@ export interface FlagInput {
   itemId: string;
   text: string;
   createdAt?: Date;
+  /** Categories found by a rule that needs more than this text (added to scanText's). */
+  categories?: FlagCategory[];
+  /** Other messages the reviewer needs to see, captured before this one. */
+  context?: { itemId: string; senderId: string; text: string; createdAt: Date }[];
 }
 
 export const AUTO_FLAG_DAILY_CAP = 10;
@@ -70,8 +75,8 @@ function mergeCategories(existing: string[], added: string[]): string[] {
  * Resolves to what happened; throws only on a database error.
  */
 export async function flagContent(input: FlagInput): Promise<"flagged" | "clean" | "skipped"> {
-  const result = scanText(input.text);
-  if (!result) return "clean";
+  const categories = mergeCategories(scanText(input.text)?.categories ?? [], input.categories ?? []);
+  if (categories.length === 0) return "clean";
 
   if (await storage.isBotUser(input.userId)) return "skipped";
   const reporter = await storage.getBotUser("supportbot");
@@ -95,7 +100,7 @@ export async function flagContent(input: FlagInput): Promise<"flagged" | "clean"
     let reportId: string;
     if (open) {
       reportId = open.id;
-      const merged = mergeCategories(categoriesFrom(open.reasons), result.categories);
+      const merged = mergeCategories(categoriesFrom(open.reasons), categories);
       const others = open.reasons.filter((r) => !r.startsWith("auto:"));
       await tx.update(userReports)
         .set({ reasons: [reasonFor(merged), ...others] })
@@ -106,44 +111,50 @@ export async function flagContent(input: FlagInput): Promise<"flagged" | "clean"
         id: reportId,
         reporterId: reporter.id,
         reportedUserId: input.userId,
-        reasons: [reasonFor(result.categories)],
+        reasons: [reasonFor(categories)],
         customReason: "Filed automatically by the content flagger. Nobody reported this; please review the captured text.",
         reportTimestamp: new Date(),
         contextType: AUTO_REPORT_CONTEXT,
       });
     }
 
-    // Same item with the same text already captured for this report → nothing new.
-    const [dupe] = await tx.select({ id: reportEvidence.id }).from(reportEvidence).where(and(
-      eq(reportEvidence.reportId, reportId),
-      eq(reportEvidence.messageId, input.itemId),
-      eq(reportEvidence.content, input.text),
-    )).limit(1);
-    if (dupe) return "flagged";
+    const items = [
+      ...(input.context ?? []).map((c) => ({ ...c, kind: "text" as FlaggedKind })),
+      { itemId: input.itemId, senderId: input.userId, text: input.text, createdAt: input.createdAt ?? new Date(), kind: input.kind },
+    ];
+    for (const item of items) {
+      // Same item with the same text already captured for this report → nothing new.
+      const [dupe] = await tx.select({ id: reportEvidence.id }).from(reportEvidence).where(and(
+        eq(reportEvidence.reportId, reportId),
+        eq(reportEvidence.messageId, item.itemId),
+        eq(reportEvidence.content, item.text),
+      )).limit(1);
+      if (dupe) continue;
 
-    // Daily cap on captured items per user, across all of their auto reports.
-    const since = new Date(Date.now() - 24 * 3600 * 1000);
-    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` })
-      .from(reportEvidence)
-      .innerJoin(userReports, eq(userReports.id, reportEvidence.reportId))
-      .where(and(
-        eq(userReports.reporterId, reporter.id),
-        eq(userReports.reportedUserId, input.userId),
-        eq(userReports.contextType, AUTO_REPORT_CONTEXT),
-        sql`${userReports.reasons}->>0 LIKE 'auto:%'`,
-        gt(reportEvidence.capturedAt, since),
-      ));
-    if (n >= AUTO_FLAG_DAILY_CAP) return "flagged";
+      // Daily cap on captured items per user, across all of their auto reports.
+      const since = new Date(Date.now() - 24 * 3600 * 1000);
+      const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` })
+        .from(reportEvidence)
+        .innerJoin(userReports, eq(userReports.id, reportEvidence.reportId))
+        .where(and(
+          eq(userReports.reporterId, reporter.id),
+          eq(userReports.reportedUserId, input.userId),
+          eq(userReports.contextType, AUTO_REPORT_CONTEXT),
+          sql`${userReports.reasons}->>0 LIKE 'auto:%'`,
+          gt(reportEvidence.capturedAt, since),
+        ));
+      if (n >= AUTO_FLAG_DAILY_CAP) break;
 
-    await tx.insert(reportEvidence).values({
-      id: randomUUID(),
-      reportId,
-      messageId: input.itemId,
-      senderId: input.userId,
-      content: input.text,
-      messageType: input.kind,
-      messageCreatedAt: input.createdAt ?? new Date(),
-    });
+      await tx.insert(reportEvidence).values({
+        id: randomUUID(),
+        reportId,
+        messageId: item.itemId,
+        senderId: item.senderId,
+        content: item.text,
+        messageType: item.kind,
+        messageCreatedAt: item.createdAt,
+      });
+    }
     return "flagged";
   });
 }
@@ -157,7 +168,7 @@ const pending = new Set<Promise<unknown>>();
  */
 export function queueContentFlag(input: FlagInput): void {
   // Cheap pure check first so clean content costs no database work at all.
-  if (!scanText(input.text)) return;
+  if (!input.categories?.length && !scanText(input.text)) return;
   const p = flagContent(input)
     .then(status => { if (status === "flagged") requestAlertCheck(); })
     .catch((error) => {
@@ -181,6 +192,64 @@ function sampleMessage(id: string) {
  * Child exploitation and direct threats are flagged in any conversation.
  */
 export function queueMessageFlag(input: FlagInput & { receiverId: string }): void {
+  const plain = normalizeForScan(input.text).plain;
+  // Only a possible advance (romance, secrecy, meeting, another app, private
+  // photos) costs a look at the conversation.
+  if (plain && advanceTerm(plain)) {
+    const p = flagMinorContact(input, plain)
+      .then((flagged) => { if (!flagged) routeMessageFlag(input); })
+      .catch((error) => {
+        console.error("[contentFlagger] could not check the conversation", describeDbError(error));
+        routeMessageFlag(input);
+      })
+      .finally(() => { pending.delete(p); });
+    pending.add(p);
+    return;
+  }
+  routeMessageFlag(input);
+}
+
+/** The conversation just before a message: at most 4 texts from the last 30 minutes, oldest first. */
+async function recentConversation(sender: string, peer: string, excludeId: string) {
+  const rows = await db
+    .select({ id: messages.id, content: messages.content, senderId: messages.senderId, createdAt: messages.createdAt })
+    .from(messages)
+    .where(and(
+      gt(messages.createdAt, new Date(Date.now() - 30 * 60_000)),
+      ne(messages.id, excludeId),
+      eq(messages.messageType, "text"),
+      or(
+        and(eq(messages.senderId, sender), eq(messages.receiverId, peer)),
+        and(eq(messages.senderId, peer), eq(messages.receiverId, sender)),
+      ),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(4);
+  return rows.reverse();
+}
+
+/**
+ * Rule 2 of minorContactRules.ts: an advance right after the other person
+ * said they are under 18. Files a csae flag in any conversation, with the
+ * age message captured as evidence. Resolves false when the rule does not apply.
+ */
+async function flagMinorContact(input: FlagInput & { receiverId: string }, plain: string): Promise<boolean> {
+  const recent = (await recentConversation(input.userId, input.receiverId, input.itemId))
+    .map((m) => ({ ...m, plain: normalizeForScan(m.content).plain }));
+  const turns = recent.map((m) => ({ own: m.senderId === input.userId, plain: m.plain }));
+  if (!advanceAfterMinorAge(plain, turns)) return false;
+  const { receiverId: _receiver, ...flag } = input;
+  queueContentFlag({
+    ...flag,
+    categories: ["csae"],
+    context: recent
+      .filter((m) => m.senderId !== input.userId && saysUnder18(m.plain))
+      .map((m) => ({ itemId: m.id, senderId: m.senderId, text: m.content, createdAt: m.createdAt ?? new Date() })),
+  });
+  return true;
+}
+
+function routeMessageFlag(input: FlagInput & { receiverId: string }): void {
   const result = scanText(input.text);
   if (!result) return sampleMessage(input.itemId);
   const { receiverId, ...flag } = input;
