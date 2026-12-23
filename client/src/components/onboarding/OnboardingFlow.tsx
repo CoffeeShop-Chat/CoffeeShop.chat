@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { LocationSelectionModal } from './LocationSelectionModal';
 import { InviteStep } from './InviteStep';
+import { TablesFullNotice } from './TablesFullNotice';
 import type { PublicJoinPolicy } from '@shared/schema';
 import { fetchJoinPolicy, hasJoinPass, type JoinPass } from '@/lib/joinPolicy';
 import ReactMarkdown from 'react-markdown';
@@ -214,6 +215,8 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
             </p>
           </div>
 
+          <TablesFullNotice className="mt-4" />
+
           {/* min-h-0 lets this flex child shrink below its content so the box
               (not the whole page) scrolls; h-screen on the column bounds it. */}
           <div className="prose prose-sm dark:prose-invert mt-4 max-w-none min-h-0 flex-1 overflow-y-auto rounded-xl border border-border bg-card p-5 text-sm">
@@ -274,6 +277,8 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
               You can change this anytime in <span className="font-mono text-[13px]">Profile · Privacy</span>.
             </p>
           </div>
+
+          <TablesFullNotice className="mt-4" />
 
           <div className="mt-5 space-y-3">
             {/* Allow location */}
