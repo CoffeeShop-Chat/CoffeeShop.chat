@@ -82,6 +82,23 @@ it('does not ask while the app is in the background, and asks again when it retu
   expect(notice().length).toBeGreaterThan(0);
 });
 
+it('asks once per interval however many screens show it', async () => {
+  mockStatus.full = true;
+  await act(async () => {
+    tree = renderer.create(
+      <PaperProvider theme={cafeLightTheme}>
+        <TablesFullNotice />
+        <TablesFullNotice />
+        <TablesFullNotice />
+      </PaperProvider>,
+    );
+  });
+  expect(mockStatus.calls).toBe(1);
+  expect(tree!.root.findAll(n => n.props.testID === 'notice-tables-full' && typeof n.type === 'string')).toHaveLength(3);
+  await after(30_000);
+  expect(mockStatus.calls).toBe(2);
+});
+
 it('stops asking once it is removed', async () => {
   await mount();
   await act(async () => {

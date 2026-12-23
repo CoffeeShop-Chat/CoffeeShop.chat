@@ -61,6 +61,7 @@ import {
 } from "./newAccount";
 import {
   apiLimiter,
+  signupStatusLimiter,
   landingLimiter,
   loginBurstLimiter,
   verificationBurstLimiter,
@@ -499,7 +500,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Public yes/no for the sign-up screens: no count, no reason. The proxy's
   // manual pause is not visible here; a sign-up it refuses still answers
   // SIGNUP_BUSY, so the client behaves the same.
-  app.get('/api/signup/status', apiLimiter, (_req, res) => {
+  app.get('/api/signup/status', signupStatusLimiter, (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ full: admission.snapshot().full });
   });
 

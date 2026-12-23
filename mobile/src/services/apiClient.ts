@@ -330,8 +330,14 @@ class ApiClient {
       // Expected flows — a 401 is handled silently by UserContext (clears the
       // session and routes to welcome) and AbortError is our own timeout/unmount
       // cancel. console.error here only feeds dev LogBox noise.
+      // So is a sign-up refused because the server is full or the network
+      // address is at its limit: the Location screen shows that and retries.
+      const code = (err as {code?: string})?.code;
       const expected =
-        err?.name === 'AbortError' || (err?.message ?? '').includes('Session expired');
+        err?.name === 'AbortError' ||
+        (err?.message ?? '').includes('Session expired') ||
+        code === 'SIGNUP_BUSY' ||
+        code === 'SIGNUP_NETWORK_LIMIT';
       if (!expected) {
         console.error('API request failed:', error);
       }
