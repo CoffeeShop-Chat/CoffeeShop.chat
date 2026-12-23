@@ -18,6 +18,7 @@ import {
   usesCode,
   usesLocation,
 } from '@utils/joinPolicy';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 /**
  * Join gate, first screen of the signup flow (mirrors the web JoinGate). Renders
@@ -164,7 +165,7 @@ export function InviteScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Surface
           style={[styles.surface, {backgroundColor: theme.colors.surface}]}

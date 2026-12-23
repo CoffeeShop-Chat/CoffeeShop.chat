@@ -4,7 +4,6 @@ import {
   ScrollView,
   StyleSheet,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
 } from 'react-native';
 import {
@@ -22,6 +21,7 @@ import {generateUsername} from '@utils/usernameGenerator';
 import {INTERESTS, AGE_RANGES, GENDERS} from '@shared/schema';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 interface LandingScreenProps {
   onStartBrewing: (userData: {
@@ -78,7 +78,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       <ScrollView
         contentContainerStyle={[styles.scrollContent, {paddingTop: insets.top + 8}]}
         keyboardShouldPersistTaps="handled">
