@@ -20,6 +20,7 @@ import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
 import { holdNotifier } from "./holdAlerts";
 import { SlowWatch } from "./slowHold";
+import { startReviewHold } from "./reviewHold";
 import { Admission, admissionLimit, pauseEnabled } from "./admission";
 import { isUniqueViolation, describeDbError } from "./pgErrors";
 import { eq, sql } from "drizzle-orm";
@@ -476,6 +477,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   if (process.env.NODE_ENV === 'production') {
     monitorCapacity(app, httpServer, admission,
       pauseSlow ? { watch: new SlowWatch(), notify: notifyHold } : undefined);
+  }
+  // Tests drive checkReviewHold themselves; a background timer there would
+  // race the TRUNCATE between tests.
+  if (pauseReview && process.env.NODE_ENV !== 'test') {
+    httpServer.once('close', startReviewHold(admission, notifyHold));
   }
   if (admission.limit) console.log(`Pausing new signups at ${admission.limit} active accounts`);
   if (gated) {

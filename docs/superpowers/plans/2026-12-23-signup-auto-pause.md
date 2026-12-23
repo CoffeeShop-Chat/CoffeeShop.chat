@@ -727,7 +727,7 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `Admission`, `setHold`, `HoldChange`, `HoldNotifier` from `server/admission.ts`; `pendingCases` (a Drizzle `sql` fragment defining a `pending` CTE with columns `priority` and `deadline`) from `server/moderationQueue.ts`; `db` from `server/db.ts`; `notifyHold` and `pauseReview` locals in `registerRoutes` (Tasks 1 and 3).
 - Produces, from `server/reviewHold.ts`:
-  - `interface ReviewLoad { pending: number; overdueUrgent: number }`
+  - `type ReviewLoad = { pending: number; overdueUrgent: number }`
   - `pendingReportLimit(raw?: string): number`
   - `reviewLoad(): Promise<ReviewLoad>`
   - `shouldHold(load: ReviewLoad, maxPending: number): boolean`
@@ -791,7 +791,8 @@ import { setHold, type Admission, type HoldChange, type HoldNotifier } from "./a
 
 // Pause signups while reports are not being reviewed in time: admitting more
 // people into a service nobody is moderating makes the backlog worse.
-export interface ReviewLoad { pending: number; overdueUrgent: number }
+// A type alias, not an interface: db.execute needs an indexable row type.
+export type ReviewLoad = { pending: number; overdueUrgent: number };
 
 const DEFAULT_MAX_PENDING = 50;
 
