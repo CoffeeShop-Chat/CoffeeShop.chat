@@ -11,6 +11,7 @@ import { CoffeeMark } from '@/components/ui/CoffeeMark';
 import { generateUsername } from '@/lib/usernameGenerator';
 import { AGE_RANGES, GENDERS } from '@shared/constants';
 import { LoginModal } from '@/components/auth/LoginModal';
+import { TablesFullNotice } from '@/components/onboarding/TablesFullNotice';
 import { PasswordResetModal } from '@/components/auth/PasswordResetModal';
 import type { PublicJoinPolicy } from '@shared/schema';
 import { fetchJoinPolicy, hasJoinPass, joinIntro, type JoinPass } from '@/lib/joinPolicy';
@@ -311,6 +312,7 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
 
         {/* CTA */}
         <div className="mt-6">
+          <TablesFullNotice className="mb-3" />
           {/* 18+ attestation (required) */}
           <div className="mb-3 flex items-start gap-2 text-left">
             <Checkbox

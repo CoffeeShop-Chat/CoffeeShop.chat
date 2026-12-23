@@ -43,6 +43,14 @@ The app counts distinct authenticated WebSocket accounts plus accounts that sign
 
 A signed-in admin can inspect `GET /api/admin/capacity`. The response includes `limit`, `connected`, `active`, `pending` and `full`. With the limit disabled, `active` counts connected accounts only. This snapshot covers the app process. The separate Caddy marker is checked at the proxy.
 
+### What a refused visitor sees
+
+Someone who arrives while the service is full gets the waiting page. Someone who was already filling in the sign-up form gets a one-line notice within 30 seconds ("All tables are full right now. Carry on…"), and if they submit while it is still full the web app keeps their answers and shows "All tables are full" with a 60-second countdown. It then sends the same request again by itself, only while the tab is visible, until a place opens. A full-house retry is refused before the server counts it against either sign-up allowance.
+
+A visitor whose network address has used its hourly allowance (`SIGNUP_LIMIT_PER_HOUR`, common behind mobile carriers) sees "Your network is full for this hour" with a manual retry instead. If that screen is frequent during a launch, raise the allowance.
+
+The Android app does not have these screens yet and shows the server's message.
+
 ## Automatic pauses
 
 The app also closes new signups by itself in two situations. Both use the same gate as the limit above, so visitors see the same waiting page and `SIGNUP_BUSY` reply, and signed-in users are not affected. They work with or without `SIGNUP_ACTIVE_LIMIT`.
