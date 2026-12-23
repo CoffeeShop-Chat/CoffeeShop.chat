@@ -1,4 +1,4 @@
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense } from 'react';
 import { lazyWithReload } from '@/lib/lazyWithReload';
 import { useMutation } from '@tanstack/react-query';
 import { isJoinRefused, type JoinPass } from '@/lib/joinPolicy';
@@ -53,6 +53,13 @@ interface SignupHoldState {
   tries: number;
   secondsLeft: number;
   totalSeconds: number;
+  /**
+   * A retry has been sent and not answered yet. Kept here, beside the
+   * countdown, and not read from the mutation: the mutation reports
+   * "finished" a moment before its answer reaches this state, and in that gap
+   * a finished countdown would look like a reason to send again.
+   */
+  sending: boolean;
 }
 
 const DEFAULT_RETRY_SECONDS = 60;
@@ -77,6 +84,12 @@ export default function Home() {
   const [joinPass, setJoinPass] = useState<JoinPass | null>(null);
   const [hold, setHold] = useState<SignupHoldState | null>(null);
   const [tabVisible, setTabVisible] = useState(() => document.visibilityState === 'visible');
+  // One sign-up request at a time, whoever asks: the first attempt, the
+  // countdown, or a press on "Try now".
+  const signupInFlight = useRef(false);
+  // "Start over" was pressed while a retry was on its way: a refusal that
+  // arrives afterwards must not bring the hold screen back.
+  const startedOver = useRef(false);
 
   const createAnonymousUserMutation = useMutation({
     mutationFn: async (userData: AnonymousSignup) => {
@@ -84,12 +97,19 @@ export default function Home() {
       return response.json();
     },
     onSuccess: (data) => {
+      signupInFlight.current = false;
+      startedOver.current = false;
       setUser(data.user);
       setLandingData(null);
       setJoinPass(null);
       setHold(null);
     },
     onError: (error: any, variables) => {
+      signupInFlight.current = false;
+      if (startedOver.current) {
+        startedOver.current = false;
+        return;
+      }
       // Full, or the network address at its limit: neither is the visitor's
       // fault and both pass. Keep their answers and show the hold screen.
       const kind = refusalKind(error);
@@ -101,6 +121,7 @@ export default function Home() {
           tries: (previous?.tries ?? 0) + 1,
           secondsLeft: wait,
           totalSeconds: wait,
+          sending: false,
         }));
         return;
       }
@@ -172,6 +193,9 @@ export default function Home() {
 
     console.log('[FRONTEND] Home - Creating user with interests:', landingData.interests);
 
+    if (signupInFlight.current) return;
+    signupInFlight.current = true;
+
     // Create anonymous user
     createAnonymousUserMutation.mutate({
       username: landingData.username,
@@ -190,9 +214,16 @@ export default function Home() {
     });
   };
 
-  const signupPending = createAnonymousUserMutation.isPending;
   const sendSignup = createAnonymousUserMutation.mutate;
-  const waitingForSeat = hold?.kind === 'full' && !signupPending;
+  const waitingForSeat = hold?.kind === 'full' && !hold.sending;
+
+  /** Send the held request again, unless one is already on its way. */
+  const retryHeld = () => {
+    if (!hold || signupInFlight.current) return;
+    signupInFlight.current = true;
+    setHold((current) => (current ? { ...current, sending: true } : current));
+    sendSignup(hold.payload);
+  };
 
   useEffect(() => {
     const onChange = () => setTabVisible(document.visibilityState === 'visible');
@@ -215,7 +246,7 @@ export default function Home() {
 
   const countdownOver = waitingForSeat && hold?.secondsLeft === 0;
   useEffect(() => {
-    if (countdownOver && tabVisible && hold) sendSignup(hold.payload);
+    if (countdownOver && tabVisible) retryHeld();
     // Deliberately keyed on the moment the countdown ends (or the tab returns
     // at zero), not on every change to the held payload.
   }, [countdownOver, tabVisible]);
@@ -228,10 +259,14 @@ export default function Home() {
           tries={hold.tries}
           secondsLeft={hold.secondsLeft}
           totalSeconds={hold.totalSeconds}
-          trying={signupPending}
+          trying={hold.sending}
           choice={choiceLabel(hold.payload)}
-          onRetry={() => { if (!signupPending) sendSignup(hold.payload); }}
-          onStartOver={() => { setHold(null); setLandingData(null); }}
+          onRetry={retryHeld}
+          onStartOver={() => {
+            startedOver.current = signupInFlight.current;
+            setHold(null);
+            setLandingData(null);
+          }}
         />
       </Suspense>
     );

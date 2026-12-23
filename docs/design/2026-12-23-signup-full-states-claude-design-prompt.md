@@ -4,6 +4,14 @@
 > it after the design is back; this prompt requests **only the visual design** of three small
 > states inside the existing sign-up flow. It continues the existing Café Quotidien export and
 > the already-implemented onboarding screens on web and mobile.
+>
+> **Status (2026-12-23):** designed and approved; **web implemented** (spec:
+> `docs/superpowers/specs/2026-12-23-signup-full-states-design.md`). Two wording decisions
+> were taken after the design review and differ from the copy below: the Cancel button on
+> these screens reads **Start over**, and the network-limit screen uses the shorter text
+> ("Your network is full for this hour" / "This network address has reached this hour's
+> limit. Your details are kept. Switch between Wi-Fi and mobile data, or come back within
+> the hour."). The Android screens are not built yet.
 
 ---
 

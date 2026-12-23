@@ -168,6 +168,39 @@ describe('sign-up refused because every place is taken', () => {
     expect(byId('button-try-now')?.hasAttribute('disabled')).toBe(false);
   });
 
+  // The request library reports "finished" a moment before the answer is
+  // applied to the page's own state. In that gap the countdown still reads
+  // zero; the page must not take it as a reason to send again. Found in a
+  // browser check on 2026-12-23: a successful retry was sent twice and the
+  // second, refused answer brought this screen back over a created account.
+  it('does not send again in the gap between a try finishing and its answer arriving', async () => {
+    await signUp();
+    await refuse(busy(5));
+    await seconds(5);
+    expect(mutation.mutate).toHaveBeenCalledTimes(2);
+
+    mutation.isPending = true;
+    await act(async () => { mutation.rerender(); });
+    mutation.isPending = false;
+    await act(async () => { mutation.rerender(); });
+    await flush();
+    expect(mutation.mutate).toHaveBeenCalledTimes(2);
+    expect(byId('text-hold-status')?.textContent).toBe('Looking for a seat…');
+
+    await act(async () => { mutation.options.onSuccess({ user: { id: 'u1' } }); });
+    await flush();
+    expect(mutation.mutate).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('main-app');
+  });
+
+  it('ignores a second press while a try is in flight', async () => {
+    await signUp();
+    await refuse(busy(60));
+    await click('button-try-now');
+    await click('button-try-now');
+    expect(mutation.mutate).toHaveBeenCalledTimes(2);
+  });
+
   it('uses the wait the server asked for', async () => {
     await signUp();
     await refuse(busy(5));
@@ -214,6 +247,18 @@ describe('sign-up refused because every place is taken', () => {
     expect(byId('landing-page')).not.toBeNull();
     await seconds(120);
     expect(mutation.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays on the first page when a refusal arrives after starting over', async () => {
+    await signUp();
+    await refuse(busy(60));
+    await click('button-try-now');
+    await click('button-start-over');
+    expect(byId('landing-page')).not.toBeNull();
+    await refuse(busy(60));
+    expect(byId('signup-hold-full')).toBeNull();
+    expect(byId('landing-page')).not.toBeNull();
+    expect(toast.fn).not.toHaveBeenCalled();
   });
 
   it('hands any other failure back to the existing handling', async () => {
