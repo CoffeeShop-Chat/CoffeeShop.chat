@@ -18,6 +18,8 @@ import { startBrowserHeartbeat, watchSocket } from "./socketLiveness";
 import { storage, locationVersion, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
+import { holdNotifier } from "./holdAlerts";
+import { SlowWatch } from "./slowHold";
 import { Admission, admissionLimit, pauseEnabled } from "./admission";
 import { isUniqueViolation, describeDbError } from "./pgErrors";
 import { eq, sql } from "drizzle-orm";
@@ -419,6 +421,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const pauseReview = pauseEnabled(process.env.SIGNUP_PAUSE_REVIEW);
   const gated = admission.limit > 0 || pauseSlow || pauseReview;
   app.locals.admission = admission;
+  const notifyHold = holdNotifier();
   const visits = new CityCapacity(wsConnections);
   const gps = new GpsConsistency();
   await registerCitySettings(app, visits);
@@ -470,7 +473,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (state !== 'ok') { cityDenied(res, state); return; }
     next();
   };
-  if (process.env.NODE_ENV === 'production') monitorCapacity(app, httpServer, admission);
+  if (process.env.NODE_ENV === 'production') {
+    monitorCapacity(app, httpServer, admission,
+      pauseSlow ? { watch: new SlowWatch(), notify: notifyHold } : undefined);
+  }
   if (admission.limit) console.log(`Pausing new signups at ${admission.limit} active accounts`);
   if (gated) {
     app.get(['/', '/index.html'], landingLimiter, (req, res, next) => {
