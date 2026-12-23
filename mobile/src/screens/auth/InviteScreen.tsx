@@ -285,7 +285,7 @@ export function InviteScreen() {
                   testID="input-request-message"
                 />
                 <View style={styles.checkboxRow}>
-                  <Checkbox
+                  <Checkbox.Android
                     status={ageAttested ? 'checked' : 'unchecked'}
                     onPress={() => setAgeAttested(v => !v)}
                     testID="checkbox-request-age"

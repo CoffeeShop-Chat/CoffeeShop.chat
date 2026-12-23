@@ -279,7 +279,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
           accessibilityState={{checked: ageAttested}}
           android_ripple={{color: theme.colors.outline}}>
           <View pointerEvents="none" style={styles.checkboxRow}>
-            <Checkbox status={ageAttested ? 'checked' : 'unchecked'} />
+            <Checkbox.Android status={ageAttested ? 'checked' : 'unchecked'} />
             <Text
               variant="bodyLarge"
               style={[styles.checkboxLabel, {color: theme.colors.onSurface}]}>
