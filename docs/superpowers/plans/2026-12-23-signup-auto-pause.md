@@ -43,8 +43,7 @@
 The worktree has no `node_modules` and no `.env.test` (both are untracked).
 
 ```bash
-cd ../GeoWhisper-signup-pause
-cp ../GeoWhisper-sync/.env.test .env.test
+cp .env.test.example .env.test   # or copy .env.test from another checkout
 npm ci
 bash scripts/setup-test-db.sh
 ```
