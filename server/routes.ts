@@ -18,7 +18,7 @@ import { startBrowserHeartbeat, watchSocket } from "./socketLiveness";
 import { storage, locationVersion, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
-import { Admission, admissionLimit } from "./admission";
+import { Admission, admissionLimit, pauseEnabled } from "./admission";
 import { isUniqueViolation, describeDbError } from "./pgErrors";
 import { eq, sql } from "drizzle-orm";
 import { userCredentials, users, ruleUsesCode } from "@shared/schema";
@@ -413,6 +413,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
   
   const admission = new Admission(admissionLimit(), wsConnections);
+  // Automatic pauses close signups through the same gate as the limit, so the
+  // gate must exist whenever either of them can act.
+  const pauseSlow = pauseEnabled(process.env.SIGNUP_PAUSE_SLOW);
+  const pauseReview = pauseEnabled(process.env.SIGNUP_PAUSE_REVIEW);
+  const gated = admission.limit > 0 || pauseSlow || pauseReview;
+  app.locals.admission = admission;
   const visits = new CityCapacity(wsConnections);
   const gps = new GpsConsistency();
   await registerCitySettings(app, visits);
@@ -465,8 +471,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   };
   if (process.env.NODE_ENV === 'production') monitorCapacity(app, httpServer, admission);
-  if (admission.limit) {
-    console.log(`Pausing new signups at ${admission.limit} active accounts`);
+  if (admission.limit) console.log(`Pausing new signups at ${admission.limit} active accounts`);
+  if (gated) {
     app.get(['/', '/index.html'], landingLimiter, (req, res, next) => {
       // A cookie is only a hint for displaying the sign-in screen. Every
       // actual signup still needs a reservation, regardless of cookies.
@@ -1639,7 +1645,7 @@ I'm always learning! Your feedback helps me improve.`;
 
   // Refuse busy retries before charging signup attempts. The handler
   // reserves a place after rate limiting in case capacity changed meanwhile.
-  if (admission.limit) {
+  if (gated) {
     app.post('/api/users/anonymous', (_req, res, next) => {
       if (admission.snapshot().full) return busy(res);
       next();

@@ -11,8 +11,21 @@ export function admissionLimit(raw = process.env.SIGNUP_ACTIVE_LIMIT): number {
   return n;
 }
 
+// Automatic pauses (SIGNUP_PAUSE_SLOW, SIGNUP_PAUSE_REVIEW) are on unless the
+// setting is exactly "off".
+export function pauseEnabled(raw: string | undefined): boolean {
+  return raw?.trim() !== "off";
+}
+
+// A hold closes signups for a reason other than the active-account limit:
+// the server is slow, or reports are not being reviewed in time.
+export type HoldName = "slow" | "review";
+export type HoldChange = "held" | "released";
+export type HoldNotifier = (name: HoldName, change: HoldChange, detail: string) => void;
+
 export class Admission {
   private readonly recent = new Map<string, number>();
+  private readonly held = new Set<HoldName>();
   private pending = 0;
 
   constructor(readonly limit: number, private readonly connected: ReadonlyMap<string, unknown>) {}
@@ -32,6 +45,17 @@ export class Admission {
     this.recent.set(id, now + ACTIVE_MS);
   }
 
+  // Both return whether the state changed.
+  hold(name: HoldName): boolean {
+    if (this.held.has(name)) return false;
+    this.held.add(name);
+    return true;
+  }
+
+  release(name: HoldName): boolean {
+    return this.held.delete(name);
+  }
+
   snapshot(now = Date.now()) {
     this.prune(now);
     let active = this.connected.size;
@@ -40,14 +64,15 @@ export class Admission {
     }
     return {
       limit: this.limit, connected: this.connected.size, active, pending: this.pending,
-      full: this.limit > 0 && active + this.pending >= this.limit,
+      holds: Array.from(this.held),
+      full: this.held.size > 0 || (this.limit > 0 && active + this.pending >= this.limit),
     };
   }
 
   // Reserve synchronously before the first await. Release even on validation
   // errors, and count successful signups immediately, before their first poll.
   reserve(): (() => void) | null {
-    if (this.limit && this.snapshot().full) return null;
+    if (this.snapshot().full) return null;
     this.pending++;
     let open = true;
     return () => {
@@ -55,4 +80,20 @@ export class Admission {
       open = false;
     };
   }
+}
+
+// Apply a watcher's verdict. The operator is told only when the state
+// changed, and a notifier failure never undoes the hold.
+export function setHold(
+  admission: Admission, name: HoldName, on: boolean, notify: HoldNotifier, detail: () => string,
+): boolean {
+  const changed = on ? admission.hold(name) : admission.release(name);
+  if (!changed) return false;
+  console.info(`[capacity] hold ${name} ${on ? "on" : "off"}`);
+  try {
+    notify(name, on ? "held" : "released", detail());
+  } catch {
+    console.error("[capacity] Hold alert failed");
+  }
+  return true;
 }
