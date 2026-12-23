@@ -11,7 +11,10 @@
 > these screens reads **Start over**, and the network-limit screen uses the shorter text
 > ("Your network is full for this hour" / "This network address has reached this hour's
 > limit. Your details are kept. Switch between Wi-Fi and mobile data, or come back within
-> the hour."). The Android screens are not built yet.
+> the hour."). **Android implemented** as well (same wording; no "Start over" there, since
+> the screen has no Cancel). One primitive changed for contrast: `WarnCallout` takes an
+> optional `textColor`, used to set the network-limit body in `onSurface`. Not yet seen on a
+> device.
 
 ---
 

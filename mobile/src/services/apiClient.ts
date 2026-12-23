@@ -1,3 +1,4 @@
+import {ApiError} from '../utils/apiError';
 import {notifySafetyReview, notifyAccountBan} from './safetyReview';
 import CookieManager from '@react-native-cookies/cookies';
 import * as Keychain from 'react-native-keychain';
@@ -245,8 +246,12 @@ class ApiClient {
 
         // Parse error message if JSON
         let errorMessage = text;
+        let errorCode: string | undefined;
         try {
           const parsed = JSON.parse(text);
+          if (typeof parsed.code === 'string') {
+            errorCode = parsed.code;
+          }
           if (response.status === 403 && parsed.code === 'ACCOUNT_BANNED') {
             notifyAccountBan(server);
           }
@@ -299,7 +304,13 @@ class ApiClient {
           throw new Error('Session expired. Please log in again.');
         }
 
-        throw new Error(`${response.status}: ${errorMessage}`);
+        const retryAfter = Number(response.headers?.get?.('Retry-After'));
+        throw new ApiError(
+          response.status,
+          errorMessage,
+          errorCode,
+          Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+        );
       }
 
       // Parse and return JSON response

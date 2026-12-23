@@ -22,6 +22,7 @@ import {generateUsername} from '@utils/usernameGenerator';
 import {INTERESTS, AGE_RANGES, GENDERS} from '@shared/schema';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {TablesFullNotice} from '@components/TablesFullNotice';
 
 interface LandingScreenProps {
   onStartBrewing: (userData: {
@@ -270,6 +271,8 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
           </View>
         </View>
 
+        <TablesFullNotice style={styles.fullNotice} />
+
         {/* Age attestation */}
         <Pressable
           onPress={() => setAgeAttested(!ageAttested)}
@@ -312,6 +315,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
 }
 
 const styles = StyleSheet.create({
+  fullNotice: {marginBottom: 12},
   container: {
     flex: 1,
   },

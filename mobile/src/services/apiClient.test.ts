@@ -341,3 +341,37 @@ it('lets iOS attach native cookies exactly once for signup, session checks, CSRF
     ios.restore();
   }
 });
+
+describe('a refused request keeps what the server said', () => {
+  it('carries the status, the code and the wait on the error', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      text: async () => JSON.stringify({code: 'SIGNUP_BUSY', message: 'All tables are occupied. Please try again in a minute.'}),
+      headers: {get: (name: string) => (name === 'Retry-After' ? '60' : null)},
+    });
+    await expect(apiClient.get('/api/join/policy')).rejects.toMatchObject({
+      name: 'ApiError',
+      message: '503: All tables are occupied. Please try again in a minute.',
+      status: 503,
+      code: 'SIGNUP_BUSY',
+      retryAfterSeconds: 60,
+    });
+  });
+
+  it('leaves code and wait empty for a plain-text refusal', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests',
+      text: async () => 'Too many sign-up attempts. Please try again later.',
+      headers: {get: () => null},
+    });
+    const error: any = await apiClient.get('/api/join/policy').catch(e => e);
+    expect(error.message).toBe('429: Too many sign-up attempts. Please try again later.');
+    expect(error.status).toBe(429);
+    expect(error.code).toBeUndefined();
+    expect(error.retryAfterSeconds).toBeUndefined();
+  });
+});

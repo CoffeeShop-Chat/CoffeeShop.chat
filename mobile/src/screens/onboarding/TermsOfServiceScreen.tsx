@@ -7,6 +7,7 @@ import Markdown, {MarkdownIt} from 'react-native-markdown-display';
 import {fetchTos} from '@services/tosApi';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {TablesFullNotice} from '@components/TablesFullNotice';
 import {useServer} from '@contexts/ServerContext';
 import {serverHost} from '@utils/serverAddress';
 import {TERMS_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
@@ -92,6 +93,8 @@ export function TermsOfServiceScreen() {
               Please review and accept our terms to continue
             </Text>
           </View>
+
+          <TablesFullNotice style={styles.fullNotice} />
 
           {/* Terms Content */}
           <Surface
@@ -301,6 +304,7 @@ export function TermsOfServiceScreen() {
 }
 
 const styles = StyleSheet.create({
+  fullNotice: {marginBottom: 16},
   container: {
     flex: 1,
   },

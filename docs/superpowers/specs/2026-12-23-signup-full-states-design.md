@@ -115,11 +115,28 @@ opens.* — is one row in the accent colours with `role="status"`. It appears:
 
 It never blocks anything and disappears when the server is no longer full.
 
+## Android (second change, same day)
+
+Same three states and wording on the app's sign-up screens, following the approved canvas:
+
+- `mobile/src/utils/apiError.ts`: the API client now throws `ApiError` (`status`, `code`,
+  `retryAfterSeconds`) with the same `"<status>: <message>"` text, so existing string checks
+  still work. `mobile/src/utils/signupHold.ts` mirrors the web helpers.
+- `LocationScreen`: on a refusal of either kind the selector and "Start brewing" are replaced
+  by `SignupHoldPanel` (choice stamped KEPT, countdown + retry, "I already have an account"
+  → Login). One request at a time; the in-flight flag lives in the hold state.
+- `TablesFullNotice` (+ `useSignupFull`, `signupStatusApi`): on Profile above the 18+ box, on
+  Terms and Location under the subtitle. Plain fetch to the active server, no credentials;
+  an older server without the endpoint reads as "not full".
+- Countdown and polling run only while the app is in the foreground (`useAppActive`).
+- A server that sends its per-address limit without a code keeps the existing alert.
+- No "Start over": the app's Location screen has no Cancel; system back still returns to Terms.
+
 ## Not changed
 
 - The standalone waiting page, the proxy pause, the limits themselves.
 - Sign-in, the invite step, the username-taken dialog, the join-refused messages.
-- The Android app (separate change; it keeps showing the server's message).
+- Installed Android versions up to 1.6 (they keep showing the server's message).
 
 ## Tests
 
