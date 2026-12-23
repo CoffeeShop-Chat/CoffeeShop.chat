@@ -144,7 +144,10 @@ function readSignupLimit(raw: string | undefined): number | null {
 export const createUserLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
   max: signupLimitPerHour(), // per IP; default 50, see SIGNUP_LIMIT_PER_HOUR
-  message: 'Too many accounts created from this IP, please try again later.',
+  // JSON with a code, so clients can tell "this network address is at its
+  // limit" (often carrier NAT, not abuse) from every other refusal. The text
+  // is unchanged for clients that only show the message.
+  message: { code: 'SIGNUP_NETWORK_LIMIT', message: 'Too many accounts created from this IP, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
 });

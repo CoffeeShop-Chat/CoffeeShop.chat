@@ -96,3 +96,16 @@ it('pauses on a backlog and still holds when the notifier throws', async () => {
   await checkReviewHold(gate, () => {}, 2);
   expect(gate.snapshot().holds).toEqual([]);
 });
+
+it('tells anyone whether sign-up is full, and nothing else', async () => {
+  vi.stubEnv('SIGNUP_ACTIVE_LIMIT', '');
+  const { app } = await createApp();
+  const gate = app.locals.admission as Admission;
+  const open = await request(app).get('/api/signup/status').expect(200);
+  expect(open.body).toEqual({ full: false });
+  expect(open.headers['cache-control']).toBe('no-store');
+  gate.hold('slow');
+  expect((await request(app).get('/api/signup/status').expect(200)).body).toEqual({ full: true });
+  gate.release('slow');
+  expect((await request(app).get('/api/signup/status').expect(200)).body).toEqual({ full: false });
+});

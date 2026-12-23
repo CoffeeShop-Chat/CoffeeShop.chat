@@ -78,7 +78,7 @@ describe("createUserLimiter", () => {
     expect(await attemptsAllowed("7", 8)).toEqual([409, 409, 409, 409, 409, 409, 409, 429]);
   });
 
-  it("answers 429 with a plain message once the limit is reached", async () => {
+  it("answers 429 with a code and the same message once the limit is reached", async () => {
     vi.resetModules();
     vi.stubEnv("SIGNUP_LIMIT_PER_HOUR", "1");
     const { createUserLimiter } = await import("../../server/security");
@@ -87,7 +87,10 @@ describe("createUserLimiter", () => {
     await request(app).post("/signup");
     const refused = await request(app).post("/signup");
     expect(refused.status).toBe(429);
-    expect(refused.text).toBe("Too many accounts created from this IP, please try again later.");
+    expect(refused.body).toEqual({
+      code: "SIGNUP_NETWORK_LIMIT",
+      message: "Too many accounts created from this IP, please try again later.",
+    });
   });
 
   it("keeps the default when SIGNUP_LIMIT_PER_HOUR is unreadable", async () => {
