@@ -171,6 +171,10 @@ Super admins can open **Moderator accountability** next to **Ban appeals**. Choo
 
 Use **Decisions on similar reports** to compare outcomes for one category and recommended action. Groups with only one decision are available to inspect but excluded from the mixed-outcome comparison. Start with a group showing different outcomes and check whether the policy needs clarification. Consider sample sizes and case severity. An appeal reversal, a guidance override or an absent evidence view alone cannot establish misconduct. The dashboard never changes staff access or member penalties.
 
+### 2.6 Sign-up pause while reports wait
+
+New sign-ups close automatically while any urgent report is past its 24-hour deadline, or while more than 50 reports are pending (`SIGNUP_PAUSE_PENDING_REPORTS`). Existing users are not affected. The moderation inbox receives one message when the pause starts and one when it ends. Reviewing the overdue reports reopens sign-ups within a minute. See [Automatic pauses](../05_operations/08_launch_capacity.md#automatic-pauses) for the settings.
+
 ---
 
 ## 3. Post Report Lifecycle

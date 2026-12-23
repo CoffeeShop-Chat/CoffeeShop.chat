@@ -136,6 +136,11 @@ server/
 ├── duelWebSocket.ts      # WebSocket handlers for duelGetQuestion and duelAnswer events
 ├── friendRoutes.ts       # Friends endpoints (mounted at /api/friends): mutual-consent request/accept/decline/list/status; sanitizeFriendUser strips location + presence
 ├── inviteCodes.ts        # Closed-beta invite-code gate: isInviteGateEnabled(), generateCode/normalizeCode/formatCode, atomic claim
+├── admission.ts          # Sign-up gate: active-account limit plus named holds (slow, review); setHold, pauseEnabled
+├── capacityMetrics.ts    # Per-minute [capacity] log line; feeds the slowness watcher (production only)
+├── holdAlerts.ts         # One email when an automatic sign-up pause starts or ends
+├── slowHold.ts           # Slowness watcher: pure state machine (2 bad minutes hold, 10 good release)
+├── reviewHold.ts         # Review watcher: pending/overdue-urgent counts, hold rule, once-a-minute check
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
