@@ -1,3 +1,6 @@
+// A module, so these names do not collide with other test files' top-level ones.
+export {};
+
 const fs = require('fs');
 const path = require('path');
 
