@@ -1,3 +1,5 @@
+import {isBot} from '@utils/botUtils';
+
 // The widest the actions dialog gets, and the screen width from which that
 // applies: 400 plus the library's 26 px margin on each side.
 const DIALOG_WIDTH = 400;
@@ -19,3 +21,17 @@ export function actionsDialogStyle(
     ? {width: DIALOG_WIDTH, alignSelf: 'center'}
     : undefined;
 }
+
+export type UserAction = 'message' | 'challenge' | 'rate' | 'report' | 'ignore';
+
+const EVERY_ACTION: UserAction[] = ['message', 'challenge', 'rate', 'report', 'ignore'];
+
+/**
+ * What the dialog offers for this account, in display order. TriviaBot and
+ * SupportBot are not people: there is nobody to duel, rate, report or ignore,
+ * so they get only a message.
+ */
+export function actionsFor(username: string): UserAction[] {
+  return isBot(username) ? ['message'] : EVERY_ACTION;
+}
+

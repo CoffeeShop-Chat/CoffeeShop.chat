@@ -1,4 +1,4 @@
-import {actionsDialogStyle} from './userActionsDialog';
+import {actionsDialogStyle, actionsFor} from './userActionsDialog';
 
 // The dialog used to size itself to its content (`alignSelf: 'center'` with a
 // `maxWidth`). On a phone that came out narrow and far too tall, with Cancel
@@ -25,3 +25,22 @@ describe('actionsDialogStyle', () => {
     }
   });
 });
+
+// TriviaBot and SupportBot are not people: there is nobody to duel, rate,
+// report or ignore, so their dialog offers the one thing that works.
+describe('actionsFor', () => {
+  it('offers a person every action, in the order the dialog shows them', () => {
+    expect(actionsFor('WildLion10')).toEqual(['message', 'challenge', 'rate', 'report', 'ignore']);
+  });
+
+  it('offers a bot only a message', () => {
+    expect(actionsFor('TriviaBot')).toEqual(['message']);
+    expect(actionsFor('SupportBot')).toEqual(['message']);
+  });
+
+  it('treats a look-alike name as a person', () => {
+    expect(actionsFor('triviabot')).toHaveLength(5);
+    expect(actionsFor('TriviaBot2')).toHaveLength(5);
+  });
+});
+
