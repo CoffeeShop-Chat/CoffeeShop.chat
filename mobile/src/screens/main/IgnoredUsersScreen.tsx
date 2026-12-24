@@ -1,19 +1,13 @@
 import React from 'react';
 import {View, StyleSheet, FlatList, RefreshControl, Alert} from 'react-native';
-import {
-  Appbar,
-  ActivityIndicator,
-  Text,
-  Card,
-  Avatar,
-  IconButton,
-} from 'react-native-paper';
+import {Appbar, ActivityIndicator, Text, Card, IconButton} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigation} from '@react-navigation/native';
 import {useServer} from '@contexts/ServerContext';
 import {useUser} from '@contexts/UserContext';
 import apiClient from '@services/apiClient';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import AvatarTile from '@components/AvatarTile';
 
 interface IgnoredUser {
   id: string;
@@ -86,11 +80,7 @@ export function IgnoredUsersScreen() {
       mode="outlined">
       <Card.Content style={styles.content}>
         <View style={[styles.avatarFrame, {borderColor: theme.colors.outline}]}>
-          {item.avatarUrl ? (
-            <Avatar.Image size={48} style={styles.avatarImage} source={{uri: item.avatarUrl}} />
-          ) : (
-            <Avatar.Icon size={48} icon="account" />
-          )}
+          <AvatarTile name={item.username} avatarUrl={item.avatarUrl} size={48} radius={14} isBot={false} />
         </View>
         <View style={styles.userInfo}>
           <Text variant="titleMedium" style={[styles.username, {color: theme.colors.onSurface}]}>
@@ -246,9 +236,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  avatarImage: {
-    borderRadius: 14,
   },
   userInfo: {
     flex: 1,

@@ -1,8 +1,10 @@
 import React from 'react';
 import {View, StyleSheet, TouchableOpacity} from 'react-native';
-import {Card, Avatar, Text} from 'react-native-paper';
+import {Card, Text} from 'react-native-paper';
 import type {PostWithAuthor} from '@shared/schema';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import AvatarTile from './AvatarTile';
+import {isBot} from '@utils/botUtils';
 
 interface PostCardProps {
   post: PostWithAuthor;
@@ -74,10 +76,12 @@ export function PostCard({
           activeOpacity={0.7}
           style={styles.header}>
           <View style={[styles.avatarFrame, {borderColor: theme.colors.outline}]}>
-            <Avatar.Image
+            <AvatarTile
+              name={post.author.username}
+              avatarUrl={post.author.avatarUrl}
               size={40}
-              style={styles.avatarImage}
-              source={{uri: post.author.avatarUrl || ''}}
+              radius={12}
+              isBot={isBot(post.author.username)}
             />
           </View>
           <View style={styles.authorInfo}>
@@ -130,9 +134,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  avatarImage: {
-    borderRadius: 12,
   },
   authorInfo: {
     flex: 1,
