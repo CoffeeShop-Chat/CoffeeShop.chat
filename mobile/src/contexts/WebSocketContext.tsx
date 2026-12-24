@@ -28,6 +28,11 @@ interface WebSocketContextType {
     callback: (message: Message & {sender: User}) => void,
   ) => () => void;
   onMessageSent: (callback: (message: Message) => void) => () => void;
+  /**
+   * The server says, live, that `readerId` has just read this person's
+   * messages, so an open chat can show it at once.
+   */
+  onMessagesRead: (callback: (readerId: string) => void) => () => void;
 }
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(
@@ -47,6 +52,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   const messageSentHandlersRef = useRef<Set<(message: any) => void>>(
     new Set(),
   );
+  const readHandlersRef = useRef<Set<(readerId: string) => void>>(new Set());
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -283,6 +289,12 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               messageSentHandlersRef.current.forEach(handler =>
                 handler(data.message),
               );
+            } else if (data.type === 'messagesRead') {
+              if (typeof data.readerId === 'string' && data.readerId) {
+                readHandlersRef.current.forEach(handler =>
+                  handler(data.readerId),
+                );
+              }
             } else if (data.type === 'error' && data.code === 'SAFETY_REVIEW') {
               sessionInvalidRef.current = true;
               notifySafetyReview(server, data.message);
@@ -471,6 +483,14 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     };
   }, []);
 
+  const onMessagesRead = useCallback((callback: (readerId: string) => void) => {
+    readHandlersRef.current.add(callback);
+
+    return () => {
+      readHandlersRef.current.delete(callback);
+    };
+  }, []);
+
   return (
     <WebSocketContext.Provider
       value={{
@@ -480,6 +500,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         sendMessage,
         onMessage,
         onMessageSent,
+        onMessagesRead,
       }}>
       {children}
     </WebSocketContext.Provider>

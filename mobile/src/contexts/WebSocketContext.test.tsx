@@ -483,3 +483,34 @@ describe('WebSocketContext tells the server whether the app is on screen', () =>
     expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
   });
 });
+
+describe('WebSocketContext passes on a live read notice', () => {
+  it('hands the reader to every listener, and stops after unsubscribing', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: string[] = [];
+    const unsubscribe = ctx!.onMessagesRead(readerId => seen.push(readerId));
+
+    await driveMessageLast({type: 'messagesRead', readerId: 'u2'});
+    expect(seen).toEqual(['u2']);
+
+    unsubscribe();
+    await driveMessageLast({type: 'messagesRead', readerId: 'u3'});
+    expect(seen).toEqual(['u2']);
+  });
+
+  it('ignores a notice that does not name a reader', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: unknown[] = [];
+    ctx!.onMessagesRead(readerId => seen.push(readerId));
+
+    await driveMessageLast({type: 'messagesRead'});
+    await driveMessageLast({type: 'messagesRead', readerId: 42});
+    await driveMessageLast({type: 'messagesRead', readerId: ''});
+    expect(seen).toEqual([]);
+  });
+});
+

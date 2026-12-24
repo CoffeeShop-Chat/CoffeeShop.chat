@@ -38,12 +38,19 @@ jest.mock('@react-navigation/native', () => ({
 
 // The WebSocket context, faked so a test can push a "newMessage" frame on cue
 // (this is how the bot's reply arrives, out of band from the HTTP response).
-const mockWs = {handlers: new Set<(m: unknown) => void>()};
+const mockWs = {
+  handlers: new Set<(m: unknown) => void>(),
+  readHandlers: new Set<(readerId: string) => void>(),
+};
 jest.mock('@contexts/WebSocketContext', () => ({
   useWebSocket: () => ({
     onMessage: (cb: (m: unknown) => void) => {
       mockWs.handlers.add(cb);
       return () => mockWs.handlers.delete(cb);
+    },
+    onMessagesRead: (cb: (readerId: string) => void) => {
+      mockWs.readHandlers.add(cb);
+      return () => mockWs.readHandlers.delete(cb);
     },
   }),
 }));
@@ -80,7 +87,7 @@ jest.mock('@components/MessageBubble', () => {
     MessageBubble: ({message}: {message: any}) =>
       React2.createElement(
         Text,
-        {testID: 'bubble'},
+        {testID: 'bubble', accessibilityLabel: message.isRead ? 'read' : 'unread'},
         `${message.id}|${message.senderId}|${message.content}`,
       ),
   };
@@ -195,6 +202,7 @@ beforeEach(() => {
   mockPost.mockReset();
   mockDelete.mockReset();
   mockWs.handlers.clear();
+  mockWs.readHandlers.clear();
   // markAsRead posts to /read; default it (and any stray POST) to a no-op.
   mockPost.mockResolvedValue({});
 });
@@ -384,3 +392,47 @@ it('keeps reporting available and suppresses outgoing messages during a safety p
   expect(mockPost.mock.calls.some(call => call[0] === '/api/messages')).toBe(false);
   expect(bubbles(tree)).toHaveLength(0);
 });
+
+// The server tells the sender, live, when the other person has read their
+// messages ({type: 'messagesRead', readerId}). Before this the ticks changed only
+// after leaving the chat and coming back.
+describe('read ticks', () => {
+  const readStates = (tree: renderer.ReactTestRenderer) =>
+    tree.root
+      .findAll(n => n.props.testID === 'bubble' && typeof n.type === 'string')
+      .map(n => `${String(n.props.children).split('|')[0]}:${n.props.accessibilityLabel}`);
+  const emitRead = async (readerId: string) => {
+    await act(async () => {
+      mockWs.readHandlers.forEach(h => h(readerId));
+    });
+    await flush();
+  };
+  const history = () => [
+    {id: 'mine-1', senderId: 'user-1', receiverId: 'bot-1', content: 'one', isRead: true, createdAt: '2026-12-25T10:00:00.000Z'},
+    {id: 'theirs', senderId: 'bot-1', receiverId: 'user-1', content: 'two', isRead: false, createdAt: '2026-12-25T10:01:00.000Z'},
+    {id: 'mine-2', senderId: 'user-1', receiverId: 'bot-1', content: 'three', isRead: false, createdAt: '2026-12-25T10:02:00.000Z'},
+  ];
+
+  it('turn to read at once when the person in this chat reads them', async () => {
+    mockGet.mockResolvedValue(history());
+    const tree = await renderScreen();
+    await flushUntil(() => bubbles(tree).length === 3);
+    expect(readStates(tree)).toEqual(['mine-1:read', 'theirs:unread', 'mine-2:unread']);
+
+    await emitRead('bot-1');
+
+    // Only my own messages change; theirs is not mine to mark.
+    expect(readStates(tree)).toEqual(['mine-1:read', 'theirs:unread', 'mine-2:read']);
+  });
+
+  it('stay as they are when someone in another chat read theirs', async () => {
+    mockGet.mockResolvedValue(history());
+    const tree = await renderScreen();
+    await flushUntil(() => bubbles(tree).length === 3);
+
+    await emitRead('someone-else');
+
+    expect(readStates(tree)).toEqual(['mine-1:read', 'theirs:unread', 'mine-2:unread']);
+  });
+});
+

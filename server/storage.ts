@@ -238,7 +238,8 @@ export interface IStorage {
   getConversation(userId1: string, userId2: string): Promise<Message[]>;
   getConversations(userId: string): Promise<Conversation[]>;
   hasConversation(userId1: string, userId2: string): Promise<boolean>;
-  markMessagesAsRead(senderId: string, receiverId: string): Promise<void>;
+  /** Marks them read and says how many were newly read. */
+  markMessagesAsRead(senderId: string, receiverId: string): Promise<number>;
   getUnreadMessageCount(userId: string): Promise<number>;
   
   // Ignore methods
@@ -1143,8 +1144,8 @@ export class DatabaseStorage implements IStorage {
     return this.inbox.execute({ viewer: userId });
   }
 
-  async markMessagesAsRead(senderId: string, receiverId: string): Promise<void> {
-    await db
+  async markMessagesAsRead(senderId: string, receiverId: string): Promise<number> {
+    const rows = await db
       .update(messages)
       .set({ isRead: true })
       .where(
@@ -1155,11 +1156,13 @@ export class DatabaseStorage implements IStorage {
           // rewrote every message in it. (`is_read` is nullable.)
           sql`${messages.isRead} IS NOT TRUE`
         )
-      );
+      )
+      .returning({ id: messages.id });
+    return rows.length;
   }
 
-  async markMessageAsRead(messageId: string, receiverId: string): Promise<void> {
-    await db
+  async markMessageAsRead(messageId: string, receiverId: string): Promise<string | null> {
+    const [row] = await db
       .update(messages)
       .set({ isRead: true })
       .where(
@@ -1168,7 +1171,9 @@ export class DatabaseStorage implements IStorage {
           eq(messages.receiverId, receiverId),
           eq(messages.isRead, false)
         )
-      );
+      )
+      .returning({ senderId: messages.senderId });
+    return row?.senderId ?? null;
   }
 
   // Match the previous one-way exclusion: omit senders who ignored

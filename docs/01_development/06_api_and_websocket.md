@@ -186,8 +186,8 @@ Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 like
 | `DELETE` | `/api/conversations/:userId` | Delete all messages in a conversation. CSRF required. |
 | `GET` | `/api/messages/:userId` | Get conversation history with a user, oldest first; marks messages as read. Returns at most the **latest 500** messages (`CONVERSATION_HISTORY_LIMIT`, `server/storage.ts`): neither client pages, so the cap keeps a very long chat from becoming one huge read. Older messages stay stored and count toward the conversation, but are not returned. |
 | `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery, and an FCM push when the receiver has no open connection or their app is not on screen (see `appState` below). For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). |
-| `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. |
-| `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. |
+| `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. When something was newly read, the sender is told live (`messagesRead`, WebSocket section). |
+| `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. Tells the sender live in the same way. |
 | `GET` | `/api/messages/unread/count` | Get total unread message count: `{ count: number }` (a number since 2026-12-16; it used to arrive as text, e.g. `"2"`). |
 
 ### Ratings
@@ -546,6 +546,7 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 | `pong` | `{ timestamp }` | Heartbeat response |
 | `newMessage` | `{ message: Message & { sender: User } }` | Incoming chat message (real-time delivery to recipient) |
 | `messageSent` | `{ message: Message }` | Confirmation to the sender that their message was persisted |
+| `messagesRead` | `{ readerId: string }` | Sent to a **sender** when `readerId` has just read their messages, so an open chat shows "read" at once. Sent only when something was newly read (opening the conversation, `POST /api/messages/:userId/read` or `PUT /api/messages/:messageId/read`), only to the sender, and only while they are connected. It carries nothing the sender could not already see by reloading the chat. The mobile and web chats mark their own messages to `readerId` as read when it arrives. |
 | `error` | `{ message: string }` | Error response (rate limit, invalid content, auth failure, etc.) |
 | `duelQuestion` | `{ duelId, question }` | Response to `duelGetQuestion` — the next question with server-set reveal timestamp. |
 | `duelAnswerResult` | `{ duelId, accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` | Response to `duelAnswer` (same shape as the REST `POST /api/duels/:id/answer`). |
