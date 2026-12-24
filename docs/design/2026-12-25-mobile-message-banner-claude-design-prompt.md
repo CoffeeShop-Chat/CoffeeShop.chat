@@ -6,11 +6,14 @@
 > mobile screens.
 >
 > **Status (2026-12-25):** designed as a Claude Design canvas (light and dark, six states in
-> place, anatomy and measurements). **Not implemented yet.** Decisions the design made, to be
-> confirmed before building: the banner uses the crema-soft notice surface
-> (`primaryContainer`); the count reads `3 NEW` beside the name; during a timed duel question
-> the full banner is held back and a small, non-tappable `1 NEW MESSAGE` stamp is shown in the
-> top row instead; on a pushed screen the banner sits under the header so Back stays free.
+> place, anatomy and measurements) and **implemented** in
+> `mobile/src/components/NewMessageBanner.tsx` with its rules in
+> `mobile/src/utils/messageBanner.ts`. As designed: the crema-soft notice surface
+> (`primaryContainer`); the count reads `3 NEW` beside the name; on a pushed screen the banner
+> sits under the header so Back stays free. Two things differ from the canvas: during a duel
+> only the small untappable `1 NEW MESSAGE` marker is shown and the full banner is **not**
+> shown afterwards (the canvas held it until the question ended); and the banner dismisses by
+> swiping **up** only, not sideways.
 
 ## Why this exists
 
