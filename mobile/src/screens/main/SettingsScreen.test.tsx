@@ -41,6 +41,21 @@ jest.mock('@services/apiClient', () => ({
   default: {put: (...args: unknown[]) => mockPut(...args), get: jest.fn(), post: jest.fn(), delete: jest.fn(), clearSession: jest.fn()},
 }));
 
+let mockServerInfo: any = null;
+jest.mock('@/hooks/useServerInfo', () => ({
+  useServerInfo: () => mockServerInfo,
+}));
+const mockOpenURL = jest.fn((_url: string) => Promise.resolve());
+jest.mock('react-native/Libraries/Linking/Linking', () => ({
+  __esModule: true,
+  default: {
+    openURL: (url: string) => mockOpenURL(url),
+    addEventListener: () => ({remove: () => {}}),
+    getInitialURL: () => Promise.resolve(null),
+    canOpenURL: () => Promise.resolve(true),
+  },
+}));
+
 import {SettingsScreen} from './SettingsScreen';
 import {SettingsOption} from '@components/SettingsOption';
 
@@ -71,6 +86,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockOnline.showOnlineStatus = true;
   mockServer = 'https://coffeeshop.chat';
+  mockServerInfo = null;
   mockNotifications = {hasPermission: false, requestPermission: jest.fn(), fcmToken: null, pushAvailable: true};
 });
 
@@ -163,3 +179,33 @@ it('opens legal documents on the selected server and reports the app version', a
     open.mockRestore();
   }
 });
+
+describe('SettingsScreen — source code', () => {
+  const links = (source: string | null) => ({
+    links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md', source},
+  });
+
+  it('links to the server\u2019s source, naming the licence and the host, and opens it in the browser', async () => {
+    mockServerInfo = links('https://github.com/CoffeeShop-Chat/CoffeeShop.chat');
+    const tree = await mount();
+    const row = option(tree, 'Source code');
+    expect(row.props.subtitle).toBe('AGPL-3.0 · github.com');
+    await act(async () => row.props.onPress());
+    expect(mockOpenURL).toHaveBeenCalledWith('https://github.com/CoffeeShop-Chat/CoffeeShop.chat');
+  });
+
+  it('says so, and cannot be tapped, when the server gives no link', async () => {
+    mockServerInfo = links(null);
+    const tree = await mount();
+    const row = option(tree, 'Source code');
+    expect(row.props.subtitle).toBe('Not provided by this server');
+    expect(row.props.onPress).toBeUndefined();
+  });
+
+  it('is absent while nothing is known about the server', async () => {
+    mockServerInfo = null;
+    const tree = await mount();
+    expect(option(tree, 'Source code')).toBeUndefined();
+  });
+});
+

@@ -10,6 +10,10 @@ interface SettingsOptionProps {
   value?: string;
   onPress?: () => void;
   showChevron?: boolean;
+  /** The mark at the end of a tappable row; `open-in-new` for one that leaves the app. */
+  trailingIcon?: string;
+  /** `warn` for a second line that reports something missing. */
+  subtitleTone?: 'default' | 'warn';
   type?: 'default' | 'switch' | 'danger';
   switchValue?: boolean;
   onSwitchChange?: (value: boolean) => void;
@@ -23,6 +27,8 @@ export function SettingsOption({
   value,
   onPress,
   showChevron = true,
+  trailingIcon = 'chevron-right',
+  subtitleTone = 'default',
   type = 'default',
   switchValue,
   onSwitchChange,
@@ -59,7 +65,17 @@ export function SettingsOption({
             {title}
           </Text>
           {subtitle && (
-            <Text variant="bodySmall" style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}>
+            <Text
+              variant="bodySmall"
+              style={[
+                styles.subtitle,
+                {
+                  color:
+                    subtitleTone === 'warn'
+                      ? theme.colors.warnText
+                      : theme.colors.onSurfaceVariant,
+                },
+              ]}>
               {subtitle}
             </Text>
           )}
@@ -83,7 +99,7 @@ export function SettingsOption({
               </Text>
             )}
             {showChevron && onPress && (
-              <Icon source="chevron-right" size={20} color={theme.colors.onSurfaceVariant} />
+              <Icon source={trailingIcon} size={20} color={theme.colors.onSurfaceVariant} />
             )}
           </>
         )}

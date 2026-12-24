@@ -12,7 +12,9 @@ import {joinApi} from '@services/joinApi';
 import {welcomeNote} from '@utils/joinPolicy';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {useServer} from '@contexts/ServerContext';
-import {serverHost} from '@utils/serverAddress';
+import {serverHost, sourceLink} from '@utils/serverAddress';
+import {useServerInfo} from '@/hooks/useServerInfo';
+import {OPEN_SOURCE_LINE} from '@utils/serverCopy';
 
 // Render these two iOS controls without relying on icon-font loading at launch.
 function CoffeeIcon({color, size}: {color: string; size: number}) {
@@ -39,6 +41,7 @@ export function OnboardingScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
   const {server} = useServer();
+  const publishesSource = !!sourceLink(useServerInfo());
   const [error, _setError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
 
@@ -168,6 +171,13 @@ export function OnboardingScreen() {
           testID="button-change-server">
           Use a different server
         </Button>
+        {publishesSource && (
+          <Text
+            variant="labelSmall"
+            style={[styles.openSource, {color: theme.colors.onSurfaceVariant}]}>
+            {OPEN_SOURCE_LINE}
+          </Text>
+        )}
       </View>
     </ScrollView>
   );
@@ -279,6 +289,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 16,
     gap: 2,
+  },
+  openSource: {
+    marginTop: 8,
+    fontSize: 10.5,
+    letterSpacing: 1.2,
   },
 });
 
