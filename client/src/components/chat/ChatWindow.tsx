@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
+import { markOwnMessagesRead } from '@/lib/readReceipts';
 import { useUser } from '@/contexts/UserContext';
 import { useWebSocket } from '@/contexts/WebSocketContext';
 import { botAvatar } from '@/lib/avatar';
@@ -84,7 +85,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [notice, setNotice] = useState('');
   const [quietAfter, setQuietAfter] = useState(0);
   const [acting, setActing] = useState(false);
-  const { sendMessage, onMessage, onMessageSent, onSignal, isConnected, connectionStatus } = useWebSocket();
+  const { sendMessage, onMessage, onMessageSent, onMessagesRead, onSignal, isConnected, connectionStatus } = useWebSocket();
   const queryClient = useQueryClient();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -242,6 +243,19 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
     return cleanup;
   }, [onMessageSent, user, queryClient]);
+
+  // The person in this chat has just read my messages: show "read" at once.
+  // Messages live in two places here (the loaded history and the ones sent
+  // since), so both are updated.
+  useEffect(() => {
+    if (!onMessagesRead || !user) return;
+    return onMessagesRead((readerId) => {
+      if (readerId !== userId) return;
+      queryClient.setQueryData<Message[]>(['/api/messages', userId], (old) =>
+        old ? markOwnMessagesRead(old, user.id) : old);
+      setNewMessages((prev) => markOwnMessagesRead(prev, user.id));
+    });
+  }, [onMessagesRead, user, userId, queryClient]);
 
   // Reset new messages when switching conversations and reload messages
   useEffect(() => {

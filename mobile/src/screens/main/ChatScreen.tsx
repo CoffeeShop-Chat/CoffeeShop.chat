@@ -106,7 +106,7 @@ export function ChatScreen() {
   const [quietAfter, setQuietAfter] = useState(0);
   const [acting, setActing] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const {onMessage} = useWebSocket();
+  const {onMessage, onMessagesRead} = useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
@@ -316,6 +316,21 @@ export function ChatScreen() {
 
     return unsubscribe;
   }, [userId, user?.id, queryClient, markAsReadMutation, onMessage]);
+
+  // WebSocket: the person in this chat has just read my messages. Without this
+  // the ticks changed only after leaving the chat and coming back.
+  useEffect(() => {
+    return onMessagesRead(readerId => {
+      if (readerId !== userId || !user?.id) return;
+      queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
+        old?.map(message =>
+          message.senderId === user.id && !message.isRead
+            ? {...message, isRead: true}
+            : message,
+        ),
+      );
+    });
+  }, [userId, user?.id, queryClient, onMessagesRead]);
 
   // Mark messages as read when entering chat
   useEffect(() => {

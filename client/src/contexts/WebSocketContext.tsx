@@ -16,6 +16,8 @@ interface WebSocketContextType {
   sendMessage: (receiverId: string, content: string, clientId?: string) => void;
   onMessage: (callback: (message: Message & { sender: User }) => void) => () => void;
   onMessageSent: (callback: (message: Message) => void) => () => void;
+  /** The server says, live, that `readerId` has just read this person's messages. */
+  onMessagesRead: (callback: (readerId: string) => void) => () => void;
   sendSignal: (payload: Record<string, unknown>) => void;
   onSignal: (callback: (data: any) => void) => () => void;
 }
@@ -38,6 +40,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   // Use refs for handlers to avoid stale closures
   const messageHandlersRef = useRef<Set<(message: any) => void>>(new Set());
   const messageSentHandlersRef = useRef<Set<(message: any) => void>>(new Set());
+  // A ref, not state: subscribing must not re-render every consumer of this context.
+  const readHandlersRef = useRef<Set<(readerId: string) => void>>(new Set());
   const signalHandlersRef = useRef<Set<(data: any) => void>>(new Set());
 
   // Refs for reconnection logic
@@ -201,6 +205,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             messageHandlersRef.current.forEach(handler => handler(data.message));
           } else if (data.type === 'messageSent') {
             messageSentHandlersRef.current.forEach(handler => handler(data.message));
+          } else if (data.type === 'messagesRead') {
+            if (typeof data.readerId === 'string' && data.readerId) {
+              readHandlersRef.current.forEach(handler => handler(data.readerId));
+            }
           } else if ((data.type === "error" && data.clientId) || (typeof data.type === "string" && data.type.startsWith("voiceNote"))) {
             signalHandlersRef.current.forEach((handler) => handler(data));
           } else if (data.type === 'duelChallenge' || data.type === 'duelComplete') {
@@ -362,6 +370,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     return () => setSignalHandlers((prev) => { const n = new Set(prev); n.delete(callback); return n; });
   }, []);
 
+  const onMessagesRead = useCallback((callback: (readerId: string) => void) => {
+    readHandlersRef.current.add(callback);
+    return () => { readHandlersRef.current.delete(callback); };
+  }, []);
+
   const value = useMemo(() => ({
     socket,
     isConnected,
@@ -369,9 +382,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     sendMessage,
     onMessage,
     onMessageSent,
+    onMessagesRead,
     sendSignal,
     onSignal,
-  }), [socket, isConnected, connectionStatus, sendMessage, onMessage, onMessageSent, sendSignal, onSignal]);
+  }), [socket, isConnected, connectionStatus, sendMessage, onMessage, onMessageSent, onMessagesRead, sendSignal, onSignal]);
 
   return (
     <WebSocketContext.Provider value={value}>

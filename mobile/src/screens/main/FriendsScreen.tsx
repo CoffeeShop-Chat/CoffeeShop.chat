@@ -14,6 +14,7 @@ import {useNavigation} from '@react-navigation/native';
 import {friendsApi, type FriendUser} from '@services/friendsApi';
 import {BadgeChip} from '@components/BadgeChip';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {chatInChatsTab} from '@navigation/chatRoute';
 
 const FRIENDS_CAP = 500;
 
@@ -150,10 +151,7 @@ export function FriendsScreen() {
   const handleMessage = (user: FriendUser) => {
     // Cross-tab navigation into the Chats stack, mirroring ActiveUsersScreen.
     // @ts-ignore - navigation types
-    navigation.navigate('Chats', {
-      screen: 'Chat',
-      params: {userId: user.id, username: user.username},
-    });
+    navigation.navigate('Chats', chatInChatsTab(user.id, user.username));
   };
 
   const renderFriend = ({item}: {item: FriendUser}) => (

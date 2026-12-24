@@ -14,6 +14,7 @@ import {useUser} from './UserContext';
 import {appFirebaseProjectId} from '@services/appFirebase';
 import {pushAvailableOnActiveServer, registerPushToken} from '@services/pushRegistration';
 import {navigate} from '@navigation/navigationService';
+import {chatInChatsTab} from '@navigation/chatRoute';
 
 export interface NotificationPayload {
   type: 'message' | 'post_like' | 'post_comment' | 'new_post' | 'rating';
@@ -162,13 +163,7 @@ export function NotificationProvider({children}: {children: ReactNode}) {
         if (data.userId && data.username) {
           navigate('MainTabs', {
             screen: 'Chats',
-            params: {
-              screen: 'Chat',
-              params: {
-                userId: data.userId,
-                username: data.username,
-              },
-            },
+            params: chatInChatsTab(data.userId, data.username),
           });
         }
         break;

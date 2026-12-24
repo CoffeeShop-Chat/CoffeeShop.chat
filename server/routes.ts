@@ -149,6 +149,18 @@ export function isUserOnline(userId: string): boolean {
   return !!ws && ws.readyState === WebSocket.OPEN;
 }
 
+/**
+ * Tell a sender, live, that `readerId` has just read their messages, so the open
+ * chat can show it at once. Sent only when something was newly read, and only
+ * to the sender: the reader's own apps learn it from their own request.
+ */
+function notifyRead(senderId: string, readerId: string): void {
+  const ws = wsConnections.get(senderId);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'messagesRead', readerId }));
+  }
+}
+
 /** Should a new message for this user also go out as a push? See pushPresence.ts. */
 export function receiverWantsPush(userId: string): boolean {
   return wantsPush(wsConnections.get(userId), WebSocket.OPEN);
@@ -3588,7 +3600,7 @@ I'm always learning! Your feedback helps me improve.`;
       const messages = await storage.getConversation(currentUser.id, userId);
       
       // Mark messages as read
-      await storage.markMessagesAsRead(userId, currentUser.id);
+      if (await storage.markMessagesAsRead(userId, currentUser.id) > 0) notifyRead(userId, currentUser.id);
       
       res.set('Cache-Control', 'no-store').json(await recipientMessages(messages, currentUser.id, userId));
     } catch (error) {
@@ -3745,7 +3757,7 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
 
-      await storage.markMessagesAsRead(userId, currentUser.id);
+      if (await storage.markMessagesAsRead(userId, currentUser.id) > 0) notifyRead(userId, currentUser.id);
       
       res.json({ success: true });
     } catch (error) {
@@ -3765,7 +3777,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
 
-      await storage.markMessageAsRead(messageId, currentUser.id);
+      const senderId = await storage.markMessageAsRead(messageId, currentUser.id);
+      if (senderId) notifyRead(senderId, currentUser.id);
       
       res.json({ success: true });
     } catch (error) {
