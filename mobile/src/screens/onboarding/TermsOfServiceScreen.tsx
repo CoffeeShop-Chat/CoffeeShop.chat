@@ -238,7 +238,7 @@ export function TermsOfServiceScreen() {
               android_ripple={{color: theme.colors.outline}}
               testID="checkbox-accept-terms">
               <View pointerEvents="none" style={styles.checkboxRow}>
-                <Checkbox status={accepted ? 'checked' : 'unchecked'} disabled={tosLoading || blocked} />
+                <Checkbox.Android status={accepted ? 'checked' : 'unchecked'} disabled={tosLoading || blocked} />
                 <Text
                   style={[
                     styles.checkboxLabel,

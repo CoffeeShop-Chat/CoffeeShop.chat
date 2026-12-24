@@ -4,7 +4,6 @@ import {
   StyleSheet,
   FlatList,
   KeyboardAvoidingView,
-  Platform,
   Alert,
 } from 'react-native';
 import {
@@ -30,6 +29,7 @@ import {
   trackPostDelete,
 } from '@services/analytics';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 type PostDetailsScreenRouteProp = RouteProp<
   {PostDetails: {postId: string}},
@@ -303,7 +303,7 @@ export function PostDetailsScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       {/* Header */}
       <Appbar.Header>
         <Appbar.BackAction onPress={() => navigation.goBack()} />

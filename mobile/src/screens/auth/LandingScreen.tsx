@@ -4,7 +4,6 @@ import {
   ScrollView,
   StyleSheet,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
 } from 'react-native';
 import {
@@ -23,6 +22,7 @@ import {INTERESTS, AGE_RANGES, GENDERS} from '@shared/schema';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {TablesFullNotice} from '@components/TablesFullNotice';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 interface LandingScreenProps {
   onStartBrewing: (userData: {
@@ -79,7 +79,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       <ScrollView
         contentContainerStyle={[styles.scrollContent, {paddingTop: insets.top + 8}]}
         keyboardShouldPersistTaps="handled">
@@ -282,7 +282,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
           accessibilityState={{checked: ageAttested}}
           android_ripple={{color: theme.colors.outline}}>
           <View pointerEvents="none" style={styles.checkboxRow}>
-            <Checkbox status={ageAttested ? 'checked' : 'unchecked'} />
+            <Checkbox.Android status={ageAttested ? 'checked' : 'unchecked'} />
             <Text
               variant="bodyLarge"
               style={[styles.checkboxLabel, {color: theme.colors.onSurface}]}>
