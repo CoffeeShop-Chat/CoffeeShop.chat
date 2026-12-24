@@ -1112,6 +1112,7 @@ export class DatabaseStorage implements IStorage {
       id: messages.id, senderId: messages.senderId, receiverId: messages.receiverId,
       content: messages.content, messageType: messages.messageType,
       audioData: sql<null>`NULL`, audioDuration: messages.audioDuration,
+      replyToId: messages.replyToId,
       isRead: messages.isRead, createdAt: this.inboxTime,
     },
     unreadCount: sql<number>`latest.unread_count`,

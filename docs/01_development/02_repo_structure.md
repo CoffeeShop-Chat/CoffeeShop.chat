@@ -126,6 +126,8 @@ server/
 ├── matchService.ts       # Interest-based user scoring algorithm
 ├── notificationService.ts# Firebase Admin SDK — FCM push notifications
 ├── pushPresence.ts       # Which live connections said their app is off screen (`appState` frame); wantsPush() decides whether a new message also goes out as a push; pure
+├── messageReplies.ts     # Replying to one message: resolveReplyTarget() (same conversation only) and withReplyPreviews() (the quote every client is given)
+├── messageReplyPreview.ts # Pure: the one-line quote (140 characters; a voice message by kind only) and the id check
 ├── firebaseCredentials.ts # Which Firebase credentials apply (JSON in env, key file, or project id); pure
 ├── passwordUtils.ts      # bcrypt hashing, password strength validation
 ├── ipPseudonymization.ts # GDPR-compliant IP hashing middleware

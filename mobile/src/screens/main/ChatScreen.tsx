@@ -30,6 +30,17 @@ import {
   trackChatMessage,
 } from '@services/analytics';
 import {TypingWatch, createTypingSender} from '@utils/typingSignal';
+import {SwipeToReply} from '@components/SwipeToReply';
+import {ReplyBar} from '@components/ReplyBar';
+import {
+  HIGHLIGHT_MS,
+  canReplyTo,
+  localReplyPreview,
+  quoteAccessibilityLabel,
+  quoteName,
+  quoteText,
+  replyBarLabel,
+} from '@utils/messageReply';
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -118,6 +129,22 @@ export function ChatScreen() {
   const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
   const [, setIsTyping] = useState(false);
 
+  // Replying to one particular message: the message being answered, and the
+  // original that is ringed for a moment after a tap on its quote.
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setReplyingTo(null);
+    setHighlightedId(null);
+  }, [userId]);
+  useEffect(
+    () => () => {
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    },
+    [],
+  );
+
   // Audio player hook
   const {
     isPlaying: audioIsPlaying,
@@ -161,16 +188,18 @@ export function ChatScreen() {
   const sendMessageMutation = useMutation<
     Message,
     Error,
-    string,
+    {content: string; replyTo: Message | null},
     {tempId: string}
   >({
-    mutationFn: async (content: string) => {
+    mutationFn: async ({content, replyTo}) => {
+      // Only the id travels; the server builds the quote from its own copy.
       return await apiClient.post<Message>('/api/messages', {
         receiverId: userId,
         content,
+        ...(replyTo ? {replyToId: replyTo.id} : {}),
       });
     },
-    onMutate: content => {
+    onMutate: ({content, replyTo}) => {
       // Optimistic echo: show the user's own message immediately, in order.
       // Waiting for the HTTP response (as this used to) let the bot's WebSocket
       // reply — pushed by the server before that response returns — render first.
@@ -187,6 +216,8 @@ export function ChatScreen() {
         audioDuration: null,
         isRead: false,
         createdAt: new Date().toISOString(),
+        replyToId: replyTo?.id ?? null,
+        replyTo: replyTo ? localReplyPreview(replyTo) : null,
       };
       queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
         old ? [...old, optimisticMessage] : [optimisticMessage],
@@ -199,7 +230,7 @@ export function ChatScreen() {
 
       return {tempId};
     },
-    onSuccess: (newMessage, _content, context) => {
+    onSuccess: (newMessage, _sent, context) => {
       // Reconcile: swap the temp echo for the server copy in place (never both).
       queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
         mergeMessage(old, newMessage, context?.tempId),
@@ -213,7 +244,7 @@ export function ChatScreen() {
       // Note: REST endpoint handles WebSocket delivery to online receivers
       // and push notifications for offline receivers - no need to call wsSendMessage
     },
-    onError: (error, _content, context) => {
+    onError: (error, _sent, context) => {
       void contact.refetch();
       Alert.alert('Message not sent', error.message.replace(/^\d+: /, ''));
       if (context?.tempId) {
@@ -413,7 +444,25 @@ export function ChatScreen() {
       message_length: content.length,
       recipient_id: userId,
     });
-    sendMessageMutation.mutate(content);
+    sendMessageMutation.mutate({content, replyTo: replyingTo});
+    setReplyingTo(null);
+  };
+
+  const replyAllowed = {botChat: isBot(username), paused: !!contact.data?.paused};
+
+  // A tap on a quote: bring the original into view and ring it for a moment.
+  // An original further back than the loaded history is simply not there.
+  const showOriginal = (messageId: string) => {
+    const index = messages.findIndex(m => m.id === messageId);
+    if (index < 0) return;
+    try {
+      flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
+    } catch {
+      // Not laid out yet; onScrollToIndexFailed tries again.
+    }
+    setHighlightedId(messageId);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedId(null), HIGHLIGHT_MS);
   };
 
   // Handle send audio message
@@ -490,14 +539,34 @@ export function ChatScreen() {
       );
     }
 
+    const onReply = canReplyTo(item, replyAllowed)
+      ? () => setReplyingTo(item)
+      : undefined;
+    const quoted = item.replyTo ?? null;
+
     return (
-      <MessageBubble
-        message={item}
-        isOwnMessage={isOwnMessage}
-        isPlaying={isThisPlaying}
-        currentPosition={isThisPlaying ? audioCurrentPosition : 0}
-        onPlayPause={() => handleAudioPlayPause(item)}
-      />
+      <SwipeToReply onReply={onReply}>
+        <MessageBubble
+          message={item}
+          isOwnMessage={isOwnMessage}
+          isPlaying={isThisPlaying}
+          currentPosition={isThisPlaying ? audioCurrentPosition : 0}
+          onPlayPause={() => handleAudioPlayPause(item)}
+          quote={
+            quoted
+              ? {
+                  name: quoteName(quoted, user?.id, username),
+                  text: quoteText(quoted),
+                  voice: quoted.kind === 'voice',
+                  label: quoteAccessibilityLabel(quoted, user?.id, username),
+                }
+              : null
+          }
+          onPressQuote={quoted ? () => showOriginal(quoted.id) : undefined}
+          highlighted={highlightedId === item.id}
+          onReply={onReply}
+        />
+      </SwipeToReply>
     );
   };
 
@@ -615,6 +684,24 @@ export function ChatScreen() {
               onLayout={() =>
                 flatListRef.current?.scrollToEnd({animated: false})
               }
+              onScrollToIndexFailed={info => {
+                // The row has not been measured yet: go near it, then to it.
+                flatListRef.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: false,
+                });
+                setTimeout(() => {
+                  try {
+                    flatListRef.current?.scrollToIndex({
+                      index: info.index,
+                      viewPosition: 0.5,
+                      animated: true,
+                    });
+                  } catch {
+                    // Still not there; the ring alone will have to do.
+                  }
+                }, 80);
+              }}
             />
 
             {/* Typing Indicator */}
@@ -645,11 +732,20 @@ export function ChatScreen() {
           </View>
         </View>
       )}
+      {replyingTo && !contact.data?.paused && (
+        <ReplyBar
+          label={replyBarLabel(replyingTo, user?.id, username)}
+          text={quoteText(localReplyPreview(replyingTo))}
+          voice={replyingTo.messageType === 'audio'}
+          onCancel={() => setReplyingTo(null)}
+        />
+      )}
       {/* Message Input */}
       <MessageInput
         onSend={handleSendMessage}
         onSendAudio={handleSendAudio}
         onTyping={handleTyping}
+        focusKey={replyingTo?.id ?? null}
         disabled={
           !!contact.data?.paused ||
           isLoading ||

@@ -13,7 +13,7 @@ interface WebSocketContextType {
   socket: WebSocket | null;
   isConnected: boolean;
   connectionStatus: 'connected' | 'disconnected' | 'reconnecting' | 'failed';
-  sendMessage: (receiverId: string, content: string, clientId?: string) => void;
+  sendMessage: (receiverId: string, content: string, clientId?: string, replyToId?: string | null) => void;
   onMessage: (callback: (message: Message & { sender: User }) => void) => () => void;
   onMessageSent: (callback: (message: Message) => void) => () => void;
   /** The server says, live, that `readerId` has just read this person's messages. */
@@ -310,7 +310,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     };
   }, [user, calculateBackoff, cleanup]);
 
-  const sendMessage = useCallback((receiverId: string, content: string, clientId?: string) => {
+  const sendMessage = useCallback((receiverId: string, content: string, clientId?: string, replyToId?: string | null) => {
     if (!isConnected || !socket || socket !== wsRef.current || socket.readyState !== WebSocket.OPEN) {
       console.error('WebSocket not connected');
       return;
@@ -321,7 +321,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       type: 'sendMessage',
       clientId,
       receiverId,
-      content
+      content,
+      // The id of the message being answered; the server builds the quote.
+      ...(replyToId ? { replyToId } : {}),
     }));
   }, [isConnected, socket]);
 

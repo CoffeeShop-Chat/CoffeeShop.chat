@@ -41,6 +41,19 @@ export interface Message {
   audioDuration?: number | null; // Duration in seconds for voice messages
   isRead?: boolean | null;
   createdAt?: Date | string | null;
+  /** The message this one answers, if any. */
+  replyToId?: string | null;
+  /** What to show of that message; built by the server. Absent on older servers. */
+  replyTo?: MessageReplyPreview | null;
+}
+
+/** What a reply shows of the message it answers. */
+export interface MessageReplyPreview {
+  id: string;
+  senderId: string;
+  /** One line of the original, cut short; empty for a voice message. */
+  preview: string;
+  kind: 'text' | 'voice';
 }
 
 export interface Post {
