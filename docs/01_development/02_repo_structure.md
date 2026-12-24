@@ -125,6 +125,7 @@ server/
 ├── emailService.ts       # Nodemailer / Resend transactional email
 ├── matchService.ts       # Interest-based user scoring algorithm
 ├── notificationService.ts# Firebase Admin SDK — FCM push notifications
+├── pushPresence.ts       # Which live connections said their app is off screen (`appState` frame); wantsPush() decides whether a new message also goes out as a push; pure
 ├── firebaseCredentials.ts # Which Firebase credentials apply (JSON in env, key file, or project id); pure
 ├── passwordUtils.ts      # bcrypt hashing, password strength validation
 ├── ipPseudonymization.ts # GDPR-compliant IP hashing middleware

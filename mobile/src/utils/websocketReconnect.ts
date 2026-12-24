@@ -35,3 +35,20 @@ export function shouldReconnectOnForeground(params: {
     !params.sessionInvalid
   );
 }
+
+/**
+ * Is the app on screen? The server pushes a new message only when it believes
+ * the app is not (server/pushPresence.ts), and a phone keeps its connection for
+ * a while after the app leaves the screen, so the app reports each change.
+ *
+ * Only `'active'` is on screen: iOS's in-between `'inactive'` (app switcher,
+ * notification shade) counts as off. A state that is not known yet counts as on
+ * screen, which is also what the server assumes for a connection that has said
+ * nothing.
+ */
+export function appIsOnScreen(
+  appState: AppStateStatus | null | undefined,
+): boolean {
+  return appState !== 'background' && appState !== 'inactive';
+}
+

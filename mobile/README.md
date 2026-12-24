@@ -106,7 +106,7 @@ React Native Android application for CoffeeShop.Chat with complete feature parit
 - ✅ FCM token generation and refresh
 - ✅ Backend notification registration endpoint (POST /api/notifications/register)
 - ✅ Backend notification service with Firebase Admin SDK
-- ✅ Push notification triggers for messages (when receiver offline)
+- ✅ Push notification triggers for messages (when the receiver is offline, or their app is not on screen — the app reports that over its connection)
 - ✅ Notification preferences in Settings screen
 - ✅ Firebase setup documentation
 - ✅ Complete push notification system

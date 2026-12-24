@@ -19,9 +19,13 @@ jest.mock('@react-native-cookies/cookies', () => ({
 }));
 
 let mockAppStateListener: ((s: string) => void) | null = null;
+let mockAppStateCurrent = 'active';
 const mockAppStateRemove = jest.fn();
 jest.mock('react-native', () => ({
   AppState: {
+    get currentState() {
+      return mockAppStateCurrent;
+    },
     addEventListener: (_type: string, handler: (s: string) => void) => {
       mockAppStateListener = handler;
       return {remove: mockAppStateRemove};
@@ -129,6 +133,7 @@ beforeEach(() => {
   mockLogout.mockClear();
   mockAppStateRemove.mockClear();
   mockAppStateListener = null;
+  mockAppStateCurrent = 'active';
   mockCookieGet.mockReset().mockResolvedValue({sessionToken: {value: 'tok'}});
   mockServer = 'https://coffeeshop.chat';
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -394,5 +399,87 @@ describe('WebSocketContext lifecycle', () => {
     });
     expect(socket.close).toHaveBeenCalled();
     expect(ctx?.connectionStatus).toBe('disconnected');
+  });
+});
+
+// The server pushes a new message only when it believes the app is not on
+// screen. A phone keeps its connection after the app leaves the screen, so the
+// app has to say so (server/pushPresence.ts).
+describe('WebSocketContext tells the server whether the app is on screen', () => {
+  const appStateFrames = (ws: FakeWS) =>
+    ws.send.mock.calls
+      .map(([frame]) => JSON.parse(frame as string))
+      .filter((frame: {type: string}) => frame.type === 'appState');
+  const appStateChange = async (state: string) => {
+    mockAppStateCurrent = state;
+    await act(async () => {
+      mockAppStateListener?.(state);
+    });
+  };
+
+  it('says nothing while the app stays on screen', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([]);
+  });
+
+  it('reports leaving the screen and coming back', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+
+    await appStateChange('background');
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+
+    await appStateChange('active');
+    expect(appStateFrames(last())).toEqual([
+      {type: 'appState', active: false},
+      {type: 'appState', active: true},
+    ]);
+  });
+
+  it('counts the in-between "inactive" state as off screen, and does not repeat itself', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+
+    await appStateChange('inactive');
+    await appStateChange('background');
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+
+  it('tells a connection made while the app is off screen, once the server has let it in', async () => {
+    mockAppStateCurrent = 'background';
+    await mount();
+    await driveOpenLast();
+    // Before "authenticated" the server is not listening yet.
+    expect(appStateFrames(last())).toEqual([]);
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+
+  it('waits for the server to let it in before reporting a change', async () => {
+    await mount();
+    await driveOpenLast();
+    await appStateChange('background');
+    expect(appStateFrames(last())).toEqual([]);
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+
+  it('tells a new connection again after the old one dropped while off screen', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await appStateChange('background');
+
+    await driveCloseLast();
+    await advance(2000);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(2);
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
   });
 });
