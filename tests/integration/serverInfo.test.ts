@@ -42,7 +42,10 @@ describe("GET /api/server-info", () => {
       operator: { name: null, contact: null },
       join: { rule: "open", venueName: null, radiusMeters: null },
       features: { pushProjectId: null, beanEarning: false, voiceNotes: false },
-      links: { terms: "/TOS.md", privacy: "/PRIVACY.md", childSafety: "/CHILD-SAFETY.md" },
+      links: {
+        terms: "/TOS.md", privacy: "/PRIVACY.md", childSafety: "/CHILD-SAFETY.md",
+        source: "https://github.com/CoffeeShop-Chat/CoffeeShop.chat",
+      },
     });
   });
 

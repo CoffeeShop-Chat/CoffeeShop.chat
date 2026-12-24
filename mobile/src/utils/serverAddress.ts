@@ -96,6 +96,26 @@ const text = (v: unknown, max: number): string | null =>
 const localPath = (v: unknown, fallback: string): string =>
   typeof v === 'string' && /^\/[^/\\]/.test(v) ? v : fallback;
 
+// The one exception to "local paths only": where the server's source code is
+// published, which is on another site by nature. It is shown with its host and
+// opened in the browser, never inside the app, so only a plain https address
+// with no sign-in part is accepted; anything else means the server gave no link.
+const HTTPS_ADDRESS = /^https:\/\/([a-z0-9.-]+\.[a-z]{2,})(:\d{1,5})?(\/[^\s]*)?$/i;
+const externalHttps = (v: unknown): string | null =>
+  typeof v === 'string' && v.length <= 200 && HTTPS_ADDRESS.test(v) ? v : null;
+
+/**
+ * Where a server says its source code is, with the host to show beside the
+ * link. Null when it gave none, or when nothing is known about the server.
+ */
+export function sourceLink(
+  info: {links: {source?: string | null}} | null | undefined,
+): {url: string; host: string} | null {
+  const url = externalHttps(info?.links.source);
+  if (!url) return null;
+  return {url, host: (HTTPS_ADDRESS.exec(url) as RegExpExecArray)[1].toLowerCase()};
+}
+
 /**
  * Validate the body of GET /api/server-info. `not_a_server` for anything that
  * is not a CoffeeShop server; `too_new` when it speaks a newer interface than
@@ -136,6 +156,7 @@ export function parseServerInfo(data: unknown, supportedApiVersion: number): Par
         terms: localPath(links.terms, DEFAULT_LINKS.terms),
         privacy: localPath(links.privacy, DEFAULT_LINKS.privacy),
         childSafety: localPath(links.childSafety, DEFAULT_LINKS.childSafety),
+        source: externalHttps(links.source),
       },
     },
   };

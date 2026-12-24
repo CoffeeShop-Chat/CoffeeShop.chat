@@ -18,6 +18,11 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({navigate: mockNavigate}),
 }));
 
+let mockServerInfo: any = null;
+jest.mock('@/hooks/useServerInfo', () => ({
+  useServerInfo: () => mockServerInfo,
+}));
+
 let mockServer = 'https://coffeeshop.chat';
 jest.mock('@contexts/ServerContext', () => ({
   useServer: () => ({server: mockServer, isDefault: true, switchServer: jest.fn()}),
@@ -103,3 +108,34 @@ it('renders the two iOS welcome icons without the icon font', async () => {
     ios.restore();
   }
 });
+
+describe('OnboardingScreen — open source line', () => {
+  const links = (source: string | null) => ({
+    links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md', source},
+  });
+  beforeEach(() => {
+    mockPolicyCached.mockReset();
+    mockServer = 'https://coffeeshop.chat';
+  });
+  afterEach(() => {
+    mockServerInfo = null;
+  });
+
+  it('says the server is open source when it publishes its source', async () => {
+    mockServerInfo = links('https://github.com/CoffeeShop-Chat/CoffeeShop.chat');
+    const tree = await mount({rule: 'open', venueName: null, radiusMeters: null});
+    expect(text(tree).toLowerCase()).toContain('open source · agpl-3.0');
+    // A statement, not a link: nothing here should pull a newcomer out of sign-up.
+    expect(text(tree)).not.toContain('github.com');
+  });
+
+  it('says nothing when the server publishes none, or is not known yet', async () => {
+    mockServerInfo = links(null);
+    const none = await mount({rule: 'open', venueName: null, radiusMeters: null});
+    expect(text(none).toLowerCase()).not.toContain('open source');
+    mockServerInfo = null;
+    const unknown = await mount({rule: 'open', venueName: null, radiusMeters: null});
+    expect(text(unknown).toLowerCase()).not.toContain('open source');
+  });
+});
+

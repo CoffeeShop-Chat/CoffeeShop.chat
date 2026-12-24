@@ -50,6 +50,11 @@ curl -sS https://chat.example.org/api/server-info
 The last command must answer with JSON that contains `"software":"coffeeshop"`. That answer is
 what the app checks before it will connect.
 
+**If you changed the code, say where yours is.** The licence (AGPL-3.0) asks that people who use
+your server can get the source of what it runs. The answer above carries `links.source`, which the
+app shows under Settings → Source code. By default it points at the official repository; set
+`SOURCE_CODE_URL` in `.env.production` to your own repository if you run modified code.
+
 ## 3. Create your admin account
 
 Run `scripts/createAdmin.ts` where `DATABASE_URL` points at your server's database — for the

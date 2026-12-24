@@ -27,7 +27,7 @@ const info = (over: Record<string, unknown> = {}) => ({
   operator: {name: 'Riverside Café Ltd', contact: 'hello@example.org'},
   join: {rule: 'nearby_or_code', venueName: 'Riverside Café', radiusMeters: 500},
   features: {pushProjectId: null, beanEarning: false, voiceNotes: false},
-  links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md'},
+  links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md', source: null},
   ...over,
 });
 
