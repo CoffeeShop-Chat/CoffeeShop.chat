@@ -270,8 +270,10 @@ timeout and end in "Couldn't get your location".
 **Building for iOS at all** needed three fixes, all in the repo now: the Podfile raises any pod whose
 minimum iOS is below the app's (current Xcode treats that as an error) and compiles the `fmt` pod as
 C++17 (it does not compile as C++20 with current Apple clang); `AppDelegate.swift` no longer imports
-`React_RCTLinking` (`RCTLinkingManager` comes with `import React`). The bundle id is `com.coffeeshopmobile` (set 2026-12-02, replacing the React Native template's
-`org.reactjs.native.example.CoffeeShopMobile`; it matches Android's application id). The app calls
+`React_RCTLinking` (`RCTLinkingManager` comes with `import React`). The bundle id is `chat.coffeeshop.app` (set 2026-12-24). From 2026-12-02 it was
+`com.coffeeshopmobile`, matching Android's application id, but a device build signed by a free
+personal Apple team registered that id to the personal team, which blocks every other team from
+using it and cannot have push. Android keeps `com.coffeeshopmobile`. The app calls
 `FirebaseApp.configure()` at launch, so it needs `ios/CoffeeShopMobile/GoogleService-Info.plist`
 registered in Firebase for that bundle id. The file is a member of the Xcode target and is
 **gitignored**: without it the build stops with "Build input file cannot be found" instead of the app
