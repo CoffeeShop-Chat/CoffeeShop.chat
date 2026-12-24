@@ -24,10 +24,12 @@ import {AppNavigator} from '@navigation/AppNavigator';
 
 // Query client
 import {queryClient} from '@services/queryClient';
+import {useRefreshChatsOnReturn} from '@/hooks/useRefreshChatsOnReturn';
 
 function AppContent() {
   const {isDarkMode} = useThemeContext();
   const theme = isDarkMode ? cafeDarkTheme : cafeLightTheme;
+  useRefreshChatsOnReturn();
 
   return (
     <PaperProvider theme={theme}>
