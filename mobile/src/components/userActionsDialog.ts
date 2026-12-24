@@ -1,27 +1,5 @@
 import {isBot} from '@utils/botUtils';
 
-// The widest the actions dialog gets, and the screen width from which that
-// applies: 400 plus the library's 26 px margin on each side.
-const DIALOG_WIDTH = 400;
-const WIDE_SCREEN = DIALOG_WIDTH + 2 * 26;
-
-/**
- * Extra style for the "Actions for …" dialog at a given window width.
- *
- * It must always have a definite width. `alignSelf: 'center'` with only a
- * `maxWidth` made it size itself to its content: on a phone it came out narrow
- * and far too tall, and the Cancel row (which grows to fill) floated in the
- * empty space (Pixel 9a, 2026-12-25). On a phone the library default already
- * fills the width inside its margins; a wide screen gets a fixed, centred 400.
- */
-export function actionsDialogStyle(
-  windowWidth: number,
-): {width: number; alignSelf: 'center'} | undefined {
-  return windowWidth > WIDE_SCREEN
-    ? {width: DIALOG_WIDTH, alignSelf: 'center'}
-    : undefined;
-}
-
 export type UserAction = 'message' | 'challenge' | 'rate' | 'report' | 'ignore';
 
 const EVERY_ACTION: UserAction[] = ['message', 'challenge', 'rate', 'report', 'ignore'];
@@ -42,5 +20,33 @@ export function actionsFor(username: string): UserAction[] {
 export function opensChatDirectly(username: string): boolean {
   const actions = actionsFor(username);
   return actions.length === 1 && actions[0] === 'message';
+}
+
+/** Distance in the words the Discover card uses. */
+function distanceText(distance?: number | null): string {
+  if (!distance) return 'Location not set';
+  if (distance < 1) return `${Math.round(distance * 1000)}m away`;
+  if (distance < 10) return `${distance.toFixed(1)}km away`;
+  return `${Math.round(distance)}km away`;
+}
+
+/** The line under the name in the sheet: who this is, as the card says it. */
+export function personSummary(person: {
+  ageRange?: string | null;
+  gender?: string | null;
+  distance?: number | null;
+}): string {
+  return [person.ageRange, person.gender, distanceText(person.distance)]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** The interests the sheet shows (as the card: four at most, no repeats). */
+export function shownInterests(interests: string[] | null | undefined): {
+  shown: string[];
+  more: number;
+} {
+  const unique = Array.from(new Set(interests ?? []));
+  return {shown: unique.slice(0, 4), more: Math.max(0, unique.length - 4)};
 }
 
