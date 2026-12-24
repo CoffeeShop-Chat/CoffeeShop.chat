@@ -141,7 +141,9 @@ export function UserCard({
           {/* Interests — defensively de-duplicated: server data should already be
               unique, but this guards against stale rows and avoids a React
               duplicate-key warning (and a doubled-looking chip list) either way. */}
-          {user.interests && user.interests.length > 0 && (() => {
+          {/* Not for the two bots: they are given every interest so that they
+              match everyone, so the list says nothing about them. */}
+          {!isBot(user.username) && user.interests && user.interests.length > 0 && (() => {
             const uniqueInterests = Array.from(new Set(user.interests));
             return (
               <View style={styles.interests}>
