@@ -37,4 +37,12 @@ describe('Android status bar icon', () => {
     // White for the shape, fully transparent for "no fill"; nothing else.
     expect(colours.every(colour => colour === '#FFFFFFFF' || colour === '#00000000')).toBe(true);
   });
+
+  it('takes the crema accent in the notification shade', () => {
+    expect(manifest).toMatch(
+      /default_notification_color"\s+android:resource="@color\/notification_color"/,
+    );
+    const colors: string = fs.readFileSync(path.join(ANDROID_MAIN, 'res/values/colors.xml'), 'utf8');
+    expect(/<color name="notification_color">([^<]+)</.exec(colors)?.[1]).toBe('#C8623B');
+  });
 });
