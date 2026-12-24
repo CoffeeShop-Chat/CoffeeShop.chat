@@ -16,7 +16,8 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. A signup pause returns `503`, code `SIGNUP_BUSY` and `Retry-After: 60`. |
+| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. A signup pause returns `503`, code `SIGNUP_BUSY` and `Retry-After: 60`. The per-address hourly limit returns `429` with JSON `{ code: "SIGNUP_NETWORK_LIMIT", message }` (plain text before 2026-12-23); the per-browser allowance keeps its plain-text `429`. The web app keeps the visitor's answers on both and retries (see `client/src/pages/home.tsx`). |
+| `GET` | `/api/signup/status` | Public, no session. Returns `{ full: boolean }` with `Cache-Control: no-store`: `true` at the active-account limit or while an automatic pause holds. Never a count or a reason. Polled every 30 s by the web sign-up steps for the early notice. Does not reflect the proxy's manual pause file. |
 | `GET` | `/api/users/me` | Get the current authenticated user (with interests). |
 | `PATCH` | `/api/users/me` | Update own profile fields (username, location, age, gender, bio). CSRF required. Also the profile **location switcher** — the three-state (GPS / City / Anywhere) payload table is documented in [Feed / Posts](#feed--posts--comments) below. |
 | `PUT` | `/api/users/profile` | Full profile update including interests. CSRF required. `ageRange`/`gender` are enum-validated against `AGE_RANGES`/`GENDERS` (non-enum → `400`, mirroring `PATCH /api/users/me`); an explicit empty/null still clears the field. |

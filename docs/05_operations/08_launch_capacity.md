@@ -43,6 +43,29 @@ The app counts distinct authenticated WebSocket accounts plus accounts that sign
 
 A signed-in admin can inspect `GET /api/admin/capacity`. The response includes `limit`, `connected`, `active`, `pending` and `full`. With the limit disabled, `active` counts connected accounts only. This snapshot covers the app process. The separate Caddy marker is checked at the proxy.
 
+### What a refused visitor sees
+
+Someone who arrives while the service is full gets the waiting page. Someone who was already filling in the sign-up form gets a one-line notice within 30 seconds ("All tables are full right now. Carry on…"), and if they submit while it is still full the web app keeps their answers and shows "All tables are full" with a 60-second countdown. It then sends the same request again by itself, only while the tab is visible, until a place opens. A full-house retry is refused before the server counts it against either sign-up allowance.
+
+A visitor whose network address has used its hourly allowance (`SIGNUP_LIMIT_PER_HOUR`, common behind mobile carriers) sees "Your network is full for this hour" with a manual retry instead. If that screen is frequent during a launch, raise the allowance.
+
+The Android app does not have these screens yet and shows the server's message.
+
+## Automatic pauses
+
+The app also closes new signups by itself in two situations. Both use the same gate as the limit above, so visitors see the same waiting page and `SIGNUP_BUSY` reply, and signed-in users are not affected. They work with or without `SIGNUP_ACTIVE_LIMIT`.
+
+| Pause | Starts | Ends |
+| --- | --- | --- |
+| `slow` | Two minutes in a row with API p95 above 1,000 ms or more than 1% of replies failing (5xx). A minute with fewer than 20 requests never counts as bad. | Ten minutes in a row that are not bad. |
+| `review` | Any urgent report is past its 24-hour deadline, or more than `SIGNUP_PAUSE_PENDING_REPORTS` reports (default 50) are pending. Checked every minute. | Neither is true any more. |
+
+With moderation mail configured (`MODERATION_ALERT_EMAIL`, `RESEND_API_KEY`, `FROM_EMAIL`), the operator gets one message when a pause starts and one when it ends, with counts only. Without mail the pauses still apply. `GET /api/admin/capacity` and the `[capacity]` log line list the active ones under `holds`, and each change logs `[capacity] hold <name> on|off`.
+
+To overrule a pause, set `SIGNUP_PAUSE_SLOW=off` or `SIGNUP_PAUSE_REVIEW=off` in the app environment and recreate the app. Set `SIGNUP_PAUSE_PENDING_REPORTS=0` to keep only the overdue-urgent rule. Reviewing the overdue reports is the intended way to end a `review` pause.
+
+Limits: the pauses live in one process's memory. A restart clears `slow`; `review` returns within a minute, with a second email. A process too overloaded to run its timer cannot pause itself, so keep the external uptime probe. The slowness watcher runs only in production. These pauses never create or remove the Caddy marker and never change the admin panel's timed registration pause.
+
 ## Manual city limits
 
 In **Admin → Joining → Manual city access**, select a country and city, enter a limit and choose **Save limit**. A blank value allows unlimited visits. Zero pauses new visits. A positive whole number caps concurrent manual visits. Start without individual limits until demand is known. Check the limits after a restart. Do not rely on per-city limits to enforce an overall user count.
@@ -79,7 +102,7 @@ To disable sharing, set `DISCOVERY_WINDOW_ENABLED=false` in the app environment 
 docker compose -f docker-compose.prod.yml --env-file .env.production logs -f app | grep -F '[capacity]'
 ```
 
-Once per minute with API activity, the process logs counts, request p95 in milliseconds, event-loop delay p95 in milliseconds, and the largest pool queue sampled when responses finished. `failed` counts 5xx responses, `limited` counts 429s and `busy` counts deliberate signup deferrals separately. Requests answered entirely by Caddy do not reach these counters. Check the waiting page separately. Check outbound bandwidth, retransmissions, memory and CPU steal time on the shared host. Use an external uptime probe as well. The logs alone do not send alerts.
+Once per minute with API activity, the process logs counts, request p95 in milliseconds, event-loop delay p95 in milliseconds, and the largest pool queue sampled when responses finished. `failed` counts 5xx responses, `limited` counts 429s and `busy` counts deliberate signup deferrals separately. Requests answered entirely by Caddy do not reach these counters. Check the waiting page separately. Check outbound bandwidth, retransmissions, memory and CPU steal time on the shared host. Use an external uptime probe as well. The logs alone do not send alerts. The [automatic pauses](#automatic-pauses) email the operator when the first two triggers below last two minutes.
 
 Proposed pause triggers are API p95 above one second or a 5xx rate above 1% for two consecutive minutes, persistent pool waits, broken chat delivery or a moderation backlog that cannot be reviewed in time. Pause promotion and new signups. Check critical routes directly. Allow at least ten stable minutes before resuming in stages. Consider rollback for a release regression. A bigger pool can increase contention. Check Node load, event-loop latency, database load and slow queries before changing it.
 

@@ -1,7 +1,13 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public code?: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public code?: string,
+    /** Whole seconds from the reply's Retry-After header, when it sent one. */
+    public retryAfterSeconds?: number,
+  ) {
     super(`${status}: ${message}`);
   }
 }
@@ -41,7 +47,9 @@ async function throwIfResNotOk(res: Response) {
       throw new Error('Session expired. Please log in again.');
     }
     
-    throw new ApiError(res.status, errorMessage, code);
+    const retryAfter = Number(res.headers?.get?.('Retry-After'));
+    throw new ApiError(res.status, errorMessage, code,
+      Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
   }
 }
 

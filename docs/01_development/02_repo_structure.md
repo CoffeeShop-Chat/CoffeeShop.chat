@@ -56,6 +56,10 @@ client/
                            #     three set-up screens, shown by pages/adminLogin.tsx after the password),
                            #     SecurityDialog.tsx (header "Security": backup codes, new phone), CodeInput.tsx
                            #   admin/ServerIdentitySettings.tsx — "Server" block above the Joining form: name, operator, contact
+                           #   onboarding/SignupHold.tsx — shown by pages/home.tsx when the last sign-up was refused as full or by
+                           #     the per-address limit: the visitor's choice stamped "kept", countdown + retry, sign-in, "Start over"
+                           #   onboarding/TablesFullNotice.tsx — one-line "all tables are full" notice on the sign-up steps
+                           #   onboarding/LocationGlyphs.tsx — the three location-option icons (shared by OnboardingFlow + SignupHold)
                            #   onboarding/InviteCard.tsx — invite-code input + validate + "Request an invitation" branch
                            #     (email + optional message + 18+ attestation, posts to POST /api/invite/request); the
                            #     reusable middle extracted from InviteStep.tsx (which is now a thin full-screen wrapper around JoinGate,
@@ -76,6 +80,7 @@ client/
                            #     IncomingVoiceNoteBanner.tsx (app-wide accept/decline banner + receiver hook),
                            #     VoiceNoteMarker.tsx (thread outcome bubble — accepted/declined/missed)
     ├── hooks/             # Custom React hooks
+                           #   useSignupFull.ts — polls GET /api/signup/status every 30 s while the tab is visible
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
     └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form), serverIdentity (admin form for the server's name and operator)
@@ -136,6 +141,11 @@ server/
 ├── duelWebSocket.ts      # WebSocket handlers for duelGetQuestion and duelAnswer events
 ├── friendRoutes.ts       # Friends endpoints (mounted at /api/friends): mutual-consent request/accept/decline/list/status; sanitizeFriendUser strips location + presence
 ├── inviteCodes.ts        # Closed-beta invite-code gate: isInviteGateEnabled(), generateCode/normalizeCode/formatCode, atomic claim
+├── admission.ts          # Sign-up gate: active-account limit plus named holds (slow, review); setHold, pauseEnabled
+├── capacityMetrics.ts    # Per-minute [capacity] log line; feeds the slowness watcher (production only)
+├── holdAlerts.ts         # One email when an automatic sign-up pause starts or ends
+├── slowHold.ts           # Slowness watcher: pure state machine (2 bad minutes hold, 10 good release)
+├── reviewHold.ts         # Review watcher: pending/overdue-urgent counts, hold rule, once-a-minute check
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
