@@ -2,7 +2,8 @@
  * Bot detection utilities
  *
  * Identifies bot users (TriviaBot, SupportBot) to customize UI behavior.
- * Bot users should not display demographics, location, match percentages, or star ratings.
+ * Bot users should not display demographics, location, match percentages, star ratings
+ * or an interest list (they are given every interest so that they match everyone).
  */
 
 const BOT_USERNAMES = ['TriviaBot', 'SupportBot'] as const;

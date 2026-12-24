@@ -33,6 +33,7 @@ import {
   trackFilterApplied,
 } from '@services/analytics';
 import {chatInChatsTab} from '@navigation/chatRoute';
+import {opensChatDirectly} from '@components/userActionsDialog';
 
 interface ActiveUsersResponse {
   users: UserWithInterests[];
@@ -122,6 +123,18 @@ export function ActiveUsersScreen() {
       match_percentage: user.matchPercentage,
       action: 'view',
     });
+    // The two bots offer nothing but a message, so skip the dialog.
+    if (opensChatDirectly(user.username)) {
+      trackDiscoveryAction({
+        user_id: user.id,
+        match_percentage: user.matchPercentage,
+        action: 'message',
+      });
+      const route = chatInChatsTab(user.id, user.username);
+      // @ts-ignore - navigation types
+      navigation.navigate('Chats', route);
+      return;
+    }
     setSelectedUser(user);
     setActionsMenuVisible(true);
   };

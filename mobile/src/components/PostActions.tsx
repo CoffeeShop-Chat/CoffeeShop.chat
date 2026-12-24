@@ -85,15 +85,19 @@ export function PostActions({
         />
       )}
 
-      {/* Report Button */}
-      <IconButton
-        icon="flag-outline"
-        size={20}
-        iconColor={theme.colors.onSurfaceVariant}
-        onPress={onReport}
-        disabled={disabled}
-        style={styles.iconButton}
-      />
+      {/* Report Button — not on your own post: the server refuses it and the
+          website never offered it. `canDelete` is how this row knows the post
+          is yours. */}
+      {!canDelete && (
+        <IconButton
+          icon="flag-outline"
+          size={20}
+          iconColor={theme.colors.onSurfaceVariant}
+          onPress={onReport}
+          disabled={disabled}
+          style={styles.iconButton}
+        />
+      )}
     </View>
   );
 }
