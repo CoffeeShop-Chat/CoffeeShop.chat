@@ -2,6 +2,7 @@ import {
   actionsFor,
   opensChatDirectly,
   personSummary,
+  shouldDismissSheet,
   shownInterests,
 } from './userActionsDialog';
 
@@ -85,6 +86,28 @@ describe('shownInterests', () => {
   it('shows all of a short list', () => {
     expect(shownInterests(['Art', 'Music'])).toEqual({shown: ['Art', 'Music'], more: 0});
     expect(shownInterests(undefined)).toEqual({shown: [], more: 0});
+  });
+});
+
+// Swiping the sheet down closes it: far enough, or fast enough.
+describe('shouldDismissSheet', () => {
+  it('closes after a long enough drag down', () => {
+    expect(shouldDismissSheet(120, 0)).toBe(true);
+    expect(shouldDismissSheet(200, 0.1)).toBe(true);
+  });
+
+  it('closes on a quick flick down, even a short one', () => {
+    expect(shouldDismissSheet(30, 1.2)).toBe(true);
+  });
+
+  it('stays open after a small or slow nudge', () => {
+    expect(shouldDismissSheet(40, 0.2)).toBe(false);
+    expect(shouldDismissSheet(0, 0)).toBe(false);
+  });
+
+  it('never closes on an upward movement', () => {
+    expect(shouldDismissSheet(-150, -2)).toBe(false);
+    expect(shouldDismissSheet(-10, 1.5)).toBe(false);
   });
 });
 

@@ -50,3 +50,11 @@ export function shownInterests(interests: string[] | null | undefined): {
   return {shown: unique.slice(0, 4), more: Math.max(0, unique.length - 4)};
 }
 
+/**
+ * Does letting go of the sheet close it? After a long enough drag down, or a
+ * quick flick down; never on an upward movement. `dy` in px, `vy` in px/ms.
+ */
+export function shouldDismissSheet(dy: number, vy: number): boolean {
+  return dy > 0 && (dy >= 100 || vy >= 0.8);
+}
+

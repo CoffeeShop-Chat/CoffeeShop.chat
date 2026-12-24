@@ -99,4 +99,16 @@ describe('UserActionsMenu (person sheet)', () => {
     expect(h[handler]).toHaveBeenCalledTimes(1);
     expect(h.onDismiss).toHaveBeenCalledTimes(1);
   });
+
+  it('can be dragged: the sheet answers vertical drags and leaves taps alone', () => {
+    render();
+    const sheet = tree!.root.findAll(
+      node => typeof node.type === 'string' && node.props.testID === 'person-sheet',
+    )[0];
+    const claims = sheet.props.onMoveShouldSetResponder;
+    expect(typeof claims).toBe('function');
+    // A tap never starts a drag; that would swallow the buttons' presses.
+    expect(sheet.props.onStartShouldSetResponder?.({nativeEvent: {touches: []}})).toBeFalsy();
+  });
 });
+

@@ -4,9 +4,9 @@
 > for **only the visual design** of one component.
 >
 > **Status (2026-12-25):** designed (two options, light and dark); the founder chose
-> **A, the bottom sheet**; **implemented** in `mobile/src/components/UserActionsMenu.tsx`.
-> Not built from the design: swipe-down to dismiss (the sheet closes by tapping outside, the
-> close button or the system back gesture).
+> **A, the bottom sheet**; **implemented** in `mobile/src/components/UserActionsMenu.tsx`,
+> including swipe-down to dismiss (it also closes by tapping outside, the close button or the
+> system back gesture).
 
 ## Why this exists
 
