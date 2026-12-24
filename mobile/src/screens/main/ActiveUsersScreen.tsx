@@ -32,6 +32,7 @@ import {
   trackUserReported,
   trackFilterApplied,
 } from '@services/analytics';
+import {chatInChatsTab} from '@navigation/chatRoute';
 
 interface ActiveUsersResponse {
   users: UserWithInterests[];
@@ -134,11 +135,9 @@ export function ActiveUsersScreen() {
     });
     setActionsMenuVisible(false);
     // Navigate to chat screen with selected user
+    const route = chatInChatsTab(selectedUser.id, selectedUser.username);
     // @ts-ignore - navigation types
-    navigation.navigate('Chats', {
-      screen: 'Chat',
-      params: {userId: selectedUser.id, username: selectedUser.username},
-    });
+    navigation.navigate('Chats', route);
   };
 
   const handleChallenge = async () => {
