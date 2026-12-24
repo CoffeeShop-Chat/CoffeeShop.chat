@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { API_VERSION } from "@shared/constants";
 import { serverIdentitySchema } from "@shared/schema";
-import { buildServerInfo, EMPTY_IDENTITY } from "../../server/serverInfo";
+import { buildServerInfo, EMPTY_IDENTITY, OFFICIAL_SOURCE_URL, sourceCodeUrl } from "../../server/serverInfo";
 import {
   isAttestationConfigured,
   setAttestationVerifier,
@@ -49,6 +49,7 @@ describe("buildServerInfo", () => {
     pushProjectId: null,
     beanEarning: false,
     voiceNotes: false,
+    sourceUrl: OFFICIAL_SOURCE_URL,
   };
 
   it("with no identity the name is the host and the operator is unknown", () => {
@@ -59,8 +60,12 @@ describe("buildServerInfo", () => {
       operator: { name: null, contact: null },
       join: { rule: "open", venueName: null, radiusMeters: null },
       features: { pushProjectId: null, beanEarning: false, voiceNotes: false },
-      links: { terms: "/TOS.md", privacy: "/PRIVACY.md", childSafety: "/CHILD-SAFETY.md" },
+      links: { terms: "/TOS.md", privacy: "/PRIVACY.md", childSafety: "/CHILD-SAFETY.md", source: OFFICIAL_SOURCE_URL },
     });
+  });
+
+  it("says so when the server publishes no source link", () => {
+    expect(buildServerInfo({ ...base, sourceUrl: null }).links.source).toBeNull();
   });
 
   it("uses the stored name and operator when there are any", () => {
@@ -104,3 +109,40 @@ describe("VOICE_NOTES_AVAILABLE", () => {
     expect(hasVoiceAccess({ id: "u1" })).toBe(VOICE_NOTES_AVAILABLE);
   });
 });
+
+// The code is AGPL: people using a server over the network are to be offered
+// its source. Each server says where its own source is; a modified server must
+// point at its own code, not at ours.
+describe("sourceCodeUrl", () => {
+  it("is the official repository when nothing is set", () => {
+    expect(sourceCodeUrl(undefined)).toBe(OFFICIAL_SOURCE_URL);
+    expect(sourceCodeUrl("")).toBe(OFFICIAL_SOURCE_URL);
+    expect(sourceCodeUrl("   ")).toBe(OFFICIAL_SOURCE_URL);
+    expect(OFFICIAL_SOURCE_URL).toMatch(/^https:\/\/github\.com\//);
+  });
+
+  it("is the operator's own address when one is set", () => {
+    expect(sourceCodeUrl("https://git.example.org/cafe/server")).toBe("https://git.example.org/cafe/server");
+    expect(sourceCodeUrl("  https://git.example.org/cafe/server  ")).toBe("https://git.example.org/cafe/server");
+  });
+
+  it("is nothing when the operator says none", () => {
+    expect(sourceCodeUrl("none")).toBeNull();
+    expect(sourceCodeUrl("NONE")).toBeNull();
+  });
+
+  it("is nothing, never a guess, for an address that could mislead", () => {
+    for (const bad of [
+      "http://git.example.org/x",
+      "javascript:alert(1)",
+      "https://user:pass@git.example.org/x",
+      "https://localhost/x",
+      "git.example.org/x",
+      "https://",
+      `https://git.example.org/${"a".repeat(300)}`,
+    ]) {
+      expect(sourceCodeUrl(bad)).toBeNull();
+    }
+  });
+});
+

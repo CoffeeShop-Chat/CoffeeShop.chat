@@ -1767,7 +1767,8 @@ export type ServerInfo = {
   operator: { name: string | null; contact: string | null };
   join: PublicJoinPolicy;
   features: { pushProjectId: string | null; beanEarning: boolean; voiceNotes: boolean };
-  links: { terms: string; privacy: string; childSafety: string };
+  /** `source`: where this server's source code can be read (an https address), or null. */
+  links: { terms: string; privacy: string; childSafety: string; source: string | null };
 };
 
 export const ADMIN_ACTIONS = [

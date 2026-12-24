@@ -282,9 +282,14 @@ Lets an app tell a CoffeeShop server from any other website, and shows a newcome
     beanEarning: boolean,                    // true only when an attestation verifier is configured
     voiceNotes: boolean
   },
-  links: { terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md' }
+  links: {
+    terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md',
+    source: string | null                    // where this server's source code is; an https address, or null
+  }
 }
 ```
+
+- `links.source` is the one link that leaves the server. The code is AGPL, so people using a server are to be offered its source: `server/serverInfo.ts#sourceCodeUrl` reads `SOURCE_CODE_URL` (unset = the official repository; `none` = no link; anything that is not a plain https address = no link). The apps show it with its host (Settings → Source code, the marketing footer on the web) and open it in the browser; they apply the same https-only check themselves, and a server that sends none is shown as "Not provided by this server". Added 2026-12-25; additive, so `apiVersion` did not rise.
 
 - `name`, `operator.name` and `operator.contact` come from the `server_settings` row `identity`, set in the admin panel's Joining tab ("Server" block). With nothing saved, `name` is the request's host name and the operator fields are `null`. All three are public.
 - `features` reports configuration, not a promise: `pushProjectId` is the project `firebase-admin` was initialised with (`server/notificationService.ts#getPushProjectId`); `beanEarning` is `server/attestation.ts#isAttestationConfigured()`; `voiceNotes` is `server/entitlements.ts#VOICE_NOTES_AVAILABLE`.

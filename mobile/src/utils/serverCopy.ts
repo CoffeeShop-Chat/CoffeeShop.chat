@@ -1,7 +1,7 @@
 // Choosing a server — the words on the screens and the "what works here" rules.
 // Pure (no native or network imports), so screens can use it under Jest.
 import type {ServerInfo} from '@shared/schema';
-import type {AddressProblem} from './serverAddress';
+import {sourceLink, type AddressProblem} from './serverAddress';
 
 // Wording follows the design canvas "Choose a server — mobile screens" (artboards 2–4).
 
@@ -88,3 +88,24 @@ export function serverFeatureLines(
     {key: 'beans', works: attestationAllowed(isDefault, info), text: 'earning Beans'},
   ];
 }
+
+/** The welcome screen's one line. A statement, not a link: nothing there should pull a newcomer out of sign-up. */
+export const OPEN_SOURCE_LINE = 'open source · AGPL-3.0';
+
+/**
+ * The "Source code" row in Settings. The code is AGPL, so people using a
+ * server are to be offered its source; the row shows where this server says
+ * its own is. Null while nothing is known about the server (the row is left
+ * out). A server that gives no link keeps the row, with no address to open:
+ * that is exactly the case a visitor should be able to see.
+ */
+export function sourceCodeRow(
+  info: Pick<ServerInfo, 'links'> | null,
+): {subtitle: string; url: string | null} | null {
+  if (!info) return null;
+  const link = sourceLink(info);
+  return link
+    ? {subtitle: `AGPL-3.0 · ${link.host}`, url: link.url}
+    : {subtitle: 'Not provided by this server', url: null};
+}
+
