@@ -25,6 +25,7 @@ import {AppNavigator} from '@navigation/AppNavigator';
 // Query client
 import {queryClient} from '@services/queryClient';
 import {useRefreshChatsOnReturn} from '@/hooks/useRefreshChatsOnReturn';
+import {NewMessageBanner} from '@components/NewMessageBanner';
 
 function AppContent() {
   const {isDarkMode} = useThemeContext();
@@ -43,6 +44,8 @@ function AppContent() {
                 backgroundColor={theme.colors.background}
               />
               <AppNavigator />
+              {/* After the navigator, so it draws above every screen. */}
+              <NewMessageBanner />
             </WebSocketProvider>
           </NotificationProvider>
         </UserProvider>
