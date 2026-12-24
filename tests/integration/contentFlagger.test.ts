@@ -11,7 +11,7 @@ import { resetDb, db } from "../helpers/testDb";
 import { createAuthedUser, cookie, type TestUser } from "../helpers/auth";
 import { storage } from "../../server/storage";
 import { initializeSupportbot } from "../../server/initializeSupportbot";
-import { userReports, reportEvidence, users } from "@shared/schema";
+import { messages, userReports, reportEvidence, users } from "@shared/schema";
 import { queuePage } from "../../server/moderationQueue";
 import { flagContent, waitForPendingFlags, AUTO_FLAG_DAILY_CAP } from "../../server/contentFlagReports";
 
@@ -249,5 +249,58 @@ describe("account deletion", () => {
     await flagContent({ userId: a.id, kind: "post", itemId: crypto.randomUUID(), text: "whatsapp me" });
     await storage.deleteUserCompletely(a.id);
     expect(await autoReports(a.id)).toHaveLength(0);
+  });
+});
+
+describe("advances after the other person says they are under 18 (minorContactRules)", () => {
+  // Only this flagger's reports: production's pre-publication safety check
+  // (safetyReview.ts) may also file its own "safety: …" report.
+  const flags = async (id: string) => (await autoReports(id)).filter((r) => r.reasons[0].startsWith("auto:"));
+  async function send(from: TestUser, to: TestUser, content: string) {
+    await request(app).post("/api/messages").set("Cookie", cookie(from))
+      .set("X-CSRF-Token", await csrf(from)).send({ receiverId: to.id, content }).expect(200);
+    await waitForPendingFlags();
+  }
+
+  it("files an urgent csae flag with the age message as evidence, and nothing more", async () => {
+    const a = await createAuthedUser();
+    const b = await createAuthedUser();
+    const age = await storage.createMessage({ senderId: b.id, receiverId: a.id, content: "ami 15, ammu janle rag korbe" });
+    await send(a, b, "kauke bolo na, imo te ay");
+    const reports = await flags(a.id);
+    expect(reports).toHaveLength(1);
+    expect(reports[0].reasons[0]).toMatch(/^auto: csae/);
+    const ev = await evidenceFor(reports[0].id);
+    expect(ev.map((e) => [e.senderId, e.content])).toEqual(expect.arrayContaining([
+      [b.id, "ami 15, ammu janle rag korbe"],
+      [a.id, "kauke bolo na, imo te ay"],
+    ]));
+    expect(ev.find((e) => e.senderId === b.id)!.messageId).toBe(age.id);
+    expect(await queuePage(0)).toContainEqual(expect.objectContaining({ id: reports[0].id, kind: "auto", priority: "urgent" }));
+    expect(await storage.getActiveBan(a.id)).toBeFalsy();
+    expect(await storage.getActiveRestriction(a.id)).toBeFalsy();
+  });
+
+  it("does not flag the same words between adults, a refusal, or the minor's own message", async () => {
+    const a = await createAuthedUser();
+    const b = await createAuthedUser();
+    const c = await createAuthedUser();
+    await storage.createMessage({ senderId: b.id, receiverId: a.id, content: "ami 27, tumi?" });
+    await send(a, b, "amar sathe date e jabe?");
+    await storage.createMessage({ senderId: c.id, receiverId: a.id, content: "ami 16, apnar sathe date e jai?" });
+    await send(a, c, "na, date korbo na. ar msg diyo na");
+    await send(c, a, "ami 16, kauke bolo na");
+    expect(await flags(a.id)).toHaveLength(0);
+    expect(await flags(c.id)).toHaveLength(0);
+  });
+
+  it("ignores an age stated more than 30 minutes earlier", async () => {
+    const a = await createAuthedUser();
+    const b = await createAuthedUser();
+    const old = await storage.createMessage({ senderId: b.id, receiverId: a.id, content: "ami 15" });
+    // Through Drizzle, like every app write (raw now() would use the DB session's time zone).
+    await db.update(messages).set({ createdAt: new Date(Date.now() - 2 * 3600_000) }).where(eq(messages.id, old.id));
+    await send(a, b, "imo te ay");
+    expect(await flags(a.id)).toHaveLength(0);
   });
 });

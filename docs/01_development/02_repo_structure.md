@@ -171,6 +171,7 @@ server/
 ├── moderationNotices.ts   # SupportBot moderation notices — warn/restrict DMs; DI-initialized from routes
 ├── contentFlagger.ts      # Pure local keyword scanner (scanText) — csae, solicitation, contact, link, scam, slur
 ├── contentFlaggerTerms.ts # Operator-editable word lists for the flagger
+├── minorContactRules.ts   # Pure child-safety rules: abuse-material requests; advances after an under-18 age statement (flag only)
 ├── contentFlagReports.ts  # Files flagger hits as SupportBot 'auto' reports + evidence (flag only; dedupe + daily cap)
 ├── dbPoolConfig.ts        # Pool size, wait/idle timeouts, per-statement limit from env (pure; used by db.ts)
 ├── lastActive.ts          # users.last_active write throttle (skip when under a minute old)
