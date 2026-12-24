@@ -29,6 +29,7 @@ import {
   trackChatSessionStart,
   trackChatMessage,
 } from '@services/analytics';
+import {TypingWatch, createTypingSender} from '@utils/typingSignal';
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -106,14 +107,15 @@ export function ChatScreen() {
   const [quietAfter, setQuietAfter] = useState(0);
   const [acting, setActing] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const {onMessage, onMessagesRead} = useWebSocket();
+  const {onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
   useEffect(() => setQuietAfter(0), [userId]);
   const flatListRef = useRef<FlatList>(null);
 
-  const [isOtherUserTyping, _setIsOtherUserTyping] = useState(false);
+  const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
+  const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
   const [, setIsTyping] = useState(false);
 
   // Audio player hook
@@ -309,13 +311,14 @@ export function ChatScreen() {
 
         // Mark as read if received
         if (message.senderId === userId) {
+          typingWatch.signal(false);
           markAsReadMutation.mutate();
         }
       }
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage]);
+  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage, typingWatch]);
 
   // WebSocket: the person in this chat has just read my messages. Without this
   // the ticks changed only after leaving the chat and coming back.
@@ -331,6 +334,31 @@ export function ChatScreen() {
       );
     });
   }, [userId, user?.id, queryClient, onMessagesRead]);
+
+  // "… is typing", outgoing: thinned to one signal when typing starts, one
+  // every few seconds while it goes on and one when it stops.
+  // Through a ref, so a new function identity from the context cannot recreate
+  // the sender (which would report a false "stopped" in mid-message).
+  const sendTypingRef = useRef(sendTyping);
+  sendTypingRef.current = sendTyping;
+  const typingSender = useMemo(
+    () => createTypingSender(active => sendTypingRef.current(userId, active)),
+    [userId],
+  );
+  // Leaving the chat in the middle of a message counts as stopping.
+  useEffect(() => () => typingSender.typing(false), [typingSender]);
+
+  // "… is typing", incoming: only for the person in this chat. It hides when
+  // they stop, when their message arrives, or by itself after a few seconds.
+  useEffect(() => {
+    const unsubscribe = onTyping((senderId, active) => {
+      if (senderId === userId) typingWatch.signal(active);
+    });
+    return () => {
+      unsubscribe();
+      typingWatch.clear();
+    };
+  }, [userId, onTyping, typingWatch]);
 
   // Mark messages as read when entering chat
   useEffect(() => {
@@ -401,9 +429,7 @@ export function ChatScreen() {
   // Handle typing status
   const handleTyping = (typing: boolean) => {
     setIsTyping(typing);
-
-    // TODO: Emit typing status via WebSocket when supported
-    // For now, typing indicators are only shown locally
+    typingSender.typing(typing);
   };
 
   // Handle audio play/pause for a specific message

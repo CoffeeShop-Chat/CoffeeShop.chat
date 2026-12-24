@@ -33,6 +33,12 @@ interface WebSocketContextType {
    * messages, so an open chat can show it at once.
    */
   onMessagesRead: (callback: (readerId: string) => void) => () => void;
+  /** Say that this person is typing to `receiverId`, or has stopped. */
+  sendTyping: (receiverId: string, active: boolean) => void;
+  /** Someone this person has a conversation with is typing, or has stopped. */
+  onTyping: (
+    callback: (senderId: string, active: boolean) => void,
+  ) => () => void;
 }
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(
@@ -53,6 +59,9 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     new Set(),
   );
   const readHandlersRef = useRef<Set<(readerId: string) => void>>(new Set());
+  const typingHandlersRef = useRef<
+    Set<(senderId: string, active: boolean) => void>
+  >(new Set());
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -289,6 +298,12 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               messageSentHandlersRef.current.forEach(handler =>
                 handler(data.message),
               );
+            } else if (data.type === 'typing') {
+              if (typeof data.senderId === 'string' && data.senderId) {
+                typingHandlersRef.current.forEach(handler =>
+                  handler(data.senderId, data.active !== false),
+                );
+              }
             } else if (data.type === 'messagesRead') {
               if (typeof data.readerId === 'string' && data.readerId) {
                 readHandlersRef.current.forEach(handler =>
@@ -483,6 +498,25 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     };
   }, []);
 
+  // Only over a connection the server has let in: before that it is not
+  // listening, and the frame would be lost anyway.
+  const sendTyping = useCallback((receiverId: string, active: boolean) => {
+    const ws = admittedSocketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({type: 'typing', receiverId, active}));
+  }, []);
+
+  const onTyping = useCallback(
+    (callback: (senderId: string, active: boolean) => void) => {
+      typingHandlersRef.current.add(callback);
+
+      return () => {
+        typingHandlersRef.current.delete(callback);
+      };
+    },
+    [],
+  );
+
   const onMessagesRead = useCallback((callback: (readerId: string) => void) => {
     readHandlersRef.current.add(callback);
 
@@ -501,6 +535,8 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         onMessage,
         onMessageSent,
         onMessagesRead,
+        sendTyping,
+        onTyping,
       }}>
       {children}
     </WebSocketContext.Provider>

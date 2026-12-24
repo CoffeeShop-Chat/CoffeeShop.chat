@@ -514,3 +514,53 @@ describe('WebSocketContext passes on a live read notice', () => {
   });
 });
 
+describe('WebSocketContext carries "is typing" both ways', () => {
+  const typingFrames = (ws: FakeWS) =>
+    ws.send.mock.calls
+      .map(([frame]) => JSON.parse(frame as string))
+      .filter((frame: {type: string}) => frame.type === 'typing');
+
+  it('sends it once the server has let the connection in', async () => {
+    await mount();
+    await driveOpenLast();
+    act(() => ctx!.sendTyping('u2', true));
+    expect(typingFrames(last())).toEqual([]);
+
+    await driveMessageLast({type: 'authenticated'});
+    act(() => ctx!.sendTyping('u2', true));
+    act(() => ctx!.sendTyping('u2', false));
+    expect(typingFrames(last())).toEqual([
+      {type: 'typing', receiverId: 'u2', active: true},
+      {type: 'typing', receiverId: 'u2', active: false},
+    ]);
+  });
+
+  it('hands an incoming signal to listeners, and stops after unsubscribing', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: string[] = [];
+    const unsubscribe = ctx!.onTyping((senderId, active) => seen.push(`${senderId}:${active}`));
+
+    await driveMessageLast({type: 'typing', senderId: 'u2', active: true});
+    await driveMessageLast({type: 'typing', senderId: 'u2', active: false});
+    expect(seen).toEqual(['u2:true', 'u2:false']);
+
+    unsubscribe();
+    await driveMessageLast({type: 'typing', senderId: 'u2', active: true});
+    expect(seen).toHaveLength(2);
+  });
+
+  it('ignores a signal that does not name a sender', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: unknown[] = [];
+    ctx!.onTyping(senderId => seen.push(senderId));
+
+    await driveMessageLast({type: 'typing'});
+    await driveMessageLast({type: 'typing', senderId: 7, active: true});
+    expect(seen).toEqual([]);
+  });
+});
+
