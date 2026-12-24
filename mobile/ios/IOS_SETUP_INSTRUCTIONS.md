@@ -13,7 +13,7 @@ This document contains the steps required to complete iOS setup for the CoffeeSh
 1. Go to [Firebase Console](https://console.firebase.google.com)
 2. Select your project (or create one)
 3. Add an iOS app if not already added:
-   - Bundle ID: `com.coffeeshopmobile`
+   - Bundle ID: `chat.coffeeshop.app`
    - The Xcode project uses this bundle ID. Firebase does not let you edit it after registering,
      so if you change the project's ID, register a new iOS app in Firebase to match.
 4. Download `GoogleService-Info.plist`
@@ -74,7 +74,9 @@ After adding the Associated Domains capability:
 
 1. Select your Team in "Signing & Capabilities"
 2. Ensure "Automatically manage signing" is checked
-3. Verify the Bundle Identifier is `com.coffeeshopmobile`
+3. Verify the Bundle Identifier is `chat.coffeeshop.app`. Sign with a **paid** team: a free personal
+   team cannot have push, and a device build made with one registers the bundle id to that personal
+   team, after which Apple refuses it to every other team (this is why the id changed on 2026-12-24)
 
 ### Add Entitlements File Reference
 
@@ -105,7 +107,7 @@ For Universal Links to work, deploy this file to your server:
     "apps": [],
     "details": [
       {
-        "appID": "TEAM_ID.com.coffeeshopmobile",
+        "appID": "TEAM_ID.chat.coffeeshop.app",
         "paths": [
           "/verify",
           "/verify/*",

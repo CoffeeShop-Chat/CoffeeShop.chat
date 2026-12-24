@@ -26,7 +26,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.coffeeshopmobile</string>
+			<string>chat.coffeeshop.app</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>coffeeshop</string>
