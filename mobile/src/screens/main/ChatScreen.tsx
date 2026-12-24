@@ -270,6 +270,8 @@ export function ChatScreen() {
     onSuccess: () => {
       // Invalidate conversations query to update unread count
       queryClient.invalidateQueries({queryKey: ['conversations']});
+      // ...and the Chats tab's dot.
+      queryClient.invalidateQueries({queryKey: ['unread-count']});
     },
   });
 

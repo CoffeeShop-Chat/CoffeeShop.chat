@@ -3,7 +3,7 @@ import {AppState, type AppStateStatus} from 'react-native';
 import {queryClient} from '@services/queryClient';
 
 // Data that normally arrives over the live connection while the app is open.
-const LIVE_QUERY_KEYS = [['messages'], ['conversations']];
+const LIVE_QUERY_KEYS = [['messages'], ['conversations'], ['unread-count']];
 
 /**
  * Reload the open chat and the conversation list each time the app comes back

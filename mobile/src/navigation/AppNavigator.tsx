@@ -56,6 +56,7 @@ import {DuelScreen} from '@screens/main/DuelScreen';
 
 // Custom Café Quotidien bottom tab bar
 import CafeTabBar from '@components/CafeTabBar';
+import {chatsTabBadge, useUnreadCount} from '@/hooks/useUnreadCount';
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
@@ -106,6 +107,7 @@ function ProfileStackNavigator() {
 
 // Bottom tab navigator for authenticated users
 function MainTabNavigator() {
+  const unread = useUnreadCount();
   return (
     <Tab.Navigator
       tabBar={props => <CafeTabBar {...props} />}
@@ -147,6 +149,7 @@ function MainTabNavigator() {
         options={{
           tabBarLabel: 'Chats',
           headerShown: false, // ChatsStackNavigator screens have their own headers
+          tabBarBadge: chatsTabBadge(unread),
         }}
       />
       <Tab.Screen
