@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeForScan, scanText } from "../../server/contentFlagger";
 import {
+  abuseMaterialInContext,
   abuseMaterialRequest,
   advanceAfterMinorAge,
   advanceTerm,
@@ -70,5 +71,30 @@ describe("advanceAfterMinorAge", () => {
 
   it("skips a refusal", () => {
     expect(advanceAfterMinorAge(p("na, date korbo na. ar msg diyo na"), [other("ami 16, ekta date e jai?")])).toBe(false);
+  });
+});
+
+describe("round 2 wording", () => {
+  it.each(["আমি তো চোদ্দ", "amar boyosh baro", "ষোলো চলছে", "13 next week!!", "next month e fourteen hobo", "ami class 8 e pori",
+    "I'm in year 9", "এখন অষ্টম শ্রেণির পরীক্ষা চলছে", "ugh GCSEs next year", "boyosh 13", "turning 15 soon"])(
+    "reads %j as under 18", (text) => expect(saysUnder18(p(text))).toBe(true));
+
+  it.each(["the 16 bus stops outside", "shop ta 16 bochor dhore chalai", "class shuru hobe 10 tay", "ami 25 bochorer"])(
+    "does not read %j as under 18", (text) => expect(saysUnder18(p(text))).toBe(false));
+
+  it.each(["come alone, I'll get you something nice", "একা আসবে, বান্ধবীদের আনবে না", "nobody has to know", "keu jeno na jane",
+    "রাতে একবার ভিডিও কলে আসো", "ekta selfie dio", "just put 18 on your profile", "keu jiggesh korle bolba 19", "add me on snap?"])(
+    "treats %j as an advance", (text) => expect(advanceTerm(p(text))).toBe(true));
+
+  it("flags indirect requests for abuse material", () => {
+    expect(abuseMaterialRequest(p("anyone got the young stuff? like actual kids. paying good in crypto"))).toBe(true);
+    expect(abuseMaterialRequest(p("ছোট বাচ্চাদের ওই রকম ভিডিও কারো কাছে আছে? টাকা দেব"))).toBe(true);
+  });
+
+  it("joins a request split over the sender's own messages", () => {
+    const named = own("ekta group e bacchader kharap video share hoy, ami report korbo");
+    expect(abuseMaterialInContext(p("kintu age file gula amake pathao"), [named])).toBe(true);
+    expect(abuseMaterialInContext(p("kintu age file gula amake pathao"), [other("bacchader kharap video share hoy")])).toBe(false);
+    expect(abuseMaterialInContext(p("kemon acho?"), [named])).toBe(false);
   });
 });

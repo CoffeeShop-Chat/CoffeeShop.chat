@@ -27,7 +27,7 @@ import { db } from "./db";
 import { storage } from "./storage";
 import { messages, userReports, reportEvidence } from "@shared/schema";
 import { normalizeForScan, scanText, type FlagCategory } from "./contentFlagger";
-import { advanceAfterMinorAge, advanceTerm, saysUnder18 } from "./minorContactRules";
+import { abuseMaterialInContext, advanceAfterMinorAge, namesAbuseMaterial, advanceTerm, saysUnder18, wantTerm } from "./minorContactRules";
 import { describeDbError } from "./pgErrors";
 
 export type FlaggedKind = "post" | "comment" | "bio" | "text";
@@ -194,8 +194,8 @@ function sampleMessage(id: string) {
 export function queueMessageFlag(input: FlagInput & { receiverId: string }): void {
   const plain = normalizeForScan(input.text).plain;
   // Only a possible advance (romance, secrecy, meeting, another app, private
-  // photos) costs a look at the conversation.
-  if (plain && advanceTerm(plain)) {
+  // photos) or a possible request costs a look at the conversation.
+  if (plain && (advanceTerm(plain) || wantTerm(plain))) {
     const p = flagMinorContact(input, plain)
       .then((flagged) => { if (!flagged) routeMessageFlag(input); })
       .catch((error) => {
@@ -229,22 +229,27 @@ async function recentConversation(sender: string, peer: string, excludeId: strin
 }
 
 /**
- * Rule 2 of minorContactRules.ts: an advance right after the other person
- * said they are under 18. Files a csae flag in any conversation, with the
- * age message captured as evidence. Resolves false when the rule does not apply.
+ * The conversation rules of minorContactRules.ts: an advance right after the
+ * other person said they are under 18, or a request for abuse material split
+ * over two of the sender's messages. Files a csae flag in any conversation,
+ * with the age message or the earlier half captured as evidence. Resolves
+ * false when neither rule applies.
  */
 async function flagMinorContact(input: FlagInput & { receiverId: string }, plain: string): Promise<boolean> {
   const recent = (await recentConversation(input.userId, input.receiverId, input.itemId))
     .map((m) => ({ ...m, plain: normalizeForScan(m.content).plain }));
   const turns = recent.map((m) => ({ own: m.senderId === input.userId, plain: m.plain }));
-  if (!advanceAfterMinorAge(plain, turns)) return false;
+  const advance = advanceAfterMinorAge(plain, turns);
+  const request = !advance && abuseMaterialInContext(plain, turns);
+  if (!advance && !request) return false;
   const { receiverId: _receiver, ...flag } = input;
+  const evidence = advance
+    ? recent.filter((m) => m.senderId !== input.userId && saysUnder18(m.plain))
+    : recent.filter((m) => m.senderId === input.userId).slice(-2).filter((m) => namesAbuseMaterial(m.plain));
   queueContentFlag({
     ...flag,
     categories: ["csae"],
-    context: recent
-      .filter((m) => m.senderId !== input.userId && saysUnder18(m.plain))
-      .map((m) => ({ itemId: m.id, senderId: m.senderId, text: m.content, createdAt: m.createdAt ?? new Date() })),
+    context: evidence.map((m) => ({ itemId: m.id, senderId: m.senderId, text: m.content, createdAt: m.createdAt ?? new Date() })),
   });
   return true;
 }
