@@ -41,6 +41,8 @@ jest.mock('@react-navigation/native', () => ({
 const mockWs = {
   handlers: new Set<(m: unknown) => void>(),
   readHandlers: new Set<(readerId: string) => void>(),
+  typingHandlers: new Set<(senderId: string, active: boolean) => void>(),
+  sendTyping: jest.fn(),
 };
 jest.mock('@contexts/WebSocketContext', () => ({
   useWebSocket: () => ({
@@ -52,6 +54,11 @@ jest.mock('@contexts/WebSocketContext', () => ({
       mockWs.readHandlers.add(cb);
       return () => mockWs.readHandlers.delete(cb);
     },
+    onTyping: (cb: (senderId: string, active: boolean) => void) => {
+      mockWs.typingHandlers.add(cb);
+      return () => mockWs.typingHandlers.delete(cb);
+    },
+    sendTyping: (...args: unknown[]) => mockWs.sendTyping(...args),
   }),
 }));
 
@@ -95,17 +102,26 @@ jest.mock('@components/MessageBubble', () => {
 
 // Capture the composer's onSend so a test can send without simulating the native
 // text input (which pulls in the audio recorder).
-const mockInput: {onSend: (m: string) => void} = {onSend: () => {}};
+const mockInput: {onSend: (m: string) => void; onTyping: (t: boolean) => void} = {
+  onSend: () => {},
+  onTyping: () => {},
+};
 jest.mock('@components/MessageInput', () => ({
   MessageInput: (props: any) => {
     mockInput.onSend = props.onSend;
+    mockInput.onTyping = props.onTyping;
     return null;
   },
 }));
 
-jest.mock('@components/TypingIndicator', () => ({
-  TypingIndicator: () => null,
-}));
+jest.mock('@components/TypingIndicator', () => {
+  const React2 = require('react');
+  const {Text} = require('react-native');
+  return {
+    TypingIndicator: ({username}: {username?: string}) =>
+      React2.createElement(Text, {testID: 'typing'}, `${username} is typing`),
+  };
+});
 
 /** react-query settles on a macrotask; flush one tick. */
 const flush = async () => {
@@ -203,6 +219,8 @@ beforeEach(() => {
   mockDelete.mockReset();
   mockWs.handlers.clear();
   mockWs.readHandlers.clear();
+  mockWs.typingHandlers.clear();
+  mockWs.sendTyping.mockClear();
   // markAsRead posts to /read; default it (and any stray POST) to a no-op.
   mockPost.mockResolvedValue({});
 });
@@ -433,6 +451,60 @@ describe('read ticks', () => {
     await emitRead('someone-else');
 
     expect(readStates(tree)).toEqual(['mine-1:read', 'theirs:unread', 'mine-2:unread']);
+  });
+});
+
+// "… is typing" in the open chat: shown for the person in this chat only, and
+// sent while this person types.
+describe('typing indicator', () => {
+  const showing = (tree: renderer.ReactTestRenderer) =>
+    tree.root.findAll(n => n.props.testID === 'typing' && typeof n.type === 'string').length > 0;
+  const emitTyping = async (senderId: string, active: boolean) => {
+    await act(async () => {
+      mockWs.typingHandlers.forEach(h => h(senderId, active));
+    });
+    await flush();
+  };
+
+  it('appears when the person in this chat types and goes when they stop', async () => {
+    mockGet.mockResolvedValue([]);
+    const tree = await renderScreen();
+    expect(showing(tree)).toBe(false);
+
+    await emitTyping('bot-1', true);
+    expect(showing(tree)).toBe(true);
+
+    await emitTyping('bot-1', false);
+    expect(showing(tree)).toBe(false);
+  });
+
+  it('does not appear for someone typing in another chat', async () => {
+    mockGet.mockResolvedValue([]);
+    const tree = await renderScreen();
+
+    await emitTyping('someone-else', true);
+    expect(showing(tree)).toBe(false);
+  });
+
+  it('goes as soon as their message arrives', async () => {
+    mockGet.mockResolvedValue([]);
+    const tree = await renderScreen();
+    await emitTyping('bot-1', true);
+    expect(showing(tree)).toBe(true);
+
+    await emitWs({id: 'in-1', senderId: 'bot-1', receiverId: 'user-1', content: 'hi', createdAt: new Date().toISOString()});
+    expect(showing(tree)).toBe(false);
+  });
+
+  it('tells the other person when this person types and when they stop', async () => {
+    mockGet.mockResolvedValue([]);
+    await renderScreen();
+
+    await act(async () => mockInput.onTyping(true));
+    await act(async () => mockInput.onTyping(true));
+    await act(async () => mockInput.onTyping(false));
+
+    expect(mockWs.sendTyping.mock.calls).toEqual([['bot-1', true], ['bot-1', false]]);
   });
 });
 

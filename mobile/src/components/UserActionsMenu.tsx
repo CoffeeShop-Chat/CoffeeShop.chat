@@ -1,6 +1,7 @@
 import React from 'react';
-import {StyleSheet} from 'react-native';
+import {StyleSheet, useWindowDimensions} from 'react-native';
 import {Button, Dialog, Portal, useTheme} from 'react-native-paper';
+import {actionsDialogStyle, actionsFor} from './userActionsDialog';
 
 interface UserActionsMenuProps {
   visible: boolean;
@@ -26,10 +27,15 @@ export function UserActionsMenu({
   onIgnore,
 }: UserActionsMenuProps) {
   const theme = useTheme();
+  const {width} = useWindowDimensions();
+  const actions = actionsFor(username);
 
   return (
     <Portal>
-      <Dialog visible={visible} onDismiss={onDismiss} style={styles.dialog}>
+      <Dialog
+        visible={visible}
+        onDismiss={onDismiss}
+        style={actionsDialogStyle(width)}>
         <Dialog.Title>Actions for {username}</Dialog.Title>
         <Dialog.Content style={styles.content}>
           {/* Message */}
@@ -45,54 +51,62 @@ export function UserActionsMenu({
           </Button>
 
           {/* Challenge to a duel */}
-          <Button
-            mode="outlined"
-            icon="sword-cross"
-            onPress={() => {
-              onChallenge();
-              onDismiss();
-            }}
-            style={styles.button}>
-            Challenge to a duel
-          </Button>
+          {actions.includes('challenge') && (
+            <Button
+              mode="outlined"
+              icon="sword-cross"
+              onPress={() => {
+                onChallenge();
+                onDismiss();
+              }}
+              style={styles.button}>
+              Challenge to a duel
+            </Button>
+          )}
 
           {/* Rate */}
-          <Button
-            mode="outlined"
-            icon="star"
-            onPress={() => {
-              onRate();
-              onDismiss();
-            }}
-            style={styles.button}>
-            Rate User
-          </Button>
+          {actions.includes('rate') && (
+            <Button
+              mode="outlined"
+              icon="star"
+              onPress={() => {
+                onRate();
+                onDismiss();
+              }}
+              style={styles.button}>
+              Rate User
+            </Button>
+          )}
 
           {/* Report */}
-          <Button
-            mode="outlined"
-            icon="flag"
-            onPress={() => {
-              onReport();
-              onDismiss();
-            }}
-            style={styles.button}
-            textColor={theme.colors.error}>
-            Report User
-          </Button>
+          {actions.includes('report') && (
+            <Button
+              mode="outlined"
+              icon="flag"
+              onPress={() => {
+                onReport();
+                onDismiss();
+              }}
+              style={styles.button}
+              textColor={theme.colors.error}>
+              Report User
+            </Button>
+          )}
 
           {/* Ignore */}
-          <Button
-            mode="outlined"
-            icon="block-helper"
-            onPress={() => {
-              onIgnore();
-              onDismiss();
-            }}
-            style={styles.button}
-            textColor={theme.colors.error}>
-            Ignore User
-          </Button>
+          {actions.includes('ignore') && (
+            <Button
+              mode="outlined"
+              icon="block-helper"
+              onPress={() => {
+                onIgnore();
+                onDismiss();
+              }}
+              style={styles.button}
+              textColor={theme.colors.error}>
+              Ignore User
+            </Button>
+          )}
         </Dialog.Content>
         <Dialog.Actions>
           <Button onPress={onDismiss}>Cancel</Button>
@@ -103,10 +117,6 @@ export function UserActionsMenu({
 }
 
 const styles = StyleSheet.create({
-  dialog: {
-    maxWidth: 400,
-    alignSelf: 'center',
-  },
   content: {
     gap: 12,
   },

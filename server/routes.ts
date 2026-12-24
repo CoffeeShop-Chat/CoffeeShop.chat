@@ -704,6 +704,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return;
         }
 
+        // "… is typing": pass it on to the other person. It is a presence signal,
+        // so it goes only to someone the sender already has a conversation with
+        // and never across an ignore, and a refusal is silent.
+        if (message.type === 'typing') {
+          const receiverId = message.receiverId;
+          if (typeof receiverId !== 'string' || receiverId === authenticatedUser.id) return;
+          const receiverWs = wsConnections.get(receiverId);
+          if (!receiverWs || receiverWs.readyState !== WebSocket.OPEN) return;
+          if (!(await storage.hasConversation(authenticatedUser.id, receiverId))) return;
+          if ((await getHiddenUserIds(authenticatedUser.id)).has(receiverId)) return;
+          if (receiverWs.readyState === WebSocket.OPEN) {
+            receiverWs.send(JSON.stringify({
+              type: 'typing', senderId: authenticatedUser.id, active: message.active !== false,
+            }));
+          }
+          return;
+        }
+
         // The app says whether it is on screen, so a message that arrives while
         // it is not can also go out as a push. Anything but a yes or no is ignored.
         if (message.type === 'appState') {
