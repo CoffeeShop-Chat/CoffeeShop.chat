@@ -298,6 +298,7 @@ mobile/
                       #   serverCopy.ts — pure: choose-a-server messages, pushAllowed / attestationAllowed,
                       #     the "On this server" lines
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
+                      #   signupHold.ts / apiError.ts — refused-as-full helpers (refusalKind, countdown text) and the ApiError the client throws
                       #   joinPolicy.ts — pure joining-rule helpers: fail-closed parsing, rule-dependent copy,
                       #     joinRefusalAlert (no native imports, so screens can use it under Jest)
 ```

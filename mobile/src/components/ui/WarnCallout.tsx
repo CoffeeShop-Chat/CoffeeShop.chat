@@ -12,10 +12,17 @@ export function WarnCallout({
   children,
   icon = 'refresh',
   testID,
+  textColor,
 }: {
   children: React.ReactNode;
   icon?: string;
   testID?: string;
+  /**
+   * Body colour, default warnText. Pass onSurface for longer body copy on a
+   * Surface: warnText on the tinted Surface measures about 4.1:1, under the
+   * 4.5:1 small text needs. The icon always keeps warnText.
+   */
+  textColor?: string;
 }) {
   const theme = useAppTheme();
   return (
@@ -26,7 +33,7 @@ export function WarnCallout({
         {borderColor: theme.colors.warn, backgroundColor: `${theme.colors.warn}1A`},
       ]}>
       <Icon source={icon} size={18} color={theme.colors.warnText} />
-      <Text variant="bodySmall" style={[styles.text, {color: theme.colors.warnText}]}>
+      <Text variant="bodySmall" style={[styles.text, {color: textColor ?? theme.colors.warnText}]}>
         {children}
       </Text>
     </View>

@@ -109,3 +109,15 @@ it('tells anyone whether sign-up is full, and nothing else', async () => {
   gate.release('slow');
   expect((await request(app).get('/api/signup/status').expect(200)).body).toEqual({ full: false });
 });
+
+it('keeps answering the status poll well past the general API budget of one address', async () => {
+  const { app } = await createApp();
+  const statuses = new Set<number>();
+  // The general budget is 400 per 15 minutes per address; a few sign-up
+  // screens behind one carrier address pass that within minutes.
+  for (let batch = 0; batch < 9; batch++) {
+    const replies = await Promise.all(Array.from({ length: 50 }, () => request(app).get('/api/signup/status')));
+    replies.forEach((r) => statuses.add(r.status));
+  }
+  expect([...statuses]).toEqual([200]);
+});

@@ -584,7 +584,7 @@ Verify (joining rules — nearby):
    **Check again** offers the upgrade to Precise and then proceeds.
 6c. (iOS — needs [the locked CocoaPods setup](ios/IOS_SETUP_INSTRUCTIONS.md#step-3-install-cocoapods-dependencies), and your Firebase project's `GoogleService-Info.plist` at
    `ios/CoffeeShopMobile/GoogleService-Info.plist` (gitignored; the build fails without it). Run on the simulator on 2026-12-02 for inside / outside / refused with the
-   permission set by `xcrun simctl privacy booted grant|revoke location com.coffeeshopmobile`; the steps below,
+   permission set by `xcrun simctl privacy booted grant|revoke location chat.coffeeshop.app` (the bundle id was `com.coffeeshopmobile` at the time); the steps below,
    which need a tap on the system prompt, have **not** been run.) The first **Check my location**
    shows the system location prompt with the usage text from `Info.plist`. Turn **Precise** off in
    that prompt (or in Settings → CoffeeShopMobile → Location) → the app asks iOS for precise location

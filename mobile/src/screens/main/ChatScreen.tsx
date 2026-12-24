@@ -4,11 +4,11 @@ import {
   StyleSheet,
   FlatList,
   KeyboardAvoidingView,
-  Platform,
   Alert,
 } from 'react-native';
 import {Appbar, ActivityIndicator, Button, Text} from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
 import type {Message} from '../../types/schema';
@@ -504,7 +504,7 @@ export function ChatScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={KEYBOARD_BEHAVIOR}
       keyboardVerticalOffset={0}>
       {/* Header */}
       <Appbar.Header

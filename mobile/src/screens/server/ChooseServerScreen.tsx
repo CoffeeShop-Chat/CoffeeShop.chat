@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {View, StyleSheet, KeyboardAvoidingView, Platform, ScrollView} from 'react-native';
+import {View, StyleSheet, KeyboardAvoidingView, ScrollView} from 'react-native';
 import {Text, TextInput, Button, Surface, Divider, Icon} from 'react-native-paper';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import {useAppTheme} from '@/theme/cafeQuotidien';
@@ -17,6 +17,7 @@ import {
   SHARE_LINK_HINT,
   TOO_NEW_MESSAGE,
 } from '@utils/serverCopy';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 type ChooseServerParams = {ChooseServer: {address?: string; fromSettings?: boolean} | undefined};
 
@@ -113,7 +114,7 @@ export function ChooseServerScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Surface style={[styles.surface, {backgroundColor: theme.colors.surface}]} elevation={1}>
           <Eyebrow>other servers</Eyebrow>

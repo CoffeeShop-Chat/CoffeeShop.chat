@@ -1,3 +1,4 @@
+import {ApiError} from '../utils/apiError';
 import {notifySafetyReview, notifyAccountBan} from './safetyReview';
 import CookieManager from '@react-native-cookies/cookies';
 import * as Keychain from 'react-native-keychain';
@@ -245,8 +246,12 @@ class ApiClient {
 
         // Parse error message if JSON
         let errorMessage = text;
+        let errorCode: string | undefined;
         try {
           const parsed = JSON.parse(text);
+          if (typeof parsed.code === 'string') {
+            errorCode = parsed.code;
+          }
           if (response.status === 403 && parsed.code === 'ACCOUNT_BANNED') {
             notifyAccountBan(server);
           }
@@ -299,7 +304,13 @@ class ApiClient {
           throw new Error('Session expired. Please log in again.');
         }
 
-        throw new Error(`${response.status}: ${errorMessage}`);
+        const retryAfter = Number(response.headers?.get?.('Retry-After'));
+        throw new ApiError(
+          response.status,
+          errorMessage,
+          errorCode,
+          Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+        );
       }
 
       // Parse and return JSON response
@@ -319,8 +330,14 @@ class ApiClient {
       // Expected flows — a 401 is handled silently by UserContext (clears the
       // session and routes to welcome) and AbortError is our own timeout/unmount
       // cancel. console.error here only feeds dev LogBox noise.
+      // So is a sign-up refused because the server is full or the network
+      // address is at its limit: the Location screen shows that and retries.
+      const code = (err as {code?: string})?.code;
       const expected =
-        err?.name === 'AbortError' || (err?.message ?? '').includes('Session expired');
+        err?.name === 'AbortError' ||
+        (err?.message ?? '').includes('Session expired') ||
+        code === 'SIGNUP_BUSY' ||
+        code === 'SIGNUP_NETWORK_LIMIT';
       if (!expected) {
         console.error('API request failed:', error);
       }

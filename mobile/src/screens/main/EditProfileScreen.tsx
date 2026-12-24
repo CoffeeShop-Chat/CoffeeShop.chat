@@ -4,7 +4,6 @@ import {
   StyleSheet,
   ScrollView,
   KeyboardAvoidingView,
-  Platform,
   Alert,
 } from 'react-native';
 import {
@@ -28,6 +27,7 @@ import LocationSelector, {type LocationData} from '@components/LocationSelector'
 import AvatarSelector from '@components/AvatarSelector';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 /**
  * City mode sends only the selected place. The server supplies coordinates.
@@ -203,7 +203,7 @@ export function EditProfileScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       {/* Header */}
       <Appbar.Header>
         <Appbar.BackAction onPress={() => navigation.goBack()} />

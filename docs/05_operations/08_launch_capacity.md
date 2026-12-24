@@ -49,7 +49,7 @@ Someone who arrives while the service is full gets the waiting page. Someone who
 
 A visitor whose network address has used its hourly allowance (`SIGNUP_LIMIT_PER_HOUR`, common behind mobile carriers) sees "Your network is full for this hour" with a manual retry instead. If that screen is frequent during a launch, raise the allowance.
 
-The Android app does not have these screens yet and shows the server's message.
+The Android app shows the same three states on its sign-up screens from the version after 1.6 (`mobile/src/components/SignupHoldPanel.tsx`, `TablesFullNotice.tsx`); retries and the status check run only while the app is in the foreground. Installed versions up to 1.6 show the server's message in an alert.
 
 ## Automatic pauses
 
