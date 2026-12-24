@@ -57,6 +57,7 @@ export function MatchPercentage({
       {showLabel && (
         <Text
           variant="labelSmall"
+          numberOfLines={1}
           style={[styles.label, {fontSize: sizeStyles.text, color}]}>
           {percentage}% Match
         </Text>
@@ -74,14 +75,17 @@ const styles = StyleSheet.create({
   container: {
     gap: 4,
   },
+  // A minimum, not a fixed width: the label is set in the mono font and
+  // "25% Match" is wider than the old fixed 60, so it wrapped onto two lines.
+  // The box grows to the label and the bar stretches with it.
   containerSmall: {
-    width: 60,
+    minWidth: 60,
   },
   containerMedium: {
-    width: 80,
+    minWidth: 80,
   },
   containerLarge: {
-    width: 120,
+    minWidth: 120,
   },
   label: {
     fontWeight: '600',
