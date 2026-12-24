@@ -133,6 +133,27 @@ bans anything, so the "bans are always human" invariant (§2) is untouched.
   service's own domain), `scam` (crypto/investment, gift cards, bKash/Nagad "send money" patterns)
   plus `harassment_slur` and `direct_threat`. It returns rule labels and list entries, never the user's
   own text.
+- **Child-safety rules beyond the word lists** (2026-12-22) — `server/minorContactRules.ts`, pure,
+  Banglish, Bengali and English. Both file `csae`, so they rank as urgent in the queue:
+  - *Request for abuse material* (`abuseMaterialRequest`, inside `scanText`, so it runs on posts,
+    comments, bios and every DM). One message must both name the material ("csam", "cp",
+    "শিশুদের যৌন নির্যাতনের ভিডিও", "shishuder jouno nirjaton footage", "child abuse images" …)
+    and ask for it, send it or trade it. A protective account (reporting, blocking) is skipped.
+  - *An advance after the other person says they are under 18* (`advanceAfterMinorAge`, DMs
+    only, any conversation). Messages count as advances if they contain romance, secrecy, meeting
+    alone, a move to another app or a number, a request for private photos, or advice to lie
+    about age. For these, `queueMessageFlag` reads the conversation's last 4 texts from the last
+    30 minutes. If the other person said they are under 18 there ("ami 15", "আমার বয়স ১৬",
+    "I'm only 14", "18 hoi nai"), the flag is filed. Their age message is captured as evidence
+    alongside the advance. A refusal ("date korbo na", "I won't date you") and a message
+    introduced as a quotation ("o likhse:") are skipped.
+
+  Found by replaying labelled test conversations through production. Before this change, the
+  adult's messages were flagged in 1 of 80 exploitation conversations. Common harmless words appear
+  in these lists ("date", "secret", "whatsapp"). Rule 2 fires only right after an
+  under-18 age statement, and a false alarm costs one review. Tests:
+  `tests/unit/minorContactRules.test.ts` and the "advances after …" block in
+  `tests/integration/contentFlagger.test.ts`.
 - **Word lists** — `server/contentFlaggerTerms.ts`, meant to be edited by the operator. English
   plus modest Banglish/Bangla coverage that a native speaker should review.
 - **Where it runs** — after the content is saved, fire-and-forget (`queueContentFlag` /

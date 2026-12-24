@@ -28,6 +28,7 @@ import { userCredentials, users, ruleUsesCode } from "@shared/schema";
 import { hashWebSocketIp, hashIpAddress as hashIpShared } from "./ipPseudonymization";
 import { TriviaGameEngine } from "./triviaGameEngine";
 import { isLateAnswerToExpiredRound, expiredRoundReply } from "./triviaBotSession";
+import { setAppActive, wantsPush } from "./pushPresence";
 import { runtimeOrigins } from "./app";
 import {
   insertUserSchema,
@@ -146,6 +147,11 @@ export function sendToUser(userId: string, payload: unknown): boolean {
 export function isUserOnline(userId: string): boolean {
   const ws = wsConnections.get(userId);
   return !!ws && ws.readyState === WebSocket.OPEN;
+}
+
+/** Should a new message for this user also go out as a push? See pushPresence.ts. */
+export function receiverWantsPush(userId: string): boolean {
+  return wantsPush(wsConnections.get(userId), WebSocket.OPEN);
 }
 
 /** Force-close a user's live WebSocket (used on ban — spec §4.2). */
@@ -686,6 +692,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return;
         }
 
+        // The app says whether it is on screen, so a message that arrives while
+        // it is not can also go out as a push. Anything but a yes or no is ignored.
+        if (message.type === 'appState') {
+          if (typeof message.active === 'boolean') setAppActive(ws, message.active);
+          return;
+        }
+
         if (message.type && String(message.type).startsWith("duel")) {
           // Rate-limited once at the top of the handler (audit B2).
           const handled = await handleDuelWsMessage(
@@ -885,8 +898,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (process.env.NODE_ENV === 'development') {
               console.log(`Message sent to receiver ${receiverId}`);
             }
-          } else {
-            // Receiver is offline - send push notification
+          }
+          if (receiverWantsPush(receiverId)) {
+            // No open connection, or the app is not on screen: push as well.
             try {
               const { sendMessageNotification } = await import('./notificationService');
               const notificationContent = isAudioMessage ? '🎤 Voice message' : messageData.content;
@@ -3695,8 +3709,9 @@ I'm always learning! Your feedback helps me improve.`;
             sender: sanitizeUserData(user)
           }
         }));
-      } else {
-        // Receiver is offline - send push notification
+      }
+      if (receiverWantsPush(receiverId)) {
+        // No open connection, or the app is not on screen: push as well.
         try {
           const { sendMessageNotification } = await import('./notificationService');
           await sendMessageNotification(

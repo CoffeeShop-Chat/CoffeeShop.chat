@@ -185,7 +185,7 @@ Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 like
 | `POST` | `/api/conversations` | Verify a conversation can be started (checks ignore status). |
 | `DELETE` | `/api/conversations/:userId` | Delete all messages in a conversation. CSRF required. |
 | `GET` | `/api/messages/:userId` | Get conversation history with a user, oldest first; marks messages as read. Returns at most the **latest 500** messages (`CONVERSATION_HISTORY_LIMIT`, `server/storage.ts`): neither client pages, so the cap keeps a very long chat from becoming one huge read. Older messages stay stored and count toward the conversation, but are not returned. |
-| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery and FCM push if receiver is offline. For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). |
+| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery, and an FCM push when the receiver has no open connection or their app is not on screen (see `appState` below). For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). |
 | `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. |
 | `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. |
 | `GET` | `/api/messages/unread/count` | Get total unread message count: `{ count: number }` (a number since 2026-12-16; it used to arrive as text, e.g. `"2"`). |
@@ -527,7 +527,8 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 | `type` | Payload | Description |
 |--------|---------|-------------|
 | `ping` | `{ timestamp }` | Heartbeat ping |
-| `sendMessage` | `{ receiverId: string, content: string }` | Send a chat message (max 5 000 chars). Rate-limited. Delivers to receiver if online; triggers FCM push if offline. Also handles TriviaBot and SupportBot commands. |
+| `appState` | `{ active: boolean }` | The app says whether it is on screen. While a connection has said `active: false`, a new message for its owner is sent over the connection **and** as an FCM push; `active: true` stops the extra push. A connection that never sends it counts as on screen (older apps, the web), and every new connection starts that way. A frame whose `active` is not a boolean is ignored. No reply. `server/pushPresence.ts`. |
+| `sendMessage` | `{ receiverId: string, content: string }` | Send a chat message (max 5 000 chars). Rate-limited. Delivers to receiver if online; also triggers an FCM push if the receiver is offline or their app is not on screen. Also handles TriviaBot and SupportBot commands. |
 | `duelGetQuestion` | `{ duelId: string }` | Request the caller's next unanswered duel question (mirrors `GET /api/duels/:id/next`). **Participant-only** — a non-participant gets `{ type: "error", message: "Not your duel" }` (parity with the REST 403). |
 | `duelAnswer` | `{ duelId: string, questionId: string, selectedAnswer: string }` | Submit a duel answer over WebSocket (mirrors `POST /api/duels/:id/answer`). **Participant-only** (same error as above). Both duel WS messages are throttled by the per-user WebSocket rate limiter (30/min), matching the REST `duelLimiter`. |
 | `voiceNoteOffer` | `{ toUserId, offerId, durationSec, sdp }` | Initiate a P2P voice-note call. The server relays the SDP offer to the recipient if they are online; replies `voiceNoteUnavailable` otherwise. **No audio ever passes through the server.** **Phase 1 note:** voice is disabled server-side (see below). |
@@ -575,7 +576,7 @@ When the server receives a `sendMessage` event:
 5. Sanitises and persists the message via `storage.createMessage`.
 6. Looks up the receiver in the in-memory `wsConnections` map:
    - **Online**: sends `{ type: "newMessage", message }` directly.
-   - **Offline**: calls `sendMessageNotification` (FCM push notification).
+   - **Offline, or online with the app off screen** (`receiverWantsPush`, fed by the `appState` frame): calls `sendMessageNotification` (FCM push notification). A phone keeps its connection for a while after the app leaves the screen, so "no connection" alone left a backgrounded app with no notification.
 7. Sends `{ type: "messageSent", message }` back to the sender.
 
 ### When the socket is down (web)

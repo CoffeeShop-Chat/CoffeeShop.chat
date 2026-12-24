@@ -11,6 +11,7 @@
  * text (numbers, addresses, links) — so it is safe to store and show.
  */
 import { protectiveAccount } from "./ageAssessment";
+import { abuseMaterialRequest } from "./minorContactRules";
 import { askedToStop, directedInsult, directedText, directThreat } from "./directedLanguage";
 import {
   CSAE_INDICATOR_TERMS, MINOR_TERMS, SEXUAL_TERMS, SOLICITATION_PHRASES,
@@ -148,6 +149,8 @@ export function scanText(text: string): ScanResult | null {
   if (minorMarkers.length > 0 && sexual.length > 0) {
     add("csae", [...minorMarkers, ...sexual]);
   }
+  // Asking for, sending or trading child abuse material (minorContactRules.ts).
+  if (!protective && abuseMaterialRequest(plain)) add("csae", ["abuse_material_request"]);
 
   if (!protective) add("sexual_solicitation", matchSolicitation(words));
 

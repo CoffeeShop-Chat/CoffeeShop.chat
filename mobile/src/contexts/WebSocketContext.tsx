@@ -11,7 +11,10 @@ import {AppState} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
 import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
-import {shouldReconnectOnForeground} from '@utils/websocketReconnect';
+import {
+  appIsOnScreen,
+  shouldReconnectOnForeground,
+} from '@utils/websocketReconnect';
 import {getActiveServer} from '@services/serverStore';
 import {notifySafetyReview, notifyAccountBan} from '@services/safetyReview';
 import {webSocketUrl} from '@utils/serverAddress';
@@ -77,6 +80,22 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   // Live mirror of `connectionStatus` for reading inside the AppState
   // listener, whose closure would otherwise capture a stale state value.
   const connectionStatusRef = useRef(connectionStatus);
+  // Telling the server whether the app is on screen, so a message that arrives
+  // while it is not also goes out as a push (server/pushPresence.ts). The
+  // server listens only after it has let a connection in, and assumes "on
+  // screen" for a connection that has said nothing — hence the two refs: the
+  // connection that was let in, and what that connection was last told.
+  const appStateRef = useRef(AppState.currentState);
+  const admittedSocketRef = useRef<WebSocket | null>(null);
+  const reportedOnScreenRef = useRef(true);
+  const reportAppState = useCallback(() => {
+    const ws = admittedSocketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const active = appIsOnScreen(appStateRef.current);
+    if (active === reportedOnScreenRef.current) return;
+    reportedOnScreenRef.current = active;
+    ws.send(JSON.stringify({type: 'appState', active}));
+  }, []);
 
   // Always change status through this so the ref is updated SYNCHRONOUSLY with
   // the state. A passive mirror effect lagged a task boundary, so a foreground
@@ -248,6 +267,10 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               // an established connection that later drops and reconnects starts
               // its next backoff fresh from ~1s.
               reconnectAttempts.current = 0;
+              // A fresh connection: the server takes it as on screen.
+              admittedSocketRef.current = ws;
+              reportedOnScreenRef.current = true;
+              reportAppState();
             } else if (data.type === 'newMessage') {
               console.log('WebSocket received newMessage');
               // Notify all message handlers
@@ -377,6 +400,8 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     // connected or the session is known-invalid (that path logs out).
     const appStateSub = AppState.addEventListener('change', nextState => {
       if (isCleaningUp) return;
+      appStateRef.current = nextState;
+      reportAppState();
       if (
         shouldReconnectOnForeground({
           appState: nextState,
