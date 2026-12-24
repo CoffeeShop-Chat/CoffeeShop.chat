@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fetchSourceLink, sourceLinkFrom } from '../../client/src/lib/sourceLink';
@@ -63,7 +65,7 @@ describe('SourceCodeLink', () => {
   };
   afterEach(async () => { await act(async () => root?.unmount()); });
 
-  it('links to the source in a new tab and names the licence', async () => {
+  it('links to the source in a new tab', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       new Response(JSON.stringify({ links: { source: 'https://github.com/CoffeeShop-Chat/CoffeeShop.chat' } }))));
     await mount();
@@ -72,7 +74,8 @@ describe('SourceCodeLink', () => {
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toContain('noopener');
     expect(link.textContent).toContain('Source code');
-    expect(container.textContent).toContain('AGPL-3.0');
+    // The licence is named once, in the footer's own line (below), not here too.
+    expect(container.textContent).toBe('Source code');
   });
 
   it('shows nothing when the server gives no link', async () => {
@@ -80,5 +83,19 @@ describe('SourceCodeLink', () => {
     await mount();
     expect(container.querySelector('a')).toBeNull();
     expect(container.textContent).toBe('');
+  });
+});
+
+// The code is AGPL-3.0, so the footer must not say "all rights reserved". What
+// IS reserved is the name and logo, which the licence does not cover.
+describe('the footer licence line', () => {
+  const page = readFileSync(resolve(__dirname, '../../client/src/components/marketing/MktPage.tsx'), 'utf8');
+
+  it('names the licence and what stays reserved', () => {
+    expect(page).toContain('© 2026 CoffeeShop.chat and contributors · Code under AGPL-3.0 · Name and logo reserved');
+  });
+
+  it('does not claim all rights', () => {
+    expect(page.toLowerCase()).not.toContain('all rights reserved');
   });
 });
