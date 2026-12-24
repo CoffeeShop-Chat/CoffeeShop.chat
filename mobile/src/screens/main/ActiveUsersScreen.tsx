@@ -375,8 +375,7 @@ export function ActiveUsersScreen() {
       {selectedUser && (
         <UserActionsMenu
           visible={actionsMenuVisible}
-          username={selectedUser.username}
-          userId={selectedUser.id}
+          user={selectedUser}
           onDismiss={() => setActionsMenuVisible(false)}
           onMessage={handleMessage}
           onChallenge={handleChallenge}

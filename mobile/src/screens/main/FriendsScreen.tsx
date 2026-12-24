@@ -1,20 +1,13 @@
 import React, {useState} from 'react';
 import {View, StyleSheet, FlatList, RefreshControl} from 'react-native';
-import {
-  Appbar,
-  Text,
-  Card,
-  Avatar,
-  Chip,
-  Button,
-  ActivityIndicator,
-} from 'react-native-paper';
+import {Appbar, Text, Card, Chip, Button, ActivityIndicator} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigation} from '@react-navigation/native';
 import {friendsApi, type FriendUser} from '@services/friendsApi';
 import {BadgeChip} from '@components/BadgeChip';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {chatInChatsTab} from '@navigation/chatRoute';
+import AvatarTile from '@components/AvatarTile';
 
 const FRIENDS_CAP = 500;
 
@@ -61,7 +54,7 @@ function FriendRowBase({
       <Card.Content style={styles.content}>
         <View style={styles.header}>
           <View style={[styles.avatarFrame, {borderColor: theme.colors.outline}]}>
-            <Avatar.Image size={56} style={styles.avatarImage} source={{uri: user.avatarUrl || ''}} />
+            <AvatarTile name={user.username} avatarUrl={user.avatarUrl} size={56} radius={16} isBot={false} />
           </View>
           <View style={styles.userInfo}>
             <View style={styles.nameRow}>
@@ -355,9 +348,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  avatarImage: {
-    borderRadius: 16,
   },
   userInfo: {
     flex: 1,
