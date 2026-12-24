@@ -1,6 +1,6 @@
 import React from 'react';
 import {View, StyleSheet} from 'react-native';
-import {Text, Surface} from 'react-native-paper';
+import {Text} from 'react-native-paper';
 import type {Message} from '../types/schema';
 import {AudioPlayer} from './AudioPlayer';
 import {useAppTheme} from '@/theme/cafeQuotidien';
@@ -55,7 +55,11 @@ export function MessageBubble({
         styles.container,
         isOwnMessage ? styles.ownMessageContainer : styles.otherMessageContainer,
       ]}>
-      <Surface
+      {/* A plain View, not a Paper Surface: on iOS a Surface is two nested
+          views that both carry the background, and the 78% width limit reached
+          only the inner one, so the outer one showed to the right of a received
+          bubble like a shadow. */}
+      <View
         style={[
           styles.bubble,
           isOwnMessage
@@ -65,8 +69,7 @@ export function MessageBubble({
                 backgroundColor: theme.colors.surface,
                 borderColor: theme.colors.outline,
               },
-        ]}
-        elevation={0}>
+        ]}>
         {/* Message Content - Audio or Text */}
         {isAudioMessage ? (
           <AudioPlayer
@@ -112,7 +115,7 @@ export function MessageBubble({
             )}
           </View>
         )}
-      </Surface>
+      </View>
     </View>
   );
 }

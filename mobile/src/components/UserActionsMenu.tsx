@@ -1,6 +1,7 @@
 import React from 'react';
-import {StyleSheet} from 'react-native';
+import {StyleSheet, useWindowDimensions} from 'react-native';
 import {Button, Dialog, Portal, useTheme} from 'react-native-paper';
+import {actionsDialogStyle} from './userActionsDialog';
 
 interface UserActionsMenuProps {
   visible: boolean;
@@ -26,10 +27,14 @@ export function UserActionsMenu({
   onIgnore,
 }: UserActionsMenuProps) {
   const theme = useTheme();
+  const {width} = useWindowDimensions();
 
   return (
     <Portal>
-      <Dialog visible={visible} onDismiss={onDismiss} style={styles.dialog}>
+      <Dialog
+        visible={visible}
+        onDismiss={onDismiss}
+        style={actionsDialogStyle(width)}>
         <Dialog.Title>Actions for {username}</Dialog.Title>
         <Dialog.Content style={styles.content}>
           {/* Message */}
@@ -103,10 +108,6 @@ export function UserActionsMenu({
 }
 
 const styles = StyleSheet.create({
-  dialog: {
-    maxWidth: 400,
-    alignSelf: 'center',
-  },
   content: {
     gap: 12,
   },
