@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {View, StyleSheet, KeyboardAvoidingView, Platform} from 'react-native';
 import {TextInput, IconButton} from 'react-native-paper';
 import {VoiceRecorder} from './VoiceRecorder';
@@ -12,6 +12,8 @@ interface MessageInputProps {
   onTyping?: (isTyping: boolean) => void;
   disabled?: boolean;
   placeholder?: string;
+  /** When this changes to a new value, the text box takes the keyboard (a reply was started). */
+  focusKey?: string | null;
 }
 
 export function MessageInput({
@@ -20,8 +22,13 @@ export function MessageInput({
   onTyping,
   disabled = false,
   placeholder = 'Type a message...',
+  focusKey = null,
 }: MessageInputProps) {
   const theme = useAppTheme();
+  const inputRef = useRef<{focus: () => void} | null>(null);
+  useEffect(() => {
+    if (focusKey) inputRef.current?.focus();
+  }, [focusKey]);
   const [message, setMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
 
@@ -143,6 +150,7 @@ export function MessageInput({
           />
         )}
         <TextInput
+          ref={inputRef as any}
           value={message}
           onChangeText={handleChangeText}
           placeholder={placeholder}

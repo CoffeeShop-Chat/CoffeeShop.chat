@@ -40,6 +40,8 @@ See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 
 Direct messages are delivered over a persistent WebSocket connection at path `/ws`, established in `server/routes.ts` using the `ws@8` library. When a message is sent, it is written to the `messages` table first (sender/receiver UUIDs, content, `isRead`, `createdAt`) and then fanned out to the recipient's live socket if they are connected. The web client stores the connection in a TanStack Query cache and updates unread counts reactively. Conversations are organized in the `ChatTab` component (`client/src/components/chat/ChatTab.tsx`).
 
+**Replying to one message (2026-12-25).** In a chat with a person, a message can answer one particular earlier message: swipe a bubble to the right or press and hold it in the app, or use the reply button beside it on the website. The reply shows one line of the original at its top, and a tap on that quote goes to the original. The quote is built by the server from the stored message, so nobody can attribute words to someone who did not write them. Not offered in bot chats or paused conversations.
+
 See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 
 ---

@@ -9,6 +9,7 @@ import { assessAge, requiresHold } from "./ageAssessment";
 import { normalizeForScan } from "./contentFlagger";
 import type { FlaggedKind } from "./contentFlagReports";
 import { dmRefusal, getDmPrivacy, setDmPrivacy, recipientMessages, dismissPrompt } from "./chatSafety";
+import { resolveReplyTarget, withReplyPreviews } from "./messageReplies";
 import { requestAlertCheck } from "./moderationAlerts";
 import { unlessPaused } from "./incident";
 import { sessionCache } from "./sessionCache";
@@ -891,11 +892,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
             messageType?: string;
             audioData?: string;
             audioDuration?: number;
+            replyToId?: string | null;
           } = {
             senderId: user.id,
             receiverId,
             content: isAudioMessage ? '[Voice Message]' : sanitizeText(content, 5000),
             messageType: isAudioMessage ? 'audio' : 'text',
+            // Kept only when it names a message between these two people.
+            replyToId: await resolveReplyTarget(user.id, receiverId, message.replyToId),
           };
 
           // Add audio data for voice messages
@@ -905,6 +909,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           const newMessage = await storage.createMessage(messageData);
+          const [quotedMessage] = await withReplyPreviews([newMessage]);
           if (!isAudioMessage) {
             queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
           }
@@ -920,7 +925,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             receiverWs.send(JSON.stringify({
               type: 'newMessage',
               message: {
-                ...(await recipientMessages([newMessage], receiverId, user.id))[0],
+                ...(await recipientMessages([quotedMessage], receiverId, user.id))[0],
                 // A long-lived socket may predate a change to the sender’s privacy settings.
                 sender: {...sanitizeUserData(user), lastActive: null}
               }
@@ -949,7 +954,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Confirm to sender
           ws.send(JSON.stringify({
             type: 'messageSent',
-            message: newMessage
+            message: quotedMessage
           }));
         }
       } catch (error) {
@@ -3620,7 +3625,7 @@ I'm always learning! Your feedback helps me improve.`;
       // Mark messages as read
       if (await storage.markMessagesAsRead(userId, currentUser.id) > 0) notifyRead(userId, currentUser.id);
       
-      res.set('Cache-Control', 'no-store').json(await recipientMessages(messages, currentUser.id, userId));
+      res.set('Cache-Control', 'no-store').json(await recipientMessages(await withReplyPreviews(messages), currentUser.id, userId));
     } catch (error) {
       console.error('Get conversation error:', error);
       res.status(500).json({ message: 'Failed to get conversation' });
@@ -3630,7 +3635,7 @@ I'm always learning! Your feedback helps me improve.`;
   // Send a message (REST API for mobile app - mirrors WebSocket sendMessage functionality)
   app.post('/api/messages', authenticateSession, csrfProtection, messageLimiter, async (req, res) => {
     try {
-      const { receiverId, content } = req.body;
+      const { receiverId, content, replyToId } = req.body;
       const user = (req as any).user;
 
       // Explicit authorization validation
@@ -3725,8 +3730,11 @@ I'm always learning! Your feedback helps me improve.`;
       const newMessage = await storage.createMessage({
         senderId: user.id,
         receiverId,
-        content: sanitizedContent
+        content: sanitizedContent,
+        // Kept only when it names a message between these two people.
+        replyToId: await resolveReplyTarget(user.id, receiverId, replyToId),
       });
+      const [quotedMessage] = await withReplyPreviews([newMessage]);
       queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
 
       // Send to receiver via WebSocket if online
@@ -3735,7 +3743,7 @@ I'm always learning! Your feedback helps me improve.`;
         receiverWs.send(JSON.stringify({
           type: 'newMessage',
           message: {
-            ...(await recipientMessages([newMessage], receiverId, user.id))[0],
+            ...(await recipientMessages([quotedMessage], receiverId, user.id))[0],
             sender: sanitizeUserData(user)
           }
         }));
@@ -3757,7 +3765,7 @@ I'm always learning! Your feedback helps me improve.`;
       }
 
       // Return the created message
-      res.json(newMessage);
+      res.json(quotedMessage);
     } catch (error) {
       console.error('Send message error:', error);
       res.status(500).json({ message: 'Failed to send message' });

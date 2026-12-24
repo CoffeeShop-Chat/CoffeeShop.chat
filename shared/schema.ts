@@ -5,6 +5,7 @@ import {
 } from './constants';
 import type { Country, City } from './constants';
 import { check, serial, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -159,9 +160,14 @@ export const messages = pgTable("messages", {
   messageType: varchar("message_type", { length: 10 }).default("text").notNull(), // 'text' | 'audio'
   audioData: text("audio_data"), // Base64 encoded audio for voice messages
   audioDuration: integer("audio_duration"), // Duration in seconds for voice messages
+  // The message this one answers (same conversation; checked by the server on
+  // send). If that message is erased the reply stays and simply loses its quote.
+  replyToId: uuid("reply_to_id").references((): AnyPgColumn => messages.id, { onDelete: "set null" }),
   isRead: boolean("is_read").default(false),
   createdAt: timestamp("created_at").defaultNow(),
 }, (table) => [
+  // ON DELETE SET NULL looks up the replies to every deleted message.
+  index("messages_reply_to_idx").on(table.replyToId),
   index("messages_sender_receiver_idx").on(table.senderId, table.receiverId),
   index("messages_receiver_read_idx").on(table.receiverId, table.isRead),
   index("messages_created_at_idx").on(table.createdAt),
@@ -1513,6 +1519,14 @@ export type PostLike = typeof postLikes.$inferSelect;
 export type PostComment = typeof postComments.$inferSelect;
 export type InsertPostComment = z.infer<typeof insertPostCommentSchema>;
 export type Message = typeof messages.$inferSelect;
+/** What a reply shows of the message it answers. Built by the server from the stored original. */
+export type MessageReplyPreview = {
+  id: string;
+  senderId: string;
+  /** One line of the original, cut short; empty for a voice message. */
+  preview: string;
+  kind: 'text' | 'voice';
+};
 export type InsertMessage = z.infer<typeof insertMessageSchema>;
 export type AnonymousSession = typeof anonymousSessions.$inferSelect;
 export type InsertAnonymousSession = z.infer<typeof insertAnonymousSessionSchema>;

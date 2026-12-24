@@ -508,3 +508,106 @@ describe('typing indicator', () => {
   });
 });
 
+
+// Replying to one particular message (design: the "Reply to a message" canvas,
+// 2026-12-25). The screen sends only the id of the message being answered; the
+// quote in a bubble is whatever the server built from the stored original.
+describe('replying to a message', () => {
+  const their = {
+    id: 'm1', senderId: 'bot-1', receiverId: 'user-1', content: 'Doors at 7.',
+    messageType: 'text', createdAt: new Date(Date.now() - 60000).toISOString(),
+  };
+
+  const bubbleProps = (tree: renderer.ReactTestRenderer) =>
+    tree.root
+      .findAll(n => typeof n.type !== 'string' && !!n.props.message && 'isOwnMessage' in n.props)
+      .map(n => n.props);
+  const byTestId = (tree: renderer.ReactTestRenderer, testID: string) =>
+    tree.root.findAll(n => n.props.testID === testID && typeof n.type === 'string');
+  const textOf = (node: renderer.ReactTestInstance): string =>
+    node.children.map(c => (typeof c === 'string' ? c : textOf(c))).join('');
+  const sends = () => mockPost.mock.calls.filter(([url]) => url === '/api/messages');
+
+  beforeEach(() => {
+    mockChatName = 'WildLion10';
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: false} : [their]));
+  });
+
+  it('shows whom is being answered, sends that message id, and clears the bar', async () => {
+    const tree = await renderScreen();
+    await flushUntil(() => bubbleProps(tree).length === 1);
+    expect(byTestId(tree, 'reply-bar')).toHaveLength(0);
+
+    await act(async () => bubbleProps(tree)[0].onReply());
+    const bar = byTestId(tree, 'reply-bar');
+    expect(bar).toHaveLength(1);
+    expect(textOf(bar[0])).toContain('Replying to WildLion10');
+    expect(textOf(bar[0])).toContain('Doors at 7.');
+
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) =>
+      url === '/api/messages' ? send.promise : Promise.resolve({}));
+    await act(async () => mockInput.onSend("I'll be there"));
+
+    expect(sends()).toEqual([
+      ['/api/messages', {receiverId: 'bot-1', content: "I'll be there", replyToId: 'm1'}],
+    ]);
+    expect(byTestId(tree, 'reply-bar')).toHaveLength(0);
+    // The message shows its quote at once, before the server answers.
+    expect(bubbleProps(tree)[1].quote).toMatchObject({name: 'WildLion10', text: 'Doors at 7.', voice: false});
+  });
+
+  it('sends an ordinary message after the reply is cancelled', async () => {
+    const tree = await renderScreen();
+    await flushUntil(() => bubbleProps(tree).length === 1);
+    await act(async () => bubbleProps(tree)[0].onReply());
+    await act(async () => tree.root.findAll(n => n.props.testID === 'reply-cancel' && typeof n.props.onPress === 'function')[0].props.onPress());
+    expect(byTestId(tree, 'reply-bar')).toHaveLength(0);
+
+    mockPost.mockImplementation((url: string) => Promise.resolve(url === '/api/messages'
+      ? {id: 'm9', senderId: 'user-1', receiverId: 'bot-1', content: 'hello', createdAt: new Date().toISOString()}
+      : {}));
+    await act(async () => mockInput.onSend('hello'));
+    expect(sends()).toEqual([['/api/messages', {receiverId: 'bot-1', content: 'hello'}]]);
+  });
+
+  it('shows the quote the server sent and rings the original when the quote is tapped', async () => {
+    const reply = {
+      id: 'm2', senderId: 'user-1', receiverId: 'bot-1', content: 'On my way', messageType: 'text',
+      createdAt: new Date().toISOString(), replyToId: 'm1',
+      replyTo: {id: 'm1', senderId: 'bot-1', preview: 'Doors at 7.', kind: 'text'},
+    };
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: false} : [their, reply]));
+    const tree = await renderScreen();
+    await flushUntil(() => bubbleProps(tree).length === 2);
+
+    const [original, answer] = bubbleProps(tree);
+    expect(original.quote).toBeNull();
+    expect(answer.quote).toEqual({
+      name: 'WildLion10', text: 'Doors at 7.', voice: false,
+      label: 'Go to the message from WildLion10: Doors at 7.',
+    });
+    expect(original.highlighted).toBe(false);
+
+    await act(async () => answer.onPressQuote());
+    expect(bubbleProps(tree)[0].highlighted).toBe(true);
+    expect(bubbleProps(tree)[1].highlighted).toBe(false);
+  });
+
+  it('is not offered in a chat with a bot', async () => {
+    mockChatName = 'SupportBot';
+    const tree = await renderScreen();
+    await flushUntil(() => bubbleProps(tree).length === 1);
+    expect(bubbleProps(tree)[0].onReply).toBeUndefined();
+  });
+
+  it('is not offered while the conversation is paused', async () => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: true} : [their]));
+    const tree = await renderScreen();
+    await flushUntil(() => bubbleProps(tree).length === 1 && bubbleProps(tree)[0].onReply === undefined);
+    expect(bubbleProps(tree)[0].onReply).toBeUndefined();
+  });
+});

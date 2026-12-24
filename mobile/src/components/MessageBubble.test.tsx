@@ -65,3 +65,65 @@ describe('MessageBubble', () => {
     expect(painted[0]).toMatchObject({maxWidth: '78%'});
   });
 });
+
+// A reply shows what it answers at the top of the bubble (design: the "Reply
+// to a message" canvas, 2026-12-25).
+describe('MessageBubble with a quote', () => {
+  const quote = {
+    name: 'WildLion10',
+    text: 'Doors at 7.',
+    voice: false,
+    label: 'Go to the message from WildLion10: Doors at 7.',
+  };
+  const mount = (props: Record<string, unknown>) => {
+    act(() => {
+      tree = renderer.create(
+        <PaperProvider theme={cafeLightTheme}>
+          <MessageBubble message={message()} isOwnMessage={false} {...props} />
+        </PaperProvider>,
+      );
+    });
+    return tree!.root;
+  };
+  const hosts = (root: renderer.ReactTestInstance, testID: string) =>
+    root.findAll(node => node.props.testID === testID && typeof node.type === 'string');
+  const words = (node: renderer.ReactTestInstance): string =>
+    node.children.map(child => (typeof child === 'string' ? child : words(child))).join('|');
+
+  it('shows nothing extra for an ordinary message', () => {
+    const root = mount({});
+    expect(hosts(root, 'message-quote')).toHaveLength(0);
+    expect(hosts(root, 'message-ring')).toHaveLength(0);
+  });
+
+  it('names the author and the line, and a tap goes to the original', () => {
+    const onPressQuote = jest.fn();
+    const root = mount({quote, onPressQuote});
+    const block = root.findAll(
+      node => node.props.testID === 'message-quote' && typeof node.props.onPress === 'function',
+    )[0];
+    expect(block.props.accessibilityLabel).toBe(quote.label);
+    expect(words(hosts(root, 'message-quote')[0])).toContain('WildLion10');
+    expect(words(hosts(root, 'message-quote')[0])).toContain('Doors at 7.');
+    act(() => block.props.onPress());
+    expect(onPressQuote).toHaveBeenCalledTimes(1);
+  });
+
+  it('rings the bubble while it is the original someone asked to see', () => {
+    expect(hosts(mount({highlighted: true}), 'message-ring')).toHaveLength(1);
+  });
+
+  it('offers Reply to a screen reader on the message text', () => {
+    const onReply = jest.fn();
+    const root = mount({onReply});
+    const text = root.findAll(node => typeof node.props.onAccessibilityAction === 'function')[0];
+    expect(text.props.accessibilityActions).toEqual([{name: 'reply', label: 'Reply'}]);
+    act(() => text.props.onAccessibilityAction({nativeEvent: {actionName: 'reply'}}));
+    expect(onReply).toHaveBeenCalledTimes(1);
+    // An ordinary bubble (bot chat, paused chat) offers no such action.
+    act(() => tree?.unmount());
+    expect(
+      mount({}).findAll(node => typeof node.props.onAccessibilityAction === 'function'),
+    ).toHaveLength(0);
+  });
+});
