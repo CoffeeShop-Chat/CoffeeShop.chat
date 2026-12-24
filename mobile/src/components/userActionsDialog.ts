@@ -35,3 +35,12 @@ export function actionsFor(username: string): UserAction[] {
   return isBot(username) ? ['message'] : EVERY_ACTION;
 }
 
+/**
+ * True when a message is the only thing on offer (the two bots). A dialog with
+ * one choice is a wasted tap, so the caller opens the chat straight away.
+ */
+export function opensChatDirectly(username: string): boolean {
+  const actions = actionsFor(username);
+  return actions.length === 1 && actions[0] === 'message';
+}
+

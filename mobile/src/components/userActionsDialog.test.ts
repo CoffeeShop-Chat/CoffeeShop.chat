@@ -1,4 +1,8 @@
-import {actionsDialogStyle, actionsFor} from './userActionsDialog';
+import {
+  actionsDialogStyle,
+  actionsFor,
+  opensChatDirectly,
+} from './userActionsDialog';
 
 // The dialog used to size itself to its content (`alignSelf: 'center'` with a
 // `maxWidth`). On a phone that came out narrow and far too tall, with Cancel
@@ -41,6 +45,36 @@ describe('actionsFor', () => {
   it('treats a look-alike name as a person', () => {
     expect(actionsFor('triviabot')).toHaveLength(5);
     expect(actionsFor('TriviaBot2')).toHaveLength(5);
+  });
+});
+
+// A dialog with one choice is a wasted tap: when a message is all there is,
+// tapping the card opens the chat straight away.
+describe('opensChatDirectly', () => {
+  it('is true for the two bots and false for a person', () => {
+    expect(opensChatDirectly('TriviaBot')).toBe(true);
+    expect(opensChatDirectly('SupportBot')).toBe(true);
+    expect(opensChatDirectly('WildLion10')).toBe(false);
+  });
+
+  it('is used by the Discover screen before it shows the dialog', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const screen = fs.readFileSync(
+      path.resolve(
+        path.dirname(expect.getState().testPath as string),
+        '../screens/main/ActiveUsersScreen.tsx',
+      ),
+      'utf8',
+    );
+    const press = screen.slice(
+      screen.indexOf('const handleUserPress'),
+      screen.indexOf('const handleMessage'),
+    );
+    expect(press).toContain('opensChatDirectly(user.username)');
+    expect(press.indexOf('opensChatDirectly')).toBeLessThan(
+      press.indexOf('setActionsMenuVisible(true)'),
+    );
   });
 });
 
