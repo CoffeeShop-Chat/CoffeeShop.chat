@@ -16,7 +16,6 @@ import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 
 export interface FilterOptions {
-  maxDistance?: number;
   interests: string[];
   minAge?: number;
   maxAge?: number;
@@ -38,9 +37,6 @@ export function FilterSheet({
 }: FilterSheetProps) {
   const theme = useAppTheme();
   // Local state for filters
-  const [maxDistance, setMaxDistance] = useState<string>(
-    currentFilters.maxDistance?.toString() || '50',
-  );
   const [selectedInterests, setSelectedInterests] = useState<string[]>(
     currentFilters.interests || [],
   );
@@ -54,7 +50,6 @@ export function FilterSheet({
 
   // Update local state when currentFilters change
   useEffect(() => {
-    setMaxDistance(currentFilters.maxDistance?.toString() || '50');
     setSelectedInterests(currentFilters.interests || []);
     setMinAge(currentFilters.minAge?.toString() || '');
     setMaxAge(currentFilters.maxAge?.toString() || '');
@@ -71,7 +66,6 @@ export function FilterSheet({
 
   const handleApply = () => {
     const filters: FilterOptions = {
-      maxDistance: maxDistance ? parseInt(maxDistance, 10) : undefined,
       interests: selectedInterests,
       minAge: minAge ? parseInt(minAge, 10) : undefined,
       maxAge: maxAge ? parseInt(maxAge, 10) : undefined,
@@ -82,7 +76,6 @@ export function FilterSheet({
   };
 
   const handleReset = () => {
-    setMaxDistance('50');
     setSelectedInterests([]);
     setMinAge('');
     setMaxAge('');
@@ -96,10 +89,6 @@ export function FilterSheet({
     minAgeNum &&
     maxAgeNum &&
     (minAgeNum > maxAgeNum || minAgeNum < 13 || maxAgeNum > 120);
-
-  const distanceNum = maxDistance ? parseInt(maxDistance, 10) : undefined;
-  const distanceError =
-    distanceNum && (distanceNum < 1 || distanceNum > 500);
 
   return (
     <Portal>
@@ -131,33 +120,6 @@ export function FilterSheet({
           <Divider />
 
           <ScrollView style={styles.scrollView}>
-            {/* Distance Filter */}
-            <View style={styles.section}>
-              <Text variant="titleMedium" style={styles.sectionTitle}>
-                Maximum Distance
-              </Text>
-              <View style={styles.distanceInput}>
-                <TextInput
-                  label="Distance (km)"
-                  value={maxDistance}
-                  onChangeText={setMaxDistance}
-                  mode="outlined"
-                  keyboardType="number-pad"
-                  error={!!distanceError}
-                  style={[styles.textInput, {backgroundColor: theme.colors.surface}]}
-                />
-                <Text
-                  variant="bodySmall"
-                  style={[styles.helperText, {color: theme.colors.onSurfaceVariant}]}>
-                  {distanceError
-                    ? 'Enter a distance between 1-500 km'
-                    : `Show users within ${maxDistance || 50} km`}
-                </Text>
-              </View>
-            </View>
-
-            <Divider style={styles.divider} />
-
             {/* Age Range Filter */}
             <View style={styles.section}>
               <Text variant="titleMedium" style={styles.sectionTitle}>
@@ -270,7 +232,7 @@ export function FilterSheet({
             <Button
               mode="contained"
               onPress={handleApply}
-              disabled={!!ageRangeError || !!distanceError}
+              disabled={!!ageRangeError}
               style={[styles.actionButton, styles.applyButton]}>
               Apply Filters
             </Button>
@@ -328,9 +290,6 @@ const styles = StyleSheet.create({
   },
   divider: {
     marginVertical: 8,
-  },
-  distanceInput: {
-    gap: 4,
   },
   textInput: {},
   helperText: {

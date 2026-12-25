@@ -4,7 +4,7 @@
 > **only the visual design** of additions to an existing list.
 > Behaviour: `docs/superpowers/specs/2026-12-25-discovery-variety-design.md`.
 >
-> **Status (2026-12-25):** designed and approved by the founder. Web implemented, app to follow:
+> **Status (2026-12-25):** designed and approved by the founder. Implemented on web and in the app:
 > <https://claude.ai/artifact/1kAn1c9m7pnoQZe5mXrMya>
 
 ## Why this exists

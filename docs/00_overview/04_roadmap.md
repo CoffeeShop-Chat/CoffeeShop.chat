@@ -84,8 +84,8 @@ The earlier provider-based plan remains unimplemented. The [local DM pilot](../0
 | Static asset cache headers (hashed JS/CSS immutable, images 30 days) | Done | Implemented in production static-file middleware in `server/index.ts` |
 | Enable PostGIS on production database | Planned | `ST_DWithin` queries fail silently without the extension; run `db/migrations/enable_postgis.sql` against the production Neon instance |
 | Add database indexes for performance | Planned | Migration file `migrations/0001_add_performance_indexes.sql` exists; verify it has been applied in production (conversations, messages, posts, users, ratings tables all have open index recommendations in `ACTION_PLAN.md`) |
-| Pagination on `GET /api/users/active` | Done on web | `page`/`limit` on the server; "Load more" on web. The app follows |
-| Discovery variety | Server and web done | Daily rotation, widening in quiet areas, distance ranges. App screens follow. Spec: `docs/superpowers/specs/2026-12-25-discovery-variety-design.md` |
+| Pagination on `GET /api/users/active` | Done | `page`/`limit` on the server; "Load more" on web and in the app |
+| Discovery variety | Done | Daily rotation, widening in quiet areas, distance ranges. Spec: `docs/superpowers/specs/2026-12-25-discovery-variety-design.md` |
 | Pagination on `GET /api/conversations` | Planned | Loading all conversations in one response degrades with large history; add cursor or offset pagination |
 | Optimize `getUsersWithinRadius` N+1 query | Planned | `server/storage.ts` currently fetches or creates a conversation row per user in a loop; replace with a single `LEFT JOIN` + batch-insert for missing conversations |
 | Add database transactions to user registration | Planned | `server/routes.ts` user-creation flow (insert user → insert interests → create welcome conversation) should be wrapped in a `db.transaction()` call to prevent partial records on failure |

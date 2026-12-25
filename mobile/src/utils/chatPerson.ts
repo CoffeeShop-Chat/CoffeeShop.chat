@@ -9,6 +9,7 @@ export interface ChatPersonFacts {
   gender?: string | null;
   matchPercentage?: number | null;
   distance?: number | null;
+  distanceBand?: 'under10' | 'under50' | 'under100' | 'over100' | null;
   lastActive?: string | Date | null;
   averageRating?: number | null;
   ratingCount?: number | null;
@@ -42,7 +43,7 @@ export function botLine(username: string): string {
 
 /** The line under the name on the card: age range, gender, and where. */
 export function cardWhere(person: ChatPersonFacts): string {
-  return [...saidFacts(person), distanceLabel(person.distance)].join(' · ');
+  return [...saidFacts(person), distanceLabel(person)].filter(Boolean).join(' · ');
 }
 
 export function ratingText(person: ChatPersonFacts): string {

@@ -659,7 +659,7 @@ describe('who you are talking to', () => {
     const tree = await renderScreen();
     await flushUntil(() => has(tree, 'chat-intro-card'));
     expect(mockCard).toHaveBeenCalledWith('bot-1');
-    expect(textOf(tree, 'chat-intro-where')).toBe('26-35 · Male · Location not set');
+    expect(textOf(tree, 'chat-intro-where')).toBe('26-35 · Male');
     expect(textOf(tree, 'chat-intro-hint')).toBe('You both like Sports. Say hello.');
   });
 

@@ -3,7 +3,7 @@ import type {UserWithInterests} from '@/types/schema';
 
 /**
  * What the chat window shows about the other person: the facts of the Discover
- * card, for this viewer (GET /api/users/:id/card). `distance` is null when
+ * card, for this viewer (GET /api/users/:id/card). `distanceBand` is null when
  * there is nothing to measure or the person is outside the discovery radius;
  * `lastActive` is null when they hide their online status.
  */
