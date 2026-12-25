@@ -28,8 +28,9 @@ export function personSummary(person: {
   ageRange?: string | null;
   gender?: string | null;
   distance?: number | null;
+  distanceBand?: 'under10' | 'under50' | 'under100' | 'over100' | null;
 }): string {
-  return [...saidFacts(person), distanceLabel(person.distance)].join(' · ');
+  return [...saidFacts(person), distanceLabel(person)].filter(Boolean).join(' · ');
 }
 
 /** The interests the sheet shows (as the card: four at most, no repeats). */

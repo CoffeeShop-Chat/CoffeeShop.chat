@@ -84,7 +84,8 @@ The earlier provider-based plan remains unimplemented. The [local DM pilot](../0
 | Static asset cache headers (hashed JS/CSS immutable, images 30 days) | Done | Implemented in production static-file middleware in `server/index.ts` |
 | Enable PostGIS on production database | Planned | `ST_DWithin` queries fail silently without the extension; run `db/migrations/enable_postgis.sql` against the production Neon instance |
 | Add database indexes for performance | Planned | Migration file `migrations/0001_add_performance_indexes.sql` exists; verify it has been applied in production (conversations, messages, posts, users, ratings tables all have open index recommendations in `ACTION_PLAN.md`) |
-| Pagination on `GET /api/users/active` | Planned | Currently returns all active users in a single query; add `page`/`limit` query parameters and return pagination metadata |
+| Pagination on `GET /api/users/active` | Done | `page`/`limit` on the server; "Load more" on web and in the app |
+| Discovery variety | Done | Daily rotation, widening in quiet areas, distance ranges. Spec: `docs/superpowers/specs/2026-12-25-discovery-variety-design.md` |
 | Pagination on `GET /api/conversations` | Planned | Loading all conversations in one response degrades with large history; add cursor or offset pagination |
 | Optimize `getUsersWithinRadius` N+1 query | Planned | `server/storage.ts` currently fetches or creates a conversation row per user in a loop; replace with a single `LEFT JOIN` + batch-insert for missing conversations |
 | Add database transactions to user registration | Planned | `server/routes.ts` user-creation flow (insert user → insert interests → create welcome conversation) should be wrapped in a `db.transaction()` call to prevent partial records on failure |
@@ -136,8 +137,8 @@ The following items are mentioned in project documentation or inferred from open
 | Glicko-2 rating system | Done | `server/glickoRating.ts`; per-user stats in `user_game_stats` table |
 | Speed-weighted scoring + anti-cheat timing | Done | Server-timestamped question reveal in `duel_answers.server_revealed_at`; scoring in `server/duelScoring.ts` |
 | Human-first matchmaking with bot fallback | Done | `server/duelMatchmaking.ts`; rating-neutral DuelBot in `server/initializeDuelBot.ts` |
-| Web UI (duels hub + in-progress duel) | Done | `client/src/pages/duels.tsx` + `client/src/lib/duelApi.ts` |
-| Mobile UI (duels hub + duel screen) | Done | `mobile/src/screens/main/DuelsHubScreen.tsx` + `mobile/src/screens/main/DuelScreen.tsx` (incl. Expired no-contest + SaveRank registration prompt, at web parity) |
+| Web UI (duels hub + in-progress duel) | Done | `client/src/pages/duels.tsx` + `client/src/lib/duelApi.ts`; the hub's list is two sections since 2026-12-26, "In play" (your turn first) and "Finished" (five newest, then "Show all N"), split by `client/src/lib/duelSections.ts` |
+| Mobile UI (duels hub + duel screen) | Done | `mobile/src/screens/main/DuelsHubScreen.tsx` + `mobile/src/screens/main/DuelScreen.tsx` (incl. Expired no-contest + SaveRank registration prompt, at web parity); the hub's list has the same two sections (`mobile/src/utils/duelSections.ts`, mirror of the web file) and keeps "Play DuelBot" above a non-empty list |
 | Contextual challenge entry (mobile) | Done | "Challenge to a duel" action in `mobile/src/components/UserActionsMenu.tsx` → `duelApi.create({opponentId})` + cross-tab nav into the Duels stack (`ActiveUsersScreen`) |
 | Offline push nudges (your turn / duel complete) | Done | FCM push via `server/notificationService.ts` when target player is offline |
 
@@ -182,7 +183,7 @@ Per-category titles (e.g. "Tech Genius") earned by skill + regular play in human
 | `user_category_stats` aggregates | Done | `shared/schema.ts`; written on human-duel settlement/expiry only (bot duels never count); self-healing table creation + historical backfill in `server/migrations/backfillCategoryStats.ts` |
 | Read-time badge derivation | Done | `server/badges.ts#computeBadges` — no stored badge state; registered-only; thresholds env-overridable via `BADGE_MIN_ANSWERS`/`BADGE_MIN_ACCURACY`/`BADGE_ACTIVE_WINDOW_DAYS` (defaults 100 / 80% / 30 days); fail-soft batch lookup (`getBadgesForUsers`) never 500s discovery/friends/profile |
 | `BADGE_NAMES` display map | Done | `shared/constants.ts`; API always carries the `interest` key, never the display title |
-| Discovery badge-first sort | Done | `GET /api/users/active` sorts active badge-holders first, then match %, then distance |
+| Discovery badge-first sort | Replaced | Since 2026-12-25 a badge moves a person up inside their match group only |
 | `GET /api/me/badges` progress endpoint | Done | Own per-category progress (`answerCount`/`accuracy`/`state`) regardless of registration, plus a client-side "register to display" hint |
 | Badge fields on public/friend payloads | Done | `primaryBadge`/`badgeCount` (+ full `badges` array on `GET /api/users/:id`) — see `docs/01_development/06_api_and_websocket.md` → "Trivia Badges" |
 | Web UI (placeholder styling) | Done | `client/src/components/badges/BadgeChip.tsx` + `BadgeProgress.tsx`, mounted in `ActiveUsersTab`, `ChatWindow`, `user-action-dialog`, `ProfileTab` |

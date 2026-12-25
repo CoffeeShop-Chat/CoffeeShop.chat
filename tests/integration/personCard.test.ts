@@ -44,14 +44,13 @@ describe("GET /api/users/:id/card", () => {
     }
   });
 
-  it("distance only between two GPS positions inside the discovery radius", async () => {
+  it("a distance range, never the distance, and only between two GPS positions inside the discovery radius", async () => {
     const viewer = await createAuthedUser(), near = await createAuthedUser(), far = await createAuthedUser();
     await storage.updateUser(viewer.id, { latitude: 23.78, longitude: 90.407 } as any);
     await storage.updateUser(near.id, { latitude: 23.80, longitude: 90.407 } as any);
     await storage.updateUser(far.id, { latitude: 22.35, longitude: 91.78 } as any); // another city
-    expect(typeof (await card(viewer, near.id)).body.distance).toBe("number");
-    expect((await card(viewer, near.id)).body.distance).toBeLessThan(5);
-    expect((await card(viewer, far.id)).body.distance).toBeNull();
+    expect((await card(viewer, near.id)).body).toMatchObject({ distance: 10, distanceBand: "under10" });
+    expect((await card(viewer, far.id)).body).toMatchObject({ distance: null, distanceBand: null });
     // A viewer with no position learns no distance at all.
     const nowhere = await createAuthedUser();
     expect((await card(nowhere, near.id)).body.distance).toBeNull();

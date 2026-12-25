@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { StampAvatar } from '@/components/ui/StampAvatar';
 import {
@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Users as UsersIcon, MoreHorizontal, MessageCircle, Swords, Flag } from 'lucide-react';
+import { Loader2, MoreHorizontal, MessageCircle, Swords, Flag } from 'lucide-react';
 import { apiRequest, queryClient } from '@/lib/queryClient';
 import { duelApi } from '@/lib/duelApi';
 import { useUser } from '@/contexts/UserContext';
@@ -19,16 +19,12 @@ import { useToast } from '@/hooks/use-toast';
 import { useStartChat } from '@/hooks/useStartChat';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
 import { UserActionDialog } from '@/components/ui/user-action-dialog';
-import { isBot, peopleCount } from '@/lib/botUtils';
+import { isBot } from '@/lib/botUtils';
+import { arrangePeople, distanceLabel as distanceText, peopleLabel, type PeoplePage } from '@/lib/discoveryList';
 import { botAvatar } from '@/lib/avatar';
 import { AddFriend } from '@/components/friends/AddFriend';
 import { BadgeChip } from '@/components/badges/BadgeChip';
 import type { UserWithInterests } from '@shared/schema';
-
-function formatDistance(distance?: number) {
-  if (distance === null || distance === undefined) return null;
-  return distance < 1 ? '< 1 km' : `${distance.toFixed(1)} km`;
-}
 
 function ActiveUserCard({
   activeUser,
@@ -49,22 +45,22 @@ function ActiveUserCard({
 }) {
   const bot = botAvatar(activeUser.username);
   const userIsBot = isBot(activeUser.username);
-  const distanceLabel = userIsBot ? null : formatDistance(activeUser.distance);
+  const distanceLabel = userIsBot ? null : distanceText(activeUser.distanceBand);
   const startChat = useStartChat();
   const meta = discoveryMeta(activeUser);
   const [reportOpen, setReportOpen] = useState(false);
 
   return (
     <div className="flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-card">
-      <div className="flex flex-1 cursor-pointer items-center gap-3" onClick={onSelect}>
+      <div className="flex min-w-0 flex-1 cursor-pointer items-center gap-3" onClick={onSelect}>
         <StampAvatar
           seed={activeUser.username}
           pattern={bot?.pattern}
           color={bot?.color}
         />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate font-display text-[19px] leading-none text-foreground">{activeUser.username}</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="max-w-full truncate font-display text-[19px] leading-none text-foreground">{activeUser.username}</span>
             {userIsBot && (
               <span className="rounded-stamp bg-primary px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-primary-foreground">
                 {activeUser.username === 'TriviaBot' ? 'Games' : 'Help'}
@@ -76,11 +72,6 @@ function ActiveUserCard({
                 badgeCount={activeUser.badgeCount}
                 size="sm"
               />
-            )}
-            {distanceLabel && (
-              <span className="flex-none font-mono text-[10.5px] text-muted-foreground" data-testid={`text-distance-${activeUser.id}`}>
-                {distanceLabel}
-              </span>
             )}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -103,9 +94,14 @@ function ActiveUserCard({
               </>
             )}
           </div>
-          {!userIsBot && meta && (
-            <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-              {meta}
+          {!userIsBot && (distanceLabel || meta) && (
+            <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-[10.5px] text-muted-foreground">
+              {distanceLabel && (
+                <span className="whitespace-nowrap text-foreground" data-testid={`text-distance-${activeUser.id}`}>
+                  {distanceLabel}
+                </span>
+              )}
+              {meta && <span>{meta}</span>}
             </div>
           )}
         </div>
@@ -240,19 +236,25 @@ export function ActiveUsersTab() {
     }
   };
 
-  const { data: activeUsers = [], isLoading, error: discoveryError } = useQuery({
+  const {
+    data, isLoading, error: discoveryError,
+    hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError,
+  } = useInfiniteQuery({
     queryKey: ['/api/users/active', selectedInterestFilter, user?.id, user?.locationVersion],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, pageParam }) => {
       const params = new URLSearchParams({
+        page: String(pageParam),
         ...(selectedInterestFilter && { interests: selectedInterestFilter })
       });
       const response = await apiRequest('GET', `/api/users/active?${params}`, undefined, signal);
-      const data = await response.json() as { users: UserWithInterests[]; pagination: any };
-      return data.users;
+      return await response.json() as PeoplePage;
     },
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.pagination.hasNext ? last.pagination.page + 1 : undefined,
     enabled: authReady && !!user,
     refetchInterval: 60000, // Every 60 s (was 30 s; load test 2026-12-16: discovery is the heaviest poll)
   });
+  const { nearby, around, nearbyCount } = arrangePeople(data?.pages ?? []);
 
   const { data: ignoredData } = useQuery({
     queryKey: ['/api/users/ignored'],
@@ -317,9 +319,24 @@ export function ActiveUsersTab() {
     }
   };
 
-  const hasLocation = user?.latitude && user?.longitude;
-
   if (!user) return null;
+
+  const renderPeople = (people: UserWithInterests[]) => (
+    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+      {people.map(activeUser => (
+        <ActiveUserCard
+          key={activeUser.id}
+          activeUser={activeUser}
+          onSelect={() => setSelectedUser({ id: activeUser.id, username: activeUser.username })}
+          isIgnored={ignoredUserIds.includes(activeUser.id)}
+          onToggleIgnore={() => handleToggleIgnore(activeUser.id, ignoredUserIds.includes(activeUser.id))}
+          currentUserId={user?.id || ''}
+          onChallenge={() => handleChallenge(activeUser.id, activeUser.username)}
+          isChallenging={challengingId === activeUser.id}
+        />
+      ))}
+    </div>
+  );
 
   return (
     <div className="px-5 pt-5 pb-10 space-y-4">
@@ -331,16 +348,16 @@ export function ActiveUsersTab() {
             <h2 className="mt-1 font-display text-3xl leading-none">Sitting nearby</h2>
           </div>
           <span className="font-mono text-[11px] text-muted-foreground">
-            {peopleCount(activeUsers)} {peopleCount(activeUsers) === 1 ? 'person' : 'people'}
+            {peopleLabel(nearbyCount)}
           </span>
         </div>
         <p className="mt-2.5 font-mono text-[11px] tracking-[0.08em] text-muted-foreground">
-          {hasLocation ? 'within 50 km · sorted by shared interests' : 'global · sorted by shared interests'}
+          nearby first · the mix changes daily
         </p>
       </div>
 
       {/* Users List */}
-      {discoveryError ? (
+      {discoveryError && !isFetchNextPageError ? (
         <p role="status" className="rounded-xl border p-4 text-sm">{discoveryError.message}</p>
       ) : isLoading ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -354,33 +371,58 @@ export function ActiveUsersTab() {
             </div>
           ))}
         </div>
-      ) : activeUsers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border px-5 py-9 text-center">
-          <div className="mx-auto mb-3.5 grid h-16 w-16 place-items-center rounded-2xl border border-dashed border-border text-muted-foreground">
-            <UsersIcon className="h-7 w-7" />
-          </div>
-          <h3 className="mb-2 font-display text-3xl leading-none">Quiet in here.</h3>
-          <p className="mx-auto max-w-[280px] text-sm text-muted-foreground">
-            {selectedInterestFilter
-              ? `No one nearby with interest "${selectedInterestFilter}" yet.`
-              : "No one nearby yet. Widen your radius, or start a note — they'll come."}
-          </p>
-        </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-          {activeUsers.map(activeUser => (
-            <ActiveUserCard
-              key={activeUser.id}
-              activeUser={activeUser}
-              onSelect={() => setSelectedUser({ id: activeUser.id, username: activeUser.username })}
-              isIgnored={ignoredUserIds.includes(activeUser.id)}
-              onToggleIgnore={() => handleToggleIgnore(activeUser.id, ignoredUserIds.includes(activeUser.id))}
-              currentUserId={user?.id || ''}
-              onChallenge={() => handleChallenge(activeUser.id, activeUser.username)}
-              isChallenging={challengingId === activeUser.id}
-            />
-          ))}
-        </div>
+        <>
+          {nearby.length > 0 && renderPeople(nearby)}
+
+          {nearbyCount === 0 && around.length > 0 && (
+            <p className="text-sm text-muted-foreground">No one nearby right now.</p>
+          )}
+
+          {/* Few people nearby: the server adds people from further away or from
+              earlier today. The wording must not say that they are here now. */}
+          {around.length > 0 && (
+            <section aria-labelledby="also-around" className="space-y-3 pt-3">
+              <div>
+                <div className="flex items-baseline justify-between">
+                  <h3 id="also-around" className="font-display text-xl leading-6">Also around</h3>
+                  <span className="font-mono text-[11px] text-muted-foreground">{peopleLabel(around.length)}</span>
+                </div>
+                <p className="mt-1 font-mono text-[11px] tracking-[0.08em] text-muted-foreground">people from near and far</p>
+              </div>
+              {renderPeople(around)}
+            </section>
+          )}
+
+          {nearbyCount === 0 && around.length === 0 && (
+            <div className="rounded-xl border border-dashed border-border px-5 py-9 text-center">
+              <h3 className="mb-2 font-display text-3xl leading-none">Quiet in here.</h3>
+              <p className="mx-auto max-w-[280px] text-sm text-muted-foreground">
+                {selectedInterestFilter
+                  ? `No one with interest "${selectedInterestFilter}" yet.`
+                  : 'No one else is around yet. Play a round with TriviaBot, or leave a post for whoever comes in next.'}
+              </p>
+            </div>
+          )}
+
+          {hasNextPage && (
+            <div className="space-y-2">
+              {isFetchNextPageError && !isFetchingNextPage && (
+                <p role="status" className="text-center text-sm">Couldn’t load more people.</p>
+              )}
+              <Button
+                variant="outline"
+                className="h-11 w-full bg-transparent text-sm text-crema-text"
+                disabled={isFetchingNextPage}
+                onClick={() => fetchNextPage()}
+                data-testid="button-load-more-people"
+              >
+                {isFetchingNextPage && <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin text-primary" />}
+                {isFetchingNextPage ? 'Loading…' : isFetchNextPageError ? 'Try again' : 'Load more'}
+              </Button>
+            </div>
+          )}
+        </>
       )}
 
       {/* User Action Dialog */}

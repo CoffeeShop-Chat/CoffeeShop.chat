@@ -151,6 +151,8 @@ server/
 ├── slowHold.ts           # Slowness watcher: pure state machine (2 bad minutes hold, 10 good release)
 ├── reviewHold.ts         # Review watcher: pending/overdue-urgent counts, hold rule, once-a-minute check
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
+├── discoveryOrder.ts        # Order of the people list: match groups, daily shuffle, first-page mix (pure)
+├── aroundDiscovery.ts       # Widening of the people list in quiet areas (24-hour snapshot, steps)
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
 ├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
@@ -252,7 +254,7 @@ mobile/
                       #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
                       #   onboarding/LocationScreen.tsx — final signup step (GPS/city/anywhere via
                       #     LocationSelector); account creation happens here (web parity)
-                      #   main/DuelsHubScreen.tsx — duel list, create challenge, leaderboard entry
+                      #   main/DuelsHubScreen.tsx — duel list in two sections (In play / Finished, utils/duelSections.ts), create challenge, Play DuelBot
                       #   main/DuelScreen.tsx — in-progress duel question/answer flow
                       #   main/FriendsScreen.tsx — friends list / requests tabs (no location/presence)
                       #   server/ChooseServerScreen.tsx — type or receive a server address, check it

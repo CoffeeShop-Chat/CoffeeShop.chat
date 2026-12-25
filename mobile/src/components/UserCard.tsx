@@ -30,8 +30,7 @@ export function UserCard({
   const {user: currentUser} = useUser();
   const theme = useAppTheme();
 
-  // Format distance
-  const formatDistance = distanceLabel;
+  const distanceText = distanceLabel(user);
 
   // Calculate if user is online (active in last 5 minutes)
   const isOnline = user.lastActive
@@ -63,16 +62,19 @@ export function UserCard({
             {/* User Info */}
             <View style={styles.userInfo}>
               <View style={styles.nameRow}>
-                <Text
-                  variant="headlineMedium"
-                  style={[styles.username, {color: theme.colors.onSurface}]}>
-                  {user.username}
-                </Text>
-                {isOnline && (
-                  <View
-                    style={[styles.onlineDot, {backgroundColor: theme.colors.success}]}
-                  />
-                )}
+                <View style={styles.nameAndDot}>
+                  <Text
+                    variant="headlineMedium"
+                    numberOfLines={1}
+                    style={[styles.username, {color: theme.colors.onSurface}]}>
+                    {user.username}
+                  </Text>
+                  {isOnline && (
+                    <View
+                      style={[styles.onlineDot, {backgroundColor: theme.colors.success}]}
+                    />
+                  )}
+                </View>
                 {!isBot(user.username) && (
                   <BadgeChip
                     interest={user.primaryBadge}
@@ -88,7 +90,7 @@ export function UserCard({
                   {getDemographics()}
                 </Text>
               )}
-              {!isBot(user.username) && (
+              {!isBot(user.username) && distanceText && (
                 <View style={styles.distanceRow}>
                   <Icon
                     name="map-marker-outline"
@@ -98,7 +100,7 @@ export function UserCard({
                   <Text
                     variant="labelSmall"
                     style={[styles.distance, {color: theme.colors.onSurfaceVariant}]}>
-                    {formatDistance(user.distance)}
+                    {distanceText}
                   </Text>
                 </View>
               )}
@@ -200,12 +202,22 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 4,
   },
+  // A badge that does not fit beside the name goes below it.
   nameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    columnGap: 8,
+    rowGap: 4,
+  },
+  nameAndDot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
     gap: 8,
   },
   username: {
+    flexShrink: 1,
     fontSize: 17,
     lineHeight: 22,
   },

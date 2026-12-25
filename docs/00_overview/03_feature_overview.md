@@ -30,7 +30,7 @@ See: [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md)
 
 ## Active Users and Interest Matching
 
-`GET /api/users/active` returns a list of users who have been seen within the last 5 minutes (`lastActive` timestamp on `users`). When the requesting user has GPS coordinates, PostGIS `ST_DWithin` filters results to a configured radius; otherwise city-level matching is used. Each result is decorated with a `matchPercentage` computed by `scoreAndRankMatches()` in `server/matchService.ts`, which compares `userInterests` rows against the 15-category `INTERESTS` constant in `shared/schema.ts`.
+`GET /api/users/active` returns people near the viewer who were active in the last hour. The order changes daily, and a quiet area is widened with people from further away ("Also around"). Distances are shown as broad ranges. See [People list](../01_development/06_api_and_websocket.md#people-list).
 
 See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 
@@ -175,7 +175,7 @@ A subscription tier (`tier` column on `users`, values `'free'` | `'pro'`) is bei
 - **Entitlement model** — `users.tier`, `users.proExpiresAt`, and `users.ghostMode` columns added to the schema. `server/entitlements.ts#isPro()` is the single gate: `tier === 'pro'` AND `proExpiresAt` is in the future (or null). `getUserBySessionToken` lazily resets a lapsed Pro back to `'free'` on load.
 - **Admin grant/revoke** — `POST /api/admin/users/:id/pro` (grant, body `{ days }`) and `DELETE /api/admin/users/:id/pro` (revoke) serve as the Phase-1 billing stand-in for testing before a payment flow exists.
 - **Ghost Mode** — Pro users can toggle `POST /api/users/me/ghost-mode` to hide themselves from discovery. See [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md) for the consent model and anti-stalking invariants.
-- **Location distance grid-snapping** — `server/locationPrivacy.ts#snapCoord()` quantizes returned discovery distances to a ~1.1 km grid, defeating trilateration. See [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md).
+- **Location distance grid-snapping** — `server/locationPrivacy.ts#snapCoord()` quantizes returned discovery distances to a ~1.1 km grid, defeating trilateration. See [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md). Clients get only a broad range (`distanceBand()`).
 
 The Beans economy that funds Pro is **earn-only**: Beans come from attested human duels in the mobile apps and are never sold (the project takes no revenue; the purchase flow was removed 2026-11-29). Pro costs 10 / 300 / 3,600 Beans for a day / month / year. See [Roadmap](./04_roadmap.md).
 

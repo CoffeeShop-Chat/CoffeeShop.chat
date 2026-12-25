@@ -3,7 +3,7 @@ import { RecentDiscovery, WINDOW_SIZE, windowCandidates, type RecentRow } from '
 import { DISCOVERY_CANDIDATE_CAP as cap } from '../../server/locationPrivacy';
 
 const viewer = { city: 'Dhaka', country: 'Bangladesh', district: null, latitude: 23.8, longitude: 90.4 };
-const row: RecentRow = { ...viewer, id: 'a', active_ms: 1000, is_registered: false, interests: [] };
+const row: RecentRow = { ...viewer, id: 'a', active_ms: 1000, created_ms: 0, is_registered: false, interests: [] };
 
 it('applies independent city and GPS caps to the same ordered window', () => {
   const rows = Array.from({ length: WINDOW_SIZE }, (_, i) =>

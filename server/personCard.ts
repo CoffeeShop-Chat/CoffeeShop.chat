@@ -15,6 +15,7 @@ type Positioned = { latitude: number | null; longitude: number | null; ghostMode
  * GPS position, the other person is discoverable (not in ghost mode) and they
  * are inside the discovery radius. Measured on the same ~1 km grid as Discover,
  * so it cannot be used to find someone more exactly than Discover allows.
+ * Server-side only: send the app `distanceBand()` of it, as Discover does.
  */
 export function cardDistanceKm(viewer: Positioned, person: Positioned, radiusKm = CARD_RADIUS_KM): number | null {
   if (person.ghostMode) return null;
