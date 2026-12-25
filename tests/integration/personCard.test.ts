@@ -71,6 +71,18 @@ describe("GET /api/users/:id/card", () => {
     expect((await card(viewer, "not-an-id")).status).toBe(404);
   });
 
+  // The profile payload carries the stored number (average x 100); only the
+  // rating endpoint answers in stars. The app showed "500.0 from 1 rating".
+  it("averageRating is the stored number, as in every other profile payload", async () => {
+    const viewer = await createAuthedUser(), person = await createAuthedUser();
+    await storage.updateUser(person.id, { averageRating: 450, ratingCount: 2 } as any);
+    const res = await card(viewer, person.id);
+    expect(res.body.averageRating).toBe(450);
+    expect(res.body.ratingCount).toBe(2);
+    const stars = await request(app).get(`/api/users/${person.id}/rating`).set("Cookie", cookie(viewer));
+    expect(stars.body).toEqual({ rating: 4.5, count: 2 });
+  });
+
   it("needs a signed-in viewer", async () => {
     const other = await createAuthedUser();
     expect((await request(app).get(`/api/users/${other.id}/card`)).status).toBe(401);

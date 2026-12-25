@@ -43,9 +43,11 @@ describe('isOnlineNow', () => {
 
 describe('ratingText', () => {
   it('reads the average and the count', () => {
-    expect(ratingText({username: 'A', averageRating: 4.8, ratingCount: 12})).toBe('4.8 from 12 ratings');
-    expect(ratingText({username: 'A', averageRating: 5, ratingCount: 1})).toBe('5.0 from 1 rating');
+    // The payload carries the stored number: the average times 100.
+    expect(ratingText({username: 'A', averageRating: 480, ratingCount: 12})).toBe('4.8 from 12 ratings');
+    expect(ratingText({username: 'A', averageRating: 500, ratingCount: 1})).toBe('5.0 from 1 rating');
     expect(ratingText({username: 'A', averageRating: 0, ratingCount: 0})).toBe('No ratings yet');
+    expect(ratingText({username: 'A', averageRating: 450, ratingCount: 2})).toBe('4.5 from 2 ratings');
   });
 });
 
