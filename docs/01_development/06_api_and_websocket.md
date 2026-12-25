@@ -122,7 +122,7 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/users/active` | Get active nearby users. Priority: city → district → GPS (50 km radius) → global. Sorted **active trivia-badge holders first**, then by interest match %, then distance (see [Trivia Badges](#trivia-badges)). TriviaBot and SupportBot are injected at positions 0 and 1 (after sorting). Supports `?page`, `?limit`, `?interests`. Each row includes `primaryBadge`/`badgeCount`. |
+| `GET` | `/api/users/active` | The people list: near the viewer (city → district → GPS 50 km → people with no location; active in the last hour), widened when fewer than 20 people are there. TriviaBot and SupportBot are at positions 0 and 1. Supports `?page`, `?limit`, `?interests`. See [People list](#people-list). |
 | `GET` | `/api/matches` | Get smart-ranked matches within 50 km radius using `matchService.ts` interest scoring. Requires GPS location. |
 | `GET` | `/api/users/ignored` | Get list of ignored user IDs. CSRF required. |
 | `POST` | `/api/users/ignore` | Ignore a user by `userId` in body. CSRF required. |
@@ -134,7 +134,13 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 
 **`matchPercentage` (on `GET /api/users/active` rows, TriviaBot/SupportBot included) is computed by `server/matchService.ts#calculateInterestMatchPercentage`** — Set-based intersection-over-union of the two users' interests, always bounded 0–100. It used to compute the shared-interest count with `Array.filter` over the raw (possibly duplicated) `interests` array while the denominator was a Set-based union size; a duplicate entry on either side (e.g. from stale `user_interests` rows predating the write-path de-dup above) could push the count over the union size and the percentage past 100 (observed in production as `match_percentage: 150`). The client's `client/src/lib/interestMatcher.ts#calculateInterestMatch` uses the same Set-based formula — keep both in sync if it ever changes.
 
-**`distance` on `GET /api/users/active` rows is `number | null`.** A number (kilometres, measured on the ~1 km privacy grid, so `0` means "same square") only when both the viewer and the listed person have a GPS position; `null` in every other case (viewer or person without a location, city-only matches, the two bots). It used to be `0` as a stand-in, which the clients printed as "< 1 km" beside everyone for a viewer with no location (2026-12-25). `interests` on these rows never repeats a value, whatever `user_interests` holds.
+#### People list
+
+`GET /api/users/active` rows carry `section`, `distanceBand`, `distance`, `matchPercentage`, `interests` (never repeated), `primaryBadge` and `badgeCount`.
+
+- **Order** (`server/discoveryOrder.ts`): match groups (30% or more, 1-29%, none), shuffled inside each group once per UTC day and differently per viewer. A badge moves a person up inside their group only. In a busy area the first 48 people are 30 best matches, 10 newcomers (accounts 1 to 7 days old) and 8 random people. Exact distance never affects the order, because the order would reveal it.
+- **Widening** (`server/aroundDiscovery.ts`): below 20 people, the list goes on with people active in the last 24 hours, in steps: 50 km or the same city, 100 km, 300 km, anywhere. It stops at the step that reaches 20 and holds at most 48 people in total. These rows have `section: "around"` and always `lastActive: null`. Bots, banned accounts and accounts on a safety hold are left out.
+- **`distanceBand`**: `under10`, `under50`, `under100`, `over100`, or `null` when there is nothing to measure. The exact distance never leaves the server. `distance` remains for installed apps only and holds the band's upper edge (10, 50, 100) or `null`. `GET /api/matches` does the same.
 
 ### Feed / Posts / Comments
 
@@ -327,7 +333,7 @@ The API always carries the `interest` key (e.g. `Technology`), never the display
 
 **Public badge fields**: `primaryBadge` (string \| null — the highest-ranked active badge's interest key) and `badgeCount` (integer) appear on `GET /api/users/active` rows and friend payloads; `GET /api/users/:id` additionally includes the full `badges` array (all active interest keys, primary first). All three are computed by the fail-soft `getBadgesForUsers` batch lookup — on any DB error it logs and returns an empty map so discovery/profile/friends requests degrade gracefully instead of 500ing.
 
-**Discovery sort**: `GET /api/users/active` sorts active badge-holders before non-holders, then by interest match %, then by distance (TriviaBot/SupportBot are still injected at fixed positions 0/1 after this sort).
+**Discovery order**: an active badge moves a person up inside their match group. It no longer puts them above everyone (since 2026-12-25). See [People list](#people-list).
 
 ### Pro Tier / Ghost Mode / Beans
 

@@ -1,7 +1,7 @@
 # Discovery variety: design
 
 Date: 2026-12-25
-Status: approved by the founder on 2026-12-25. Not implemented.
+Status: approved by the founder on 2026-12-25. Server and web implemented; app to follow.
 
 ## Problem
 

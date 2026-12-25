@@ -24,7 +24,7 @@ DB_NAME="$(basename "${DATABASE_URL%%\?*}")"
 # a trailing ?query (e.g. ?sslmode=require) would be dropped here. Fine for local dev.
 SERVER_URL="${DATABASE_URL%/*}/postgres"
 echo "Ensuring test database '$DB_NAME' exists..."
-createdb -d "$SERVER_URL" "$DB_NAME" 2>/dev/null || echo "(database already exists)"
+createdb --maintenance-db="$SERVER_URL" "$DB_NAME" 2>/dev/null || echo "(database already exists)"
 
 # The GPS feed queries cast to ::geography — without PostGIS they fail and the
 # integration tests silently exercise the fallback path instead of the real one.

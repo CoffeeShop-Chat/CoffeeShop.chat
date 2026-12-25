@@ -4,6 +4,9 @@ import { CityCapacity, cityKey } from "./cityCapacity";
 import { registerCitySettings } from "./citySettings";
 import type { Express, Response, RequestHandler } from "express";
 import { getAgeCheck, startAgeCheck, refreshAgeCheck, expireAgeSessions } from "./ageVerification";
+import { DISCOVERY_MIN_PEOPLE, kmBetween, loadAround, stepOf, widen } from "./aroundDiscovery";
+import { FIRST_PAGE_PEOPLE, dailySeed, isNewcomer, mixFirstPage, orderPeople } from "./discoveryOrder";
+import { bandDistance, distanceBand } from "./locationPrivacy";
 import { contactPaused, getSessionAccess, hasSafetyHold, heldResponse, checkBeforePublish } from "./safetyReview";
 import { assessAge, requiresHold } from "./ageAssessment";
 import { normalizeForScan } from "./contentFlagger";
@@ -2971,32 +2974,47 @@ I'm always learning! Your feedback helps me improve.`;
       const hidden = await getHiddenUserIds(user.id);
       const mine = new Set(await storage.getUserInterests(user.id));
       const wanted = typeof interests === 'string' && interests ? new Set(interests.split(',')) : null;
-      const ranked = candidates
-        .filter(u => u.id !== user.id && !hidden.has(u.id) && (!wanted || u.interests.some(i => wanted.has(i))))
-        .map(u => ({ ...u, matchPercentage: interestMatchFor(mine, u.interests) }));
+      const pinned = await storage.getDiscoveryBots();
+      const botIds = new Set(pinned.map(entry => entry.bot.id));
+      const allowed = (u: { id: string; interests: string[] }) =>
+        u.id !== user.id && !hidden.has(u.id) && !botIds.has(u.id) && (!wanted || u.interests.some(i => wanted.has(i)));
+      const near = candidates.filter(allowed).map(u => ({ ...u, step: 1 }));
+
+      // Few people nearby: go on with people further away, or here earlier today.
+      const nearIds = new Set(near.map(u => u.id));
+      const wider = near.length >= DISCOVERY_MIN_PEOPLE ? [] : widen(near.length,
+        (await loadAround()).filter(row => allowed(row) && !nearIds.has(row.id)).map(row => {
+          const distance = kmBetween(user, row);
+          return {
+            id: row.id, isRegistered: !!row.is_registered, interests: row.interests,
+            isNewcomer: isNewcomer(row.created_ms), distance, step: stepOf(row, user, distance),
+          };
+        }));
 
       // Only registered profiles can display badges. Keep badge lookup
       // fail-soft and apply it before pagination, just as on the profile API.
-      const badgeMap = await getBadgesForUsers(ranked.filter(u => u.isRegistered).map(u => u.id));
-      ranked.sort((a, b) =>
-        Number(badgeMap.has(b.id)) - Number(badgeMap.has(a.id)) ||
-        b.matchPercentage - a.matchPercentage ||
-        (a.distance ?? Infinity) - (b.distance ?? Infinity) ||
-        a.id.localeCompare(b.id)
-      );
+      const badgeMap = await getBadgesForUsers([...near, ...wider.flat()].filter(u => u.isRegistered).map(u => u.id));
+      const seed = dailySeed(user.id);
+      const ordered = <T extends { id: string; interests: string[]; isNewcomer: boolean }>(people: T[]) =>
+        orderPeople(people.map(u => ({
+          ...u, matchPercentage: interestMatchFor(mine, u.interests), hasBadge: badgeMap.has(u.id),
+        })), seed);
+      const ranked = [
+        ...mixFirstPage(ordered(near), seed),
+        // A widened list is one page at most: never a directory of everyone.
+        ...wider.flatMap(ordered).slice(0, Math.max(0, FIRST_PAGE_PEOPLE - near.length)),
+      ];
 
       // Keep the two pinned bots even when an interest filter is active.
       const bots = new Map<string, User>();
-      const pinned = await storage.getDiscoveryBots();
       for (const [position, type] of ['triviabot', 'supportbot'].entries()) {
         const entry = pinned.find(b => b.type === type);
         if (!entry) continue;
         const { bot, interests: botInterests } = entry;
         bots.set(bot.id, bot);
-        const index = ranked.findIndex(u => u.id === bot.id);
-        if (index >= 0) ranked.splice(index, 1);
         ranked.splice(position, 0, {
           id: bot.id, interests: botInterests, isRegistered: !!bot.isRegistered, distance: null,
+          isNewcomer: false, hasBadge: false, step: 1,
           matchPercentage: !botInterests.length && !mine.size
             ? 100 : interestMatchFor(mine, botInterests),
         });
@@ -3013,10 +3031,17 @@ I'm always learning! Your feedback helps me improve.`;
         const profile = bots.get(u.id) ?? byId.get(u.id);
         if (!profile) return []; // Deleted or went into ghost mode during this request.
         const badges = badgeMap.get(u.id);
+        const band = distanceBand(u.distance);
+        const around = u.step > 1;
+        const shown = sanitizeUserData(profile);
         return [{
-          ...sanitizeUserData(profile),
+          ...shown,
+          // Being listed here must not tell when someone was last in the app.
+          lastActive: around ? null : shown.lastActive,
+          section: around ? 'around' : 'nearby',
           matchPercentage: u.matchPercentage,
-          distance: u.distance,
+          distanceBand: band,
+          distance: bandDistance(band),
           interests: u.interests,
           primaryBadge: badges?.primaryBadge ?? null,
           badgeCount: badges?.badgeCount ?? 0,
@@ -3080,7 +3105,8 @@ I'm always learning! Your feedback helps me improve.`;
       // Sanitize user data in matches
       const sanitizedMatches = matches.map((match: any) => ({
         ...sanitizeUserData(match),
-        distance: match.distance,
+        distanceBand: distanceBand(match.distance),
+        distance: bandDistance(distanceBand(match.distance)),
         interests: match.interests,
         matchScore: match.matchScore,
         matchPercentage: match.matchPercentage
