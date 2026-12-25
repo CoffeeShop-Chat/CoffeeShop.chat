@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldRefreshLastActive, LAST_ACTIVE_REFRESH_MS } from "../../server/lastActive";
+import { shouldRefreshLastActive, visibleLastActive, LAST_ACTIVE_REFRESH_MS, ONLINE_WINDOW_MS } from "../../server/lastActive";
 
 describe("shouldRefreshLastActive", () => {
   const now = new Date("2026-12-16T12:00:00Z");
@@ -28,4 +28,17 @@ describe("shouldRefreshLastActive", () => {
   it("refreshes well inside the one-hour discovery window", () => {
     expect(LAST_ACTIVE_REFRESH_MS).toBeLessThanOrEqual(60_000);
   });
+});
+
+describe("visibleLastActive", () => {
+  const now = Date.UTC(2026, 11, 26, 12);
+  const seen = (msAgo: number, showOnlineStatus = true) =>
+    visibleLastActive({ showOnlineStatus, lastActive: new Date(now - msAgo) }, now);
+  it("gives the time only while the person is online now", () => {
+    expect(seen(0)).toEqual(new Date(now));
+    expect(seen(ONLINE_WINDOW_MS - 1)).not.toBeNull();
+    expect(seen(ONLINE_WINDOW_MS)).toBeNull();
+    expect(visibleLastActive({ showOnlineStatus: true, lastActive: null }, now)).toBeNull();
+  });
+  it("gives nothing for someone who hides their status", () => expect(seen(0, false)).toBeNull());
 });

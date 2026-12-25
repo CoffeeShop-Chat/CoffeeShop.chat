@@ -65,6 +65,18 @@ describe("a quiet area", () => {
     expect(matches.body.matches.find((m: any) => m.username === near.username)).toMatchObject({ distance: 10, distanceBand: "under10" });
   });
 
+  it("does not tell when a person was here through their profile or chat card either", async () => {
+    const me = await person(here);
+    const online = await person(here);
+    const earlier = await person({ ...km(200), lastActive: hoursAgo(3) });
+    for (const path of ["", "/card"]) {
+      const read = async (user: TestUser) =>
+        (await request(app).get(`/api/users/${user.id}${path}`).set("Cookie", cookie(me)).expect(200)).body.lastActive;
+      expect(await read(earlier)).toBeNull();
+      expect(await read(online)).toBeTruthy();
+    }
+  });
+
   it("leaves out ghosts, ignored, banned, safety-held and bot accounts", async () => {
     const me = await person(here);
     const away = { ...km(200), lastActive: hoursAgo(2) };

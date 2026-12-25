@@ -6,6 +6,7 @@ import type { Express, Response, RequestHandler } from "express";
 import { getAgeCheck, startAgeCheck, refreshAgeCheck, expireAgeSessions } from "./ageVerification";
 import { DISCOVERY_MIN_PEOPLE, kmBetween, loadAround, stepOf, widen } from "./aroundDiscovery";
 import { FIRST_PAGE_PEOPLE, dailySeed, isNewcomer, mixFirstPage, orderPeople } from "./discoveryOrder";
+import { visibleLastActive } from "./lastActive";
 import { bandDistance, distanceBand } from "./locationPrivacy";
 import { contactPaused, getSessionAccess, hasSafetyHold, heldResponse, checkBeforePublish } from "./safetyReview";
 import { assessAge, requiresHold } from "./ageAssessment";
@@ -333,7 +334,7 @@ function sanitizeUserData(user: ProfileSummary): Partial<User> & { isPro: boolea
     bio: user.bio,
     city: user.city,
     country: user.country,
-    lastActive: user.showOnlineStatus ? user.lastActive : null,
+    lastActive: visibleLastActive(user),
     createdAt: user.createdAt,
     averageRating: user.averageRating,
     ratingCount: user.ratingCount,
