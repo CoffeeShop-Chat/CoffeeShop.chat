@@ -9,7 +9,7 @@ import { ANALYTICS_PATHS, analyticsPath, trackPageView } from "@/lib/analytics";
 import { ADMIN_PANEL_PATH_META } from "@shared/adminPanelPath";
 
 const html = readFileSync("client/index.html", "utf8").replace("%VITE_GA4_MEASUREMENT_ID%", "G-TEST");
-const loader = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(s => s.includes("gtag/js"))!;
+const loader = html.split("<script>").slice(1).map(s => s.split("</script>")[0]).find(s => s.includes("gtag/js"))!;
 
 /** Runs the page's own loader against a stand-in browser. */
 function load(path: string, { admin = false, referrer = "" } = {}) {
