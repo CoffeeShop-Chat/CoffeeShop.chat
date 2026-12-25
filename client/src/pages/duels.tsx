@@ -13,6 +13,7 @@ import {
 } from "@/lib/duelApi";
 import { StampAvatar } from "@/components/duels/StampAvatar";
 import { duelRowSummary } from "@/lib/duelRow";
+import { foldFinished, splitDuels } from "@/lib/duelSections";
 import { expiresInLabel } from "@/lib/duelExpiry";
 import { CountdownRing } from "@/components/duels/CountdownRing";
 import { VersusBlock } from "@/components/duels/VersusBlock";
@@ -208,6 +209,8 @@ export default function Duels() {
   const [phase, setPhase] = useState<Phase>("hub");
   const [stats, setStats] = useState<MyStats | null>(null);
   const [duels, setDuels] = useState<EnrichedDuel[]>([]);
+  // "Finished" shows its five newest until asked for the rest.
+  const [showAllFinished, setShowAllFinished] = useState(false);
   // Pending incoming challenge being previewed before the recipient accepts.
   const [challenge, setChallenge] = useState<{ opponentScore: number | null; yourRating: number | null; oppRating: number | null; youChallenged?: boolean } | null>(null);
   const [duelId, setDuelId] = useState<string | null>(null);
@@ -408,6 +411,9 @@ export default function Duels() {
 
   // ── HUB ────────────────────────────────────────────────────────────────────
   function Hub() {
+    const { inPlay, finished } = splitDuels(duels);
+    const finishedShown = foldFinished(finished, showAllFinished);
+    const playRow = (d: EnrichedDuel) => d.isBotOpponent ? resumeDuel(d.id, true, d.opponentUsername) : openChallenge(d);
     return (
       <>
         <div className="flex items-center justify-end mb-5">
@@ -470,11 +476,6 @@ export default function Duels() {
           </GhostButton>
         )}
 
-        <SectionHead
-          label="active duels"
-          trailing={<span className="font-mono text-[11px] text-muted-foreground">{duels.length}</span>}
-        />
-
         {duels.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border px-5 py-9 text-center">
             <div className="mx-auto mb-3.5 w-16 h-16 rounded-2xl border border-dashed border-border grid place-items-center text-muted-foreground">
@@ -487,15 +488,41 @@ export default function Duels() {
             <GhostButton data-testid="duels-play-bot" onClick={() => startDuel({ vsBot: true })}>Play DuelBot</GhostButton>
           </div>
         ) : (
-          <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
-            {duels.map(d => (
-              <DuelRow
-                key={d.id}
-                d={d}
-                onPlay={(d) => d.isBotOpponent ? resumeDuel(d.id, true, d.opponentUsername) : openChallenge(d)}
-              />
-            ))}
-          </div>
+          <>
+            {/* An empty section is left out, heading and all. */}
+            {inPlay.length > 0 && (
+              <section data-testid="duels-in-play" className="mb-[22px]">
+                <SectionHead
+                  label="in play"
+                  trailing={<span className="font-mono text-[11px] text-muted-foreground">{inPlay.length}</span>}
+                />
+                <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
+                  {inPlay.map(d => <DuelRow key={d.id} d={d} onPlay={playRow} />)}
+                </div>
+              </section>
+            )}
+            {finished.length > 0 && (
+              <section data-testid="duels-finished">
+                <SectionHead
+                  label="finished"
+                  trailing={<span className="font-mono text-[11px] text-muted-foreground">{finished.length}</span>}
+                />
+                <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
+                  {finishedShown.rows.map(d => <DuelRow key={d.id} d={d} onPlay={playRow} />)}
+                  {finishedShown.hiddenTotal !== null && (
+                    <button
+                      type="button"
+                      data-testid="duels-show-all"
+                      onClick={() => setShowAllFinished(true)}
+                      className="block w-full min-h-[48px] font-mono text-[11px] uppercase tracking-cap text-crema-text hover:bg-accent hover:text-accent-foreground"
+                    >
+                      Show all {finishedShown.hiddenTotal}
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
         )}
       </>
     );
