@@ -38,8 +38,9 @@ export function generateDiceBearUrl(params: AvatarGenerationParams): string {
                 params.gender === 'Female' ? 'avataaars' :
                 'bottts';
 
-  // Use DiceBear CDN directly - more reliable than backend proxy
-  return `https://api.dicebear.com/7.x/${style}/png?seed=${encodeURIComponent(seed)}&size=200`;
+  // Through our own server, like web: asking DiceBear directly would show it the
+  // phone's address. The server path only; show it with resolveAvatarUrl().
+  return `/api/avatars/preview/${style}/${encodeURIComponent(seed)}`;
 }
 
 export function generateAvatarFromUser(user: Partial<User> & { username?: string; interests?: string[] }): string {

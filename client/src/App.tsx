@@ -80,11 +80,7 @@ function Router() {
 
   // Track page views on route changes
   useEffect(() => {
-    trackPageView({
-      page_path: location,
-      page_location: window.location.href,
-      page_title: document.title,
-    });
+    trackPageView(location);
   }, [location]);
 
   if ((underReview || banned) && !adminBase && !["/privacy", "/terms", "/child-safety", "/about"].includes(location)) {

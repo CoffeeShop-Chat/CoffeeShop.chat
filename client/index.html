@@ -35,25 +35,23 @@
     <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
     
     <!-- Preconnect to critical origins -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
-
-    <!-- Café Quotidien type system: Bricolage Grotesque (display), Geist (body), JetBrains Mono (utility),
-         Young Serif (the name only) -->
-    <link
-      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Young+Serif&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     
-    <!-- Defer Google Analytics to after page load -->
+    <!-- Google Analytics, after page load and only on the public pages listed here. Login-link,
+         email-verification and password-reset addresses contain a live token, and the admin panel's
+         address is private: Google's script reads the page address by itself, so it must not be
+         loaded there at all. Keep the list equal to ANALYTICS_PATHS in src/lib/analytics.ts
+         (tests/unit/analyticsPageAddress.test.ts). -->
     <script>
       window.addEventListener('load', function() {
         window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
+        var publicPages = ['/', '/terms', '/privacy', '/child-safety', '/about', '/duels', '/friends'];
+        var path = window.location.pathname.replace(/\/+$/, '') || '/';
+        if (publicPages.indexOf(path) === -1 || document.querySelector('meta[name="admin-panel-path"]')) return;
         if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
           var script = document.createElement('script');
           script.async = true;
@@ -64,6 +62,13 @@
           function gtag(){dataLayer.push(arguments);}
           window.gtag = gtag;
           gtag('js', new Date());
+          // Every event, Google's automatic ones included, carries these instead of the raw
+          // address and referrer. The previous page of our own may have been a login link.
+          var sameSite = document.referrer.indexOf(window.location.origin + '/') === 0;
+          gtag('set', {
+            page_location: window.location.origin + path,
+            page_referrer: sameSite ? '' : document.referrer
+          });
           gtag('config', window.GA4_MEASUREMENT_ID, {
             send_page_view: false
           });
