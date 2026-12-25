@@ -54,6 +54,7 @@ import { generateAvatarFromUser } from "@shared/avatarUtils";
 import { z } from "zod";
 import { randomUUID, randomInt } from "crypto";
 import { scoreAndRankMatches, interestMatchFor } from "./matchService";
+import { cardDistanceKm, uniqueInterests } from "./personCard";
 import { queueContentFlag, queueMessageFlag } from "./contentFlagReports";
 import {
   isNewAccount,
@@ -3181,6 +3182,44 @@ I'm always learning! Your feedback helps me improve.`;
     } catch (error) {
       console.error('Get user interests error:', error);
       res.status(500).json({ message: 'Failed to get user interests' });
+    }
+  });
+
+  // The person card for the app's chat window: what the Discover card shows
+  // about this person, for this viewer. Nothing Discover would not show.
+  app.get('/api/users/:id/card', authenticateSession, apiLimiter, async (req, res) => {
+    try {
+      const viewer = (req as any).user;
+      const { id } = req.params;
+      const notFound = () => res.status(404).json({ message: 'User not found' });
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return notFound();
+      const person = await storage.getUser(id);
+      // Ignored in either direction: as invisible here as everywhere else.
+      if (!person || (await getHiddenUserIds(viewer.id)).has(id)) return notFound();
+
+      const [theirs, mine, badgeMap] = await Promise.all([
+        storage.getUserInterests(id),
+        storage.getUserInterests(viewer.id),
+        person.isRegistered ? getBadgesForUsers([id]) : Promise.resolve(new Map()),
+      ]);
+      const interests = uniqueInterests(theirs);
+      const badges = badgeMap.get(id);
+      const band = distanceBand(cardDistanceKm(viewer, person));
+      res.set('Cache-Control', 'private, no-store');
+      res.json({
+        ...sanitizeUserData(person),
+        interests,
+        // The ones this viewer has too, so the app can say "you both like …".
+        sharedInterests: interests.filter(interest => mine.includes(interest)),
+        matchPercentage: interestMatchFor(new Set(mine), interests),
+        distanceBand: band,
+        distance: bandDistance(band),
+        primaryBadge: badges?.primaryBadge ?? null,
+        badgeCount: badges?.badgeCount ?? 0,
+      });
+    } catch (error) {
+      console.error('Get person card error:', describeDbError(error));
+      res.status(500).json({ message: 'Failed to get user' });
     }
   });
 

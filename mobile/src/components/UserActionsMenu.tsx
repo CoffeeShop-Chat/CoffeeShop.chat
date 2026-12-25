@@ -30,6 +30,11 @@ interface UserActionsMenuProps {
   onRate: () => void;
   onReport: () => void;
   onIgnore: () => void;
+  /** Opened from inside the chat with this person: no "Send message" (you are
+   *  there), and no "Rate" row (the caller passes the stars as `children`). */
+  inChat?: boolean;
+  /** More about the person, shown between the interests and the actions. */
+  children?: React.ReactNode;
 }
 
 /**
@@ -50,10 +55,14 @@ export function UserActionsMenu({
   onRate,
   onReport,
   onIgnore,
+  inChat = false,
+  children,
 }: UserActionsMenuProps) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
-  const actions = actionsFor(user.username);
+  const actions = actionsFor(user.username).filter(
+    action => !(inChat && (action === 'message' || action === 'rate')),
+  );
   const { shown, more } = shownInterests(user.interests);
 
   // Swipe down to close. The sheet follows the finger; letting go either
@@ -232,17 +241,21 @@ export function UserActionsMenu({
             </View>
           )}
 
-          <Button
-            mode="contained"
-            icon="message-text"
-            onPress={run(onMessage)}
-            accessibilityLabel="Send message"
-            style={styles.primary}
-            contentStyle={styles.primaryContent}
-            labelStyle={styles.primaryLabel}
-          >
-            Send message
-          </Button>
+          {children}
+
+          {actions.includes('message') && (
+            <Button
+              mode="contained"
+              icon="message-text"
+              onPress={run(onMessage)}
+              accessibilityLabel="Send message"
+              style={styles.primary}
+              contentStyle={styles.primaryContent}
+              labelStyle={styles.primaryLabel}
+            >
+              Send message
+            </Button>
+          )}
 
           <View style={[styles.group, group]}>
             {row(
@@ -251,7 +264,7 @@ export function UserActionsMenu({
               'sword-cross',
               onChallenge,
               false,
-              false,
+              !actions.includes('rate'),
             )}
             {row('rate', 'Rate', 'star-outline', onRate, false, true)}
           </View>

@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
-import {PaperProvider} from 'react-native-paper';
+import {PaperProvider, Text} from 'react-native-paper';
 import {cafeLightTheme} from '@/theme/cafeQuotidien';
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -112,3 +112,33 @@ describe('UserActionsMenu (person sheet)', () => {
   });
 });
 
+// Opened from the chat with this person (a tap on the chat header).
+describe('inside a chat', () => {
+  const renderInChat = (h = handlers()) => {
+    act(() => {
+      tree = renderer.create(
+        <PaperProvider theme={cafeLightTheme}>
+          <UserActionsMenu visible inChat user={person} {...h}>
+            <Text testID="more-about">Night-shift nurse.</Text>
+          </UserActionsMenu>
+        </PaperProvider>,
+      );
+    });
+    const labels = tree!.root
+      .findAll(node => typeof node.props.accessibilityLabel === 'string' && typeof node.props.onPress === 'function')
+      .map(node => node.props.accessibilityLabel as string);
+    return {labels: Array.from(new Set(labels)), h};
+  };
+
+  it('does not offer "Send message" (you are already there) or the Rate row', () => {
+    const {labels} = renderInChat();
+    expect(labels).not.toContain('Send message');
+    expect(labels).not.toContain('Rate');
+    expect(labels).toEqual(expect.arrayContaining(['Challenge to a duel', 'Report', 'Ignore']));
+  });
+
+  it('shows what the caller adds about the person', () => {
+    renderInChat();
+    expect(tree!.root.findAll(node => node.props.testID === 'more-about').length).toBeGreaterThan(0);
+  });
+});
