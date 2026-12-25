@@ -36,7 +36,7 @@ The Vite + React web application.
 client/
 ├── index.html            # Vite entry HTML; CSP nonce injection in production
 ├── public/               # Static assets served as-is (incl. PRIVACY.md, TOS.md)
-│                         #   assets/ — Café Quotidien brand marks: icons/ (logo-cup, saucer, city-globe, local-rings, constellation), logo-cup-light/dark.svg, og-card.svg + og-card.png (1200×630 social card; referenced by index.html og:image)
+│                         #   assets/ — Café Quotidien brand marks: icons/ (logo-cup, saucer, city-globe, local-rings, constellation), logo-cup-light/dark.svg, og-card.svg + og-card.png (1200×630 social card; referenced by index.html og:image). Every cup here, favicon.svg and favicon.png (tab icon + browser-notification icon) are written by scripts/renderBrandAssets.mjs — do not edit them by hand
 └── src/
     ├── App.tsx            # Root component: providers + Wouter routes
     ├── main.tsx           # ReactDOM.createRoot entry point
@@ -69,7 +69,7 @@ client/
                            #     join pass (code and/or proof coordinates) threads through home.tsx into OnboardingFlow, which then skips its
                            #     own invite step.
                            #   onboarding/JoinGate.tsx + NearbyCard.tsx — which cards a newcomer sees for the joining rule; "I'm here" location check
-                           #   ui/ — shadcn primitives + brand marks: CoffeeMark.tsx (line-art cup + animated steam, on the landing/onboarding brand block), StampAvatar
+                           #   ui/ — shadcn primitives + brand marks: CoffeeMark.tsx (the CoffeeShop mark, a cup that is also a speech bubble: display cut with steam that rises on the landing page, glyph cut in the web app header), StampAvatar
                            #   duels/ — StampAvatar, CountdownRing, VersusBlock (duel-screen primitives)
                            #   friends/ — AddFriend.tsx (4-state inline add-friend affordance, status-driven)
                            #   badges/ — BadgeChip.tsx (inline chip, active-users/chat-header/friend rows),
@@ -230,8 +230,9 @@ mobile/
 ├── app.json          # { name: "CoffeeShopMobile", displayName: "CoffeeShopMobile" }
 ├── android/          # Android project files (Gradle, google-services.json goes here)
 ├── ios/              # iOS project files (CocoaPods)
+├── assets/icon/      # app-icon.svg + play-store-icon-512.png, written by ../scripts/renderBrandAssets.mjs
 ├── assets/fonts/     # Bundled OFL font assets (Bricolage Grotesque SemiBold, Geist Regular+Medium,
-│                     #   JetBrains Mono Regular) — sources + licenses in OFL-LICENSES.md; linked via
+│                     #   JetBrains Mono Regular, Young Serif Regular for the name only) — sources + licenses in OFL-LICENSES.md; linked via
 │                     #   react-native.config.js + react-native-asset (Android copy + iOS plist/pbxproj)
 └── src/
     ├── theme/        # cafeQuotidien.ts — app-wide Café Quotidien light+dark MD3 themes (roundness: 3,
@@ -331,6 +332,7 @@ Standalone Node/TypeScript utility scripts (run with `tsx`) plus operational she
 
 | File | Purpose |
 |------|---------|
+| `scripts/renderBrandAssets.mjs` | Writes every static copy of the CoffeeShop mark from one 24 x 24 drawing: the SVG sources (tab icon, logo files, share card, app icon) and, through headless Chrome, the PNGs (browser-notification icon, share card, iPhone and Play Store icons, Android 7 launcher icons, the in-app glyph, the iPhone launch mark). `node scripts/renderBrandAssets.mjs`; `CHROME_BIN` overrides the browser. The hand-written copies (`CoffeeMark.tsx`, the Android vector drawables) are pinned to it by `tests/unit/cupMark.test.ts` and `mobile/src/utils/brandAssets.test.ts` |
 | `scripts/ensure-trivia-questions.ts` | Checks minimum trivia question count and seeds if below threshold (`npm run ensure:trivia`) |
 | `scripts/backfill-trivia-hash.ts` | Computes `normalized_hash` for all existing questions and NULLs the hash on deactivated duplicates — run before `db:push` on DBs that already have questions (`npm run backfill:trivia:hash`) |
 | `scripts/ensureAvatarsPopulated.ts` | Back-fills missing `avatarUrl` for existing users |

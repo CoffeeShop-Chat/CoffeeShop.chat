@@ -349,7 +349,7 @@ mobile/
 
 ## Café Quotidien fonts — iOS type known-unverified
 
-The four bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plist `UIAppFonts` + pbxproj resources), **but the theme's `fontFamily` strings are Android-only names**: Android resolves a family by TTF *filename* (`BricolageGrotesque_600SemiBold` etc.), while iOS resolves by the font's *internal* family/PostScript name (`Bricolage Grotesque SemiBold`, `Geist`, `JetBrains Mono`, …) — the two do not match. On iOS the Café type will therefore NOT resolve (dev builds log "Unrecognized font family"; release silently falls back to San Francisco) until the families are `Platform.select`ed or the TTF name tables are patched to match the filenames. Android is the beta target; treat iOS typography as known-broken, not done.
+The five bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plist `UIAppFonts` + pbxproj resources), **but the theme's `fontFamily` strings are Android-only names** (all except Young Serif, the name's font, whose file is named after its PostScript name `YoungSerif-Regular` so that one string resolves on both platforms; not yet seen on an iPhone screen): Android resolves a family by TTF *filename* (`BricolageGrotesque_600SemiBold` etc.), while iOS resolves by the font's *internal* family/PostScript name (`Bricolage Grotesque SemiBold`, `Geist`, `JetBrains Mono`, …) — the two do not match. On iOS the Café type will therefore NOT resolve (dev builds log "Unrecognized font family"; release silently falls back to San Francisco) until the families are `Platform.select`ed or the TTF name tables are patched to match the filenames. Android is the beta target; treat iOS typography as known-broken, not done.
 
 ---
 

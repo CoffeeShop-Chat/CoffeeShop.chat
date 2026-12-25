@@ -62,6 +62,7 @@
 		<string>BricolageGrotesque_600SemiBold.ttf</string>
 		<string>Geist_500Medium.ttf</string>
 		<string>Geist_400Regular.ttf</string>
+		<string>YoungSerif-Regular.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

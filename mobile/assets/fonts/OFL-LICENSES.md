@@ -1,6 +1,6 @@
 # Bundled Font Licenses (SIL Open Font License 1.1)
 
-All four TTFs bundled under `mobile/assets/fonts/` are licensed under the
+All five TTFs bundled under `mobile/assets/fonts/` are licensed under the
 [SIL Open Font License, Version 1.1](https://openfontlicense.org). The OFL
 permits bundling, embedding, and redistribution (including in a compiled
 mobile app) without royalty, provided the font names and this notice are
@@ -88,11 +88,38 @@ via `fontTools.ttLib` before being committed.
 
 ---
 
+## Young Serif — Regular (400)
+
+Used for the name only ("CoffeeShop.Chat", "Coffeeshop" in a headline); added
+2026-12-25 with the speech-bubble cup mark.
+
+- **File:** `YoungSerif-Regular.ttf`
+- **Family / style:** Young Serif, Regular (static; the family has this one weight)
+- **Version:** 3.003
+- **Copyright:** Copyright 2023 The Young Serif Project Authors (https://github.com/noirblancrouge/YoungSerif)
+- **Designer:** Bastien Sozeau
+- **Source URL (fetched from):**
+  `https://raw.githubusercontent.com/google/fonts/main/ofl/youngserif/YoungSerif-Regular.ttf`
+  (106,608 bytes; SHA-256
+  `42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523`)
+- **Why this file name:** it is the font's own PostScript name. iOS finds a
+  font by its internal name and Android by its file name, so only a file named
+  after the PostScript name answers to one `fontFamily` string
+  (`YoungSerif-Regular`) on both.
+- **Verification:** `file` → `TrueType Font data`. Table list read directly:
+  `fvar` absent (not variable), name 1 = "Young Serif", name 6 =
+  "YoungSerif-Regular", `OS/2.usWeightClass` = 400, name 13 = the OFL 1.1 notice.
+- **License notice (from the font's name table):**
+  > Copyright 2023 The Young Serif Project Authors (https://github.com/noirblancrouge/YoungSerif)
+  > This Font Software is licensed under the SIL Open Font License, Version 1.1.
+
+---
+
 ## Full OFL 1.1 text
 
-All three fonts ship the identical SIL OFL 1.1 legal text (only the leading
+All four families ship the identical SIL OFL 1.1 legal text (only the leading
 copyright line differs, reproduced per-font above). Canonical text:
 https://openfontlicense.org — reserved font names are not asserted by any of
-the three projects beyond the family name itself, so no renaming restriction
+the four projects beyond the family name itself, so no renaming restriction
 applies to the filenames used here (which are chosen to match the app's
 `fontFamily` strings, per Android's filename-is-family-name resolution).

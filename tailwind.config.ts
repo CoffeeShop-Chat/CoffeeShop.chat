@@ -7,6 +7,8 @@ export default {
     extend: {
       fontFamily: {
         display: ['"Bricolage Grotesque"', "Geist", "ui-sans-serif", "sans-serif"],
+        // The name only ("coffeeshop."), never headlines or running text.
+        wordmark: ['"Young Serif"', "Georgia", "serif"],
         sans: ["Geist", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ['"JetBrains Mono"', "ui-monospace", "Menlo", "monospace"],
       },

@@ -25,8 +25,8 @@ repeat the keystore/signing steps, only links to them.
   **This is fixed at first upload — it cannot be changed later.** Confirm it's correct before
   the first upload.
 - Store listing app icon (512×512 PNG, required): use
-  `mobile/assets/icon/play-store-icon-512.png` — pre-rendered from the design's icon SVG
-  (`mobile/assets/icon/app-icon.svg`, same artwork as the launcher icon).
+  `mobile/assets/icon/play-store-icon-512.png` — rendered by `scripts/renderBrandAssets.mjs`
+  together with `mobile/assets/icon/app-icon.svg` (same artwork as the launcher icon).
 
 ## 3. Closed testing track
 

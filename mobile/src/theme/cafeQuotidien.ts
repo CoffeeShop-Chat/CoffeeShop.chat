@@ -20,6 +20,19 @@ const fonts = configureFonts({
   },
 });
 
+/**
+ * The name's own font — Young Serif — for "CoffeeShop.Chat" and for the word
+ * "Coffeeshop" in a headline. Never for other headlines, running text, buttons
+ * or notifications. Spread it LAST in a style list: the family has one weight,
+ * so a `fontWeight: 'bold'` left in force would make the system fake one.
+ * (File and family are the font's PostScript name, the one string both iOS and
+ * Android resolve; see mobile/assets/fonts/OFL-LICENSES.md.)
+ */
+export const wordmarkStyle = {
+  fontFamily: 'YoungSerif-Regular',
+  fontWeight: '400',
+} as const;
+
 const customLight = {
   cremaText: '#9A4526',
   warn: '#C68A2E',

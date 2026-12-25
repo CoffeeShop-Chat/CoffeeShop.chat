@@ -1,5 +1,6 @@
 import { MapPin } from 'lucide-react';
 import { useUser } from '@/contexts/UserContext';
+import { CoffeeMark } from '@/components/ui/CoffeeMark';
 
 export function AppHeader() {
   const { user } = useUser();
@@ -26,7 +27,10 @@ export function AppHeader() {
           </div>
           <div>
             {/* Brand wordmark, not a page heading — keep one <h1> per view. */}
-            <div className="font-bold text-foreground">☕ Coffeeshop</div>
+            <div className="flex items-center gap-1.5 text-foreground" data-testid="header-wordmark">
+              <CoffeeMark cut="glyph" size={18} decorative />
+              <span className="font-wordmark text-[17px] leading-[22px]">Coffeeshop</span>
+            </div>
             <p className="text-xs text-muted-foreground">{locationDisplay}</p>
           </div>
         </div>

@@ -87,7 +87,10 @@ implementation spec: `docs/superpowers/specs/2026-07-11-mobile-cafe-quotidien-th
 
 Bundled as OFL-licensed assets (sources + licenses in
 `mobile/assets/fonts/OFL-LICENSES.md`): Bricolage Grotesque SemiBold, Geist Regular +
-Medium, JetBrains Mono Regular. Linked via `mobile/react-native.config.js`
+Medium, JetBrains Mono Regular, and Young Serif Regular. Young Serif is the name's font
+only (`wordmarkStyle` in `theme/cafeQuotidien.ts`: "CoffeeShop.Chat" on the welcome screen,
+"Coffeeshop" in the step-2 headline); its file is named after its PostScript name
+(`YoungSerif-Regular.ttf`), so the one `fontFamily` string resolves on iOS and Android. Linked via `mobile/react-native.config.js`
 (`assets: ['./assets/fonts']`) + `react-native-asset` — Android copies the `.ttf` files into
 `android/app/src/main/assets/fonts/`; iOS registers them in `Info.plist` (`UIAppFonts`) and
 the Xcode project (`project.pbxproj`).
