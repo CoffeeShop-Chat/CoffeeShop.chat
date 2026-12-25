@@ -1,7 +1,7 @@
 # Discovery variety: design
 
 Date: 2026-12-25
-Status: draft, awaiting founder review. Not implemented.
+Status: approved by the founder on 2026-12-25. Not implemented.
 
 ## Problem
 
@@ -137,9 +137,9 @@ someone was last here even though the screen does not.
 - Update the API page, feature overview, roadmap, privacy page section 9 and `CLAUDE.md`.
 - `TOS.md` 4.1 and `PRIVACY.md` say displayed distance is snapped to a ~1.1 km grid. It
   should now say broad ranges are shown.
-- **Founder decision before release:** the privacy text should also say that people outside
-  the area may see a profile, for up to 24 hours after its last activity. The founder decides
-  whether this counts as a change needing advance notice.
+- The privacy text must also say that people outside the area may see a profile, for up to 24
+  hours after its last activity. **Founder decision (2026-12-25):** update the policy with the
+  release, without advance notice, because there are no existing users yet.
 
 ## Not measured
 
