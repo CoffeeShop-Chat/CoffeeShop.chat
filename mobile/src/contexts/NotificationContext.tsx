@@ -6,7 +6,7 @@ import React, {
   useCallback,
   ReactNode,
 } from 'react';
-import {Platform, PermissionsAndroid, Alert} from 'react-native';
+import {Platform, PermissionsAndroid} from 'react-native';
 import messaging, {
   FirebaseMessagingTypes,
 } from '@react-native-firebase/messaging';
@@ -189,6 +189,17 @@ export function NotificationProvider({children}: {children: ReactNode}) {
         });
         break;
 
+      case 'duel_challenge':
+      case 'duel_turn':
+        // A duel is waiting: the Duels tab lists it with a Play button.
+        navigate('MainTabs', {screen: 'Duels'});
+        break;
+
+      case 'friend_request':
+        // The request sits in Discover (Accept / Decline on the person's card).
+        navigate('MainTabs', {screen: 'Discover'});
+        break;
+
       case 'rating':
         // Navigate to profile
         navigate('MainTabs', {
@@ -226,21 +237,12 @@ export function NotificationProvider({children}: {children: ReactNode}) {
         async (remoteMessage: FirebaseMessagingTypes.RemoteMessage) => {
           console.log('Foreground notification received:', remoteMessage);
 
-          // Show local notification or custom UI
-          const {notification, data} = remoteMessage;
-          if (notification) {
-            Alert.alert(
-              notification.title || 'New Notification',
-              notification.body || '',
-              [
-                {text: 'Dismiss', style: 'cancel'},
-                {
-                  text: 'View',
-                  onPress: () => handleNotificationPress(data),
-                },
-              ],
-            );
-          }
+          // Nothing is shown here, on purpose. This used to raise a system
+          // dialog ("New like — Someone liked your post — DISMISS / VIEW") that
+          // blocked the screen until tapped, one per like or comment, stacked
+          // (launch test, 2026-12-25). A message that arrives while the app is
+          // open already shows the in-app banner from the live connection
+          // (NewMessageBanner); likes and comments show as counts in the feed.
         },
       );
 

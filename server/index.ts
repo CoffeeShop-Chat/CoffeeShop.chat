@@ -103,6 +103,14 @@ try {
     console.error("[startup] demographics normalization skipped:", error);
   }
 
+  // Every boot (idempotent): one row per (user, interest). Never blocks startup.
+  try {
+    const { removeDuplicateInterests } = await import("./migrations/removeDuplicateInterests");
+    await removeDuplicateInterests();
+  } catch (error) {
+    console.error("[startup] duplicate-interest clean-up skipped:", error);
+  }
+
   // Idempotent, self-healing: GiST indexes on ST_Point(longitude, latitude)::geography
   // for posts and users, the exact expression the local feed and match
   // candidates filter on. `db:push` drops them (drizzle-kit does not know

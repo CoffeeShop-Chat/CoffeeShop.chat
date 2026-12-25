@@ -186,7 +186,10 @@ export interface DiscoveryCandidate {
   id: string;
   isRegistered: boolean;
   interests: string[];
-  distance: number;
+  /** Kilometres between two GPS positions, or null when there is nothing to measure
+   *  (the viewer or the other person has no GPS position). Never 0 as a stand-in:
+   *  the clients print 0 as "< 1 km". */
+  distance: number | null;
 }
 
 export interface IStorage {
@@ -480,7 +483,7 @@ export class DatabaseStorage implements IStorage {
     const cutoff = new Date(Date.now() - 3600000).toISOString();
     const result = await db.execute<RecentRow>(sql`
       SELECT u.*, ARRAY_TO_JSON(ARRAY(
-        SELECT i.interest FROM ${userInterests} i WHERE i.user_id = u.id
+        SELECT DISTINCT i.interest FROM ${userInterests} i WHERE i.user_id = u.id
       )) AS interests
       FROM (
         SELECT id, latitude, longitude, country, city, is_registered, last_active,
@@ -665,7 +668,7 @@ export class DatabaseStorage implements IStorage {
     const rows = recent ?? await this.queryCandidates(viewer, radiusKm);
     const candidates: DiscoveryCandidate[] = [];
     for (const row of rows) {
-      let distance = 0;
+      let distance: number | null = null;
       if (row.gps && lat != null && lng != null && row.latitude != null && row.longitude != null) {
         const km = this.calculateDistance(snapCoord(lat), snapCoord(lng),
           snapCoord(row.latitude), snapCoord(row.longitude));
@@ -715,7 +718,7 @@ export class DatabaseStorage implements IStorage {
         FROM candidates GROUP BY id, latitude, longitude, is_registered
       )
       SELECT c.*, ARRAY_TO_JSON(ARRAY(
-        SELECT i.interest FROM ${userInterests} i WHERE i.user_id = c.id
+        SELECT DISTINCT i.interest FROM ${userInterests} i WHERE i.user_id = c.id
       )) AS interests
       FROM unique_users c
     `);

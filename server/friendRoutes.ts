@@ -62,6 +62,10 @@ async function withInterests(users: User[]): Promise<ReturnType<typeof sanitizeF
 export function registerFriendRoutes(app: Express, deps: {
   authenticateSession: RequestHandler; csrfProtection: RequestHandler;
   apiLimiter: RequestHandler; friendRequestLimiter: RequestHandler;
+  /** Tell the other person a request arrived (live event, and a push when their
+   *  app is off screen). Called only for a NEW request, never for the silent
+   *  no-op paths, so a declined person is not pinged again. */
+  notifyFriendRequest?: (addresseeId: string, fromUsername: string) => void;
 }): void {
   const { authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter } = deps;
 
@@ -108,6 +112,9 @@ export function registerFriendRoutes(app: Express, deps: {
         return res.status(403).json({ message: capMessage(me) });
       }
       await storage.createFriendRequest(me.id, addresseeId);
+      // Friend requests used to arrive without a sign: the other person only
+      // found one by opening Discover or Friends (launch test, 2026-12-25).
+      try { deps.notifyFriendRequest?.(addresseeId, me.username); } catch { /* never fails the request */ }
       res.json({ status: "pending" });
     } catch (error) {
       console.error("Send friend request error:", error);

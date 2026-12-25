@@ -12,6 +12,7 @@ import { CommentsList } from '@/components/comments/CommentsList';
 import { CommentInput } from '@/components/comments/CommentInput';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/hooks/use-toast';
+import { commentErrorMessage } from '@/lib/commentError';
 import { apiClient } from '@/lib/apiClient';
 import type { PostWithAuthor, User, PostCommentWithAuthor } from '@shared/schema';
 import type { UseMutationResult } from '@tanstack/react-query';
@@ -71,6 +72,8 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
       // The post's reply count comes from the feed query; refresh it too.
       queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
     },
+    // Say why. The text stays in the box so nothing typed is lost.
+    onError: (error) => toast({ title: "Reply not posted", description: commentErrorMessage(error), variant: "destructive" }),
   });
 
   // Delete comment mutation
