@@ -48,8 +48,10 @@ order until the total reaches 20. The last step may leave it below 20.
 **Source.** Widening uses a second in-memory snapshot, built like `RecentDiscovery`: the 4,000
 most recently active people of the last 24 hours, reloaded at most every 30 seconds. Quiet
 areas therefore cost no extra query per viewer. `getDiscoveryProfiles` still reads live rows,
-so ghost mode and deletion apply at once. Methods that invalidate the current snapshot also
-invalidate this one. If it fails to load, the response contains `nearby` only.
+so ghost mode and deletion apply at once.
+Bots, banned accounts and accounts on a safety hold are left out of this snapshot: today the
+one-hour window drops them, and a 24-hour one would keep listing them for a day. Other changes
+appear within 30 seconds. If it fails to load, the response contains `nearby` only.
 
 ## 2. Order
 
@@ -113,10 +115,10 @@ someone was last here even though the screen does not.
 
 ## 6. Order of work
 
-1. `fix/launch-test-findings` merges first. It changes the same query and makes a missing
-   distance null instead of 0.
+1. `fix/launch-test-findings` merges first (done, public PR #63).
 2. **Server PR:** sections 1 to 4. Installed clients benefit without an update, though they
-   show `around` people without a heading until step 3.
+   show `around` people without a heading until step 3. Deploy it together with the web part:
+   the current web page would print the banded distance as "10.0 km".
 3. **Web and mobile PRs**, from the approved design.
 
 ## 7. Tests
