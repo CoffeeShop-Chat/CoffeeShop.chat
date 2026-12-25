@@ -29,7 +29,7 @@ describe('the Discover card', () => {
 
   it('takes its distance and age/gender wording from the shared helpers', () => {
     expect(card).toContain("import {distanceLabel, saidFacts} from '@utils/personFacts';");
-    expect(card).toContain('const formatDistance = distanceLabel;');
+    expect(card).toContain('const distanceText = distanceLabel(user);');
     expect(card).not.toContain('No demographics');
     expect(card).not.toMatch(/if \(!distance\) return 'Location not set'/);
   });

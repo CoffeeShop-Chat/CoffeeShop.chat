@@ -17,18 +17,21 @@ describe('saidFacts', () => {
 });
 
 describe('distanceLabel', () => {
-  it('nothing to measure: the location is not set', () => {
-    expect(distanceLabel(null)).toBe('Location not set');
-    expect(distanceLabel(undefined)).toBe('Location not set');
+  it('words the range the server sent, whatever the number beside it says', () => {
+    expect(distanceLabel({distanceBand: 'under10', distance: 10})).toBe('under 10 km');
+    expect(distanceLabel({distanceBand: 'under50', distance: 50})).toBe('10–50 km');
+    expect(distanceLabel({distanceBand: 'under100', distance: 100})).toBe('50–100 km');
+    expect(distanceLabel({distanceBand: 'over100', distance: null})).toBe('over 100 km');
   });
 
-  it('0 km is a real distance (same square of the 1 km grid), not a missing location', () => {
-    expect(distanceLabel(0)).toBe('Less than 1km away');
-    expect(distanceLabel(0.4)).toBe('Less than 1km away');
+  it('says nothing when there is nothing to measure', () => {
+    expect(distanceLabel({distanceBand: null, distance: null})).toBeNull();
+    expect(distanceLabel({distance: null})).toBeNull();
+    expect(distanceLabel({})).toBeNull();
   });
 
-  it('further away', () => {
-    expect(distanceLabel(4.2)).toBe('4.2km away');
-    expect(distanceLabel(37.6)).toBe('38km away');
+  it('turns the exact number of an older server into a range (0 is a real distance)', () => {
+    const labels = [0, 4.2, 37.6, 80, 250].map(distance => distanceLabel({distance}));
+    expect(labels).toEqual(['under 10 km', 'under 10 km', '10–50 km', '50–100 km', 'over 100 km']);
   });
 });

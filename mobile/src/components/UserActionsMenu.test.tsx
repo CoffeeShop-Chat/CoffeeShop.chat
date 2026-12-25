@@ -65,7 +65,7 @@ describe('UserActionsMenu (person sheet)', () => {
   it('shows who the person is: name, details and up to four interests', () => {
     const {texts} = render();
     expect(texts).toContain('WildLion10');
-    expect(texts).toContain('26-35 · Male · Location not set');
+    expect(texts).toContain('26-35 · Male');
     expect(texts).toEqual(expect.arrayContaining(['Sports', 'Politics', 'Philosophy', 'Art', '+2']));
     expect(texts).not.toContain('Music');
   });

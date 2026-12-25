@@ -30,8 +30,7 @@ export function UserCard({
   const {user: currentUser} = useUser();
   const theme = useAppTheme();
 
-  // Format distance
-  const formatDistance = distanceLabel;
+  const distanceText = distanceLabel(user);
 
   // Calculate if user is online (active in last 5 minutes)
   const isOnline = user.lastActive
@@ -65,6 +64,7 @@ export function UserCard({
               <View style={styles.nameRow}>
                 <Text
                   variant="headlineMedium"
+                  numberOfLines={1}
                   style={[styles.username, {color: theme.colors.onSurface}]}>
                   {user.username}
                 </Text>
@@ -88,7 +88,7 @@ export function UserCard({
                   {getDemographics()}
                 </Text>
               )}
-              {!isBot(user.username) && (
+              {!isBot(user.username) && distanceText && (
                 <View style={styles.distanceRow}>
                   <Icon
                     name="map-marker-outline"
@@ -98,7 +98,7 @@ export function UserCard({
                   <Text
                     variant="labelSmall"
                     style={[styles.distance, {color: theme.colors.onSurfaceVariant}]}>
-                    {formatDistance(user.distance)}
+                    {distanceText}
                   </Text>
                 </View>
               )}
@@ -200,12 +200,16 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 4,
   },
+  // A badge that does not fit beside the name goes below it.
   nameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    columnGap: 8,
+    rowGap: 4,
   },
   username: {
+    flexShrink: 1,
     fontSize: 17,
     lineHeight: 22,
   },

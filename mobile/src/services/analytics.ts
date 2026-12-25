@@ -291,13 +291,11 @@ export function trackStarRating(userId: string, rating: number): void {
  * Track filter usage
  */
 export function trackFilterApplied(filters: {
-  maxDistance?: number;
   interests?: string[];
   ageRange?: {min: number; max: number};
   gender?: string;
 }): void {
   provider.logEvent('filter_applied', {
-    has_distance_filter: !!filters.maxDistance,
     interests_count: filters.interests?.length || 0,
     has_age_filter: !!filters.ageRange,
     has_gender_filter: !!filters.gender,
