@@ -462,6 +462,14 @@ export default function Duels() {
           <span className="ml-auto font-mono text-[11px] tracking-[0.1em] opacity-85">Casual →</span>
         </PrimaryButton>
 
+        {/* Practice stays within reach once the list has duels: the only
+            "Play DuelBot" button used to be inside the empty state below. */}
+        {duels.length > 0 && (
+          <GhostButton data-testid="duels-play-bot" className="w-full -mt-2 mb-5" onClick={() => startDuel({ vsBot: true })}>
+            Play DuelBot
+          </GhostButton>
+        )}
+
         <SectionHead
           label="active duels"
           trailing={<span className="font-mono text-[11px] text-muted-foreground">{duels.length}</span>}
@@ -476,7 +484,7 @@ export default function Duels() {
             <p className="text-sm text-muted-foreground max-w-[260px] mx-auto mb-4">
               Take on DuelBot for practice, or challenge someone from the Active tab.
             </p>
-            <GhostButton onClick={() => startDuel({ vsBot: true })}>Play DuelBot</GhostButton>
+            <GhostButton data-testid="duels-play-bot" onClick={() => startDuel({ vsBot: true })}>Play DuelBot</GhostButton>
           </div>
         ) : (
           <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">

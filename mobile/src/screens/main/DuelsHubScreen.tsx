@@ -200,6 +200,20 @@ export function DuelsHubScreen() {
       <Text style={{color: theme.colors.onSurfaceVariant, marginTop: 10}}>
         Ranked duels require both players to use verified mobile apps throughout. Otherwise you play casually without rating changes or Beans. Play without AI or outside help.
       </Text>
+      {/* Practice stays within reach once the list has duels. The only
+          "Play DuelBot" button used to be inside the empty state, so an
+          account with one duel could never start a practice round again
+          (founder, 2026-12-26: there on the emulator, missing on both phones). */}
+      {duels.length > 0 && (
+        <TouchableOpacity
+          testID="duels-play-bot"
+          accessibilityRole="button"
+          style={[styles.ghostBtn, styles.practiceBtn]}
+          onPress={playBot}
+          disabled={loading}>
+          <Text style={styles.ghostBtnText}>Play DuelBot</Text>
+        </TouchableOpacity>
+      )}
       {/* active duels */}
       <View style={styles.sectionHead}>
         <Text style={styles.monoCap}>active duels</Text>
@@ -218,6 +232,8 @@ export function DuelsHubScreen() {
             tab.
           </Text>
           <TouchableOpacity
+            testID="duels-play-bot"
+            accessibilityRole="button"
             style={styles.ghostBtn}
             onPress={playBot}
             disabled={loading}>
@@ -425,6 +441,7 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 11,
     },
     ghostBtnText: {color: t.colors.onSurface, fontWeight: '600', fontSize: 14},
+    practiceBtn: {alignItems: 'center', marginTop: 14, minHeight: 44, justifyContent: 'center'},
     list: {
       borderWidth: 1,
       borderColor: t.colors.outline,
