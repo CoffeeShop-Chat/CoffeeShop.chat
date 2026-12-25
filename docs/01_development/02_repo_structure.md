@@ -40,6 +40,7 @@ client/
 └── src/
     ├── App.tsx            # Root component: providers + Wouter routes
     ├── main.tsx           # ReactDOM.createRoot entry point
+    ├── fonts.css          # @font-face rules for our own font copies in assets/fonts/ (OFL; no Google Fonts)
     ├── index.css          # Tailwind directives + CSS custom properties (design tokens)
     ├── contexts/          # React contexts: UserContext, WebSocketContext, ThemeContext
     ├── pages/             # Top-level route components (home, admin, privacy, auth callbacks, …)

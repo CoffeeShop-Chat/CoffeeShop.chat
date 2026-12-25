@@ -29,7 +29,7 @@ The web client is a React 18 single-page application built with Vite. In develop
 | `<ADMIN_PANEL_PATH>` | `AdminPanel` | Full admin dashboard |
 | `*` | `NotFound` | 404 fallback |
 
-All routes are declared in the `Router` component inside `App.tsx`. GA4 page-view events are fired on every route change via `trackPageView`.
+All routes are declared in the `Router` component inside `App.tsx`. GA4 page-view events are fired on route changes via `trackPageView`, for the public pages in `ANALYTICS_PATHS` only (never login-link, verification, password-reset or admin pages).
 
 **Admin routes come from the server, not the bundle.** `<ADMIN_PANEL_PATH>` is the server's `ADMIN_PANEL_PATH` setting (default `/admin`). The client never hardcodes it: the server adds a `<meta name="admin-panel-path">` tag to the page only when the requested address is the panel's (`server/adminPanelPath.ts`, used by both the production handler in `server/index.ts` and the dev handler in `server/vite.ts`), `client/src/lib/adminPanelPath.ts#adminPanelBase()` reads it once, and `Router` registers the four admin routes only when it is present. Admin pages build their own links with `adminPanelUrl('/login')` and the like — never a literal path. `tests/unit/adminPanelPath.test.ts` pins that `App.tsx`, `shared/constants.ts` and `robots.txt` carry no admin address.
 

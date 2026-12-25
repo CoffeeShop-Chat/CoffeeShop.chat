@@ -4,39 +4,77 @@
 company) ("**the Operator**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 31 December 2026, effective the same day. Versions: /legal/archive.
+**Last updated:** 26 December 2026, effective 31 December 2026. Versions: /legal/archive.
 
 This policy explains what personal data the public beta of CoffeeShop.chat collects, why, and
 your rights. We operate from Bangladesh, where the [Personal Data Protection Act, 2026](https://bdlaws.minlaw.gov.bd/act-print-1692.html)
 governs personal data. The beta is open to anyone aged 18 or over,
 wherever they are; Section 7 explains the rights of users outside Bangladesh.
 
+## In short
+
+- You don't need your real name, phone number or email. An email is optional.
+- Your exact position is never stored. Other people see a broad distance range, and your city if
+  you set one.
+- We don't sell data or show ads. The website uses Google Analytics; the mobile app does not.
+- Chats are stored on our server until deleted, and they are **not end-to-end encrypted**. Text
+  is checked automatically for safety, and a person may read parts of it in the cases listed in
+  Section 2.
+- You can ask for a copy of your data, correct it or delete your account at any time (Section 7).
+
 ## 1. Data we collect
+
+You give us most of this yourself when you join, fill in your profile or use a feature. The rest
+is recorded automatically by our server, or comes from other people, for example in a report or
+a rating.
 
 | Category | Details | Why |
 |---|---|---|
 | Joining data | How you joined (open registration, invitation code, or presence at a venue) and, if you used one, your invitation code. A venue location check is used once at sign-up and never stored | Operate the joining rules in force when you signed up |
 | Sign-up network identifier | A keyed, one-way hash of the IP address you signed up from, kept with your account (the address itself is not stored) | Detect spam accounts and enforce bans |
 | Sign-up checks | Existing sessions, a keyed hash of the random sign-up cookie, and possible links to active bans | Detect possible ban evasion for moderator review |
-| Profile | Username, optional age range, optional gender, optional bio, avatar | Operate your account and matching |
+| Invitation requests | If you ask for an invitation: your email address, your note, and our decision | Decide on the request and send you a code |
+| Profile | Username, interests, optional age range, optional gender, optional bio, avatar. Other people can see these | Operate your account and matching |
+| City and country | The city or country you set. Other people can see them | Show you local people and posts |
 | Approximate location | If you grant permission: coordinates **rounded to ~111 m (0.001°)** before storage — never your exact position. Other users see only a **broad range** (such as "under 10 km"), never the distance | Find nearby users |
 | Who can find you | Your profile appears in the people list for others in your area. When few people are near someone, it can also appear to people **further away, anywhere**, for up to **24 hours** after you last used the app. They are not told when that was. Ghost Mode removes you from the list | Help people find someone to talk to |
-| Content | Posts, comments, chat messages (text and optional in-chat voice messages), stored until deleted or reset | Deliver the Service |
+| Online status | When you last used the app. Other people can see it unless you turn off **online status** in the mobile app’s Settings, or ask us to | Show who is around |
+| People you connect with | Friends and friend requests, favourites, and people you block | Run these features and respect your blocks |
+| Ratings of people | Ratings you give and receive after a chat, with a keyed hash of the IP address they were sent from. Other people see only the average and the number of ratings | Help people choose who to talk to, and detect abuse |
+| Content | Posts, comments, likes, chat messages (text and optional in-chat voice messages), stored until deleted or reset | Deliver the Service |
 | P2P voice notes | Audio streams device-to-device (WebRTC) and is **never stored on our servers**. If a direct connection fails, the **encrypted stream may pass through our relay server without being stored or decrypted**. We keep only connection-setup signals and an outcome marker | Deliver the feature |
 | Ban appeals | Your appeal statement, a reference to the ban, submission time and review outcome | Let staff review the decision and show your appeal status |
 | Safety & moderation data | Reports you make or that are made about you (including copies of reported posts or recent chat messages), automatic safety flags and sampled chat excerpts for human review, enforcement records, and data preserved for investigations | Safety and legal compliance |
 | Trivia duels | Player and opponent IDs, questions, answers, server timings, scores, ratings and app verification status | Run duels, award Beans and review unusual play |
 | Beans | Bean balance and activity ledger (test currency — **Beans are never sold for real money**, so no payment data is collected) | Test the in-app economy |
+| Support | Bug reports and feature requests you send in the app, and emails you write to us | Answer you and fix problems |
 | Optional email | Only if you link an email for login, stored with a securely hashed password | Login and recovery |
-| Technical | Push tokens (if enabled); **pseudonymised IP** — IPs are SHA-256 hashed before logging; raw IPs are not retained except transiently to serve requests | Security and delivery |
+| Technical | If you turn on notifications: a push token and your device's system and version; **pseudonymised IP** — IPs are SHA-256 hashed before logging; raw IPs are not retained except transiently to serve requests | Security and delivery |
 | Diagnostics (beta) | Error logs kept on our own servers, which may incidentally include fragments of content involved in a bug | Fix the bugs you find |
-| Analytics | **Google Analytics 4** (Google LLC), for aggregate, anonymised usage measurement (e.g. which features are used, approximate region). Google sets cookies/identifiers in your browser; we configure it not to send precise location and we do not use it for advertising | Understand usage and improve the Service |
+| Analytics (website only) | **Google Analytics 4** (Google LLC): which public pages you open, which features you use (for example that you sent a message or post and how long it was, never its words), whether you set a location, your **country**, and technical details of your browser. Google sees your IP address when your browser connects, and gives your browser a random identifier in a cookie. Analytics does not run on login, email-verification or password-reset links. We do not use it for advertising | Understand usage and improve the Service |
 
-We do **not** sell personal data and show **no advertising**. Aside from the aggregate analytics
-provider named above and in Section 3, we do not use cross-site advertising
-trackers. You can opt out of Google Analytics with the
-[Google Analytics Opt-out Browser Add-on](https://tools.google.com/dlpage/gaoptout) or your
-browser's cookie controls.
+We do **not** sell personal data and show **no advertising**. Apart from the analytics provider
+named above and in Section 3, we use no trackers. You can stop Google Analytics with the
+[Google Analytics Opt-out Browser Add-on](https://tools.google.com/dlpage/gaoptout) or by
+blocking its cookies in your browser. The Service works the same without it.
+
+**Information that needs extra care.** Some of this could harm someone if it were exposed or
+misused: your location, your private messages, your age range and gender, and records of
+reports, bans or accusations. We limit who can open it, round or hash it where we can, and never
+use it for advertising. Please don't put health details, religion, politics, sexual orientation or
+ID numbers in your profile, posts or chats. We never ask for them.
+
+### Cookies and browser storage
+
+| Name | What it is for | How long |
+|---|---|---|
+| `sessionToken` | Keeps you signed in | 30 days |
+| `signupBudget` | Limits repeated sign-ups from one browser | 1 hour |
+| `_ga`, `_ga_…` | Google Analytics (website only) | Up to 2 years |
+| Storage in your browser | A copy of your own profile | Until you sign out |
+| Storage in your browser | Your theme and sound settings, and a note of a chat to open | Until you clear your browser data |
+
+The mobile app keeps your sign-in and settings on your phone.
 
 ## 2. How we use data — and an honest note about beta access
 
@@ -50,8 +88,8 @@ can request review at **appeals@coffeeshop.chat**.
 We use your data to operate the Service (accounts, matching, message delivery, notifications),
 to handle reports and keep users safe, to secure the platform, and to debug and improve a
 pre-release product. We process data needed to provide the service you request and to meet
-legal obligations. We request your permission for location use. You can withdraw it at any
-time in device settings. Safety and security checks are described below.
+legal obligations. We ask for your permission before using your location or sending notifications.
+Section 7 explains how to withdraw it. Safety and security checks are described below.
 
 **Fair play.** For ranked attempts we verify the mobile app using Google Play Integrity or
 Apple App Attest. We cache a digest of the verification proof for reuse for up to four minutes.
@@ -120,10 +158,15 @@ authorities where Section 5 applies:
 - **Hosting:** Contabo GmbH, Germany — application servers and database, located in the
   European Union
 - **Microsoft (OneDrive)** — off-site copies of the rotating database backups
-- **Resend** — transactional email (only if you link an email)
+- **Resend** — sends our emails (only if you link an email or ask for an invitation)
+- **Zoho** — hosts the mailboxes you write to, such as privacy@coffeeshop.chat
 - **Google Play Integrity and Apple App Attest** — mobile app verification for ranked duels
 - **Firebase Cloud Messaging (Google)** — push notification delivery (token only)
-- **Google Analytics (Google LLC)** — aggregate, anonymised usage analytics
+- **Google Analytics (Google LLC)** — website usage analytics, as described in Section 1
+- **DiceBear** — draws avatar pictures. Our server sends it the text the picture is drawn from:
+  an account ID with the age range and gender you chose, if any, or a username for a preview.
+  It does not receive your IP address, except from older versions of our mobile app, which contact
+  it directly
 
 No payment processors are engaged: the Service takes no payments. No data is shared with
 advertisers or data brokers.
@@ -138,11 +181,11 @@ it does with your data.
 Beta data is hosted in the **European Union** and accessed from **Bangladesh** to operate the
 Service. Backup copies are held by **Microsoft**, which may store them on servers outside both
 Bangladesh and the European Union.
-Limited technical data is also processed by our analytics provider (**Google Analytics**), which
-may process it on servers outside Bangladesh, including in the **United States and the European
-Union**, under its safeguards. Mobile app verification may also involve processing by Google
-or Apple outside Bangladesh. We must follow applicable transfer and local storage requirements
-under Bangladesh’s Personal Data Protection Act, 2026.
+The other providers named in Section 3 also process their part of the data on servers outside
+Bangladesh, including in the **United States and the European Union**. We send data abroad
+because the Service you asked for runs there, or with your consent. Mobile app verification may
+also involve processing by Google or Apple outside Bangladesh. We must follow applicable transfer and local storage
+requirements under Bangladesh’s Personal Data Protection Act, 2026.
 
 ## 5. Disclosure to authorities
 
@@ -162,6 +205,9 @@ deletion timelines (Terms, Section 5.4).
 | In-app ban appeals | We remove the statement when staff decide the appeal. If the ban expires, changes or is lifted separately, the next hourly cleanup removes the pending statement. The submission and decision record stays with the ban until the ban record or account is deleted. |
 | Possible ban evasion | The link to the original ban is removed when the review closes or the underlying ban record is deleted. The moderation record follows the safety data policy below. |
 | Sign-up network identifier | Kept with your account; deleted when the account is deleted |
+| Invitation requests | Until we delete them. Deleting an account with the same email deletes the request too. Without an account, write to **privacy@coffeeshop.chat** and we will delete it |
+| Friends, favourites, blocks, ratings, support requests, push tokens | Until you remove them, where the app lets you, or delete your account |
+| Emails you send us | Until your request is settled and we no longer need the record of it |
 | Deleted content / accounts | Removed from active systems immediately; purged from rotating backups within **30 days** |
 | Trivia history and verification status | Until account deletion or a beta reset. Fair-play analysis uses the most recent 10,000 completed human duels within 30 days. |
 | Direct message settings | Until you change the setting or delete your account. We remove expired prompt preferences during hourly cleanup. |
@@ -170,25 +216,37 @@ deletion timelines (Terms, Section 5.4).
 | Contact comparisons | We calculate age-question counts on demand without storing them. Links between a temporary restriction and its supporting reports last until the report or restriction record is deleted. |
 | Report evidence | While a report is open and for 90 days after review or dismissal. If the report itself is deleted, the 90 days run from capture. Deleting the original post or message does not erase the evidence copy. |
 | Other safety/moderation and preserved data | Duration of the investigation or legal process, then deleted |
-| Diagnostics / error logs | 30 days |
-| Pseudonymised security logs | 90 days |
+| Error logs and pseudonymised security logs | Limited by size, not by date: the oldest entries are overwritten as new ones arrive |
+| Google Analytics | Held by Google for the period set in our Google Analytics account |
 | End of beta | Unless migrated to the launched service with notice to you, beta personal data is deleted |
 
 ## 7. Your rights
 
-At any time, free of charge:
+At any time, free of charge, you can:
 
-- **Export** your data as JSON: **Settings → Export my data**
-- **Delete** your account and data permanently: **Settings → Delete my account** (immediate
-  removal from active systems; backup purge within **30 days**; safety-preservation exception)
-- **Correct** your profile in the app
-- **Withdraw location consent** in your device settings
-- Contact **privacy@coffeeshop.chat** for anything else
+- **See your data and get a copy.** On the website: **Profile → Settings → Export my data**. The
+  file holds your profile, interests, posts, comments, likes, messages, the ratings you gave and
+  any invitation request. For anything else we hold, who we shared it with, or how an automatic
+  check affected you, write to us.
+- **Correct it** in your profile, or write to us. If we refuse a correction, we will tell you why.
+- **Delete your account and data** in **Settings** on the website or in the app. We remove it from
+  active systems immediately and from backups within **30 days**, apart from the safety records
+  in Section 6.
+- **Withdraw your consent.** For location, turn off the permission in your device settings; to
+  remove a location we already saved, change your location to **Anywhere**. For notifications, turn
+  them off in the app or your device. You can clear optional profile details at any time. This does
+  not affect what we did before you withdrew.
+- **Object** to a use of your data that could harm you, including an automatic one.
 
-You additionally have the rights granted by the Act, including access, rectification, erasure,
-and the right to lodge a complaint with the data protection authority established under
-Bangladesh's data governance framework. We respond to requests within the period required by
-law or 30 days, whichever is shorter.
+Write to **privacy@coffeeshop.chat**. We may ask for something that shows the account is yours.
+Please do not send identity documents. If you have lost access to an anonymous account, we may not be
+able to tell which one was yours. We answer within the period required by law or 30 days,
+whichever is shorter.
+
+**Complaints.** These rights come from Bangladesh’s Personal Data Protection Act, 2026. If you
+think we have not respected them, tell us first if you can. You may also complain to the National
+Data Management Authority (জাতীয় উপাত্ত ব্যবস্থাপনা কর্তৃপক্ষ). The Act’s complaint
+procedure begins on a date the government will announce.
 
 **If you live outside Bangladesh,** the rights above are available to you too. If the law where
 you live gives you further rights over your data (for example the EU or UK GDPR), contact

@@ -4,12 +4,6 @@
  */
 
 // Define types for analytics events
-export interface PageViewParams {
-  page_title?: string;
-  page_location?: string;
-  page_path?: string;
-}
-
 export interface UserProperties {
   user_id?: string;
   interests?: string;
@@ -45,16 +39,31 @@ function isGA4Available(): boolean {
 }
 
 /**
+ * The only pages Google Analytics may hear about. Everything else is left out:
+ * login links, email verification and password resets carry a live token in the
+ * address, and the admin panel's address is private. A new public page is not
+ * counted until it is added here and to the loader in client/index.html.
+ */
+export const ANALYTICS_PATHS = ['/', '/terms', '/privacy', '/child-safety', '/about', '/duels', '/friends'];
+
+/** The path to report, without query or fragment, or null when the page must not be reported. */
+export function analyticsPath(path: string): string | null {
+  const clean = path.replace(/[?#].*$/, '').replace(/\/+$/, '') || '/';
+  return ANALYTICS_PATHS.includes(clean) ? clean : null;
+}
+
+/**
  * Track a page view
  */
-export function trackPageView(params?: PageViewParams): void {
+export function trackPageView(path: string): void {
   if (!isGA4Available()) return;
+  const clean = analyticsPath(path);
+  if (!clean) return;
 
-  window.gtag('event', 'page_view', {
-    page_title: params?.page_title || document.title,
-    page_location: params?.page_location || window.location.href,
-    page_path: params?.page_path || window.location.pathname,
-  });
+  const page = { page_location: window.location.origin + clean, page_path: clean };
+  // Also for the events Google's script sends by itself from now on.
+  window.gtag('set', page);
+  window.gtag('event', 'page_view', { ...page, page_title: document.title });
 }
 
 /**
@@ -184,9 +193,9 @@ export function getGA4MeasurementId(): string | undefined {
 
 /**
  * Everything the web app tells Google Analytics about a person: the country
- * and the account type. The Privacy Policy promises aggregate, anonymised
- * usage measurement with an approximate region — never coordinates, city,
- * user id, age range, gender or interests. Pinned by
+ * and the account type. The Privacy Policy promises the country and
+ * nothing more precise — never coordinates, city, user id, age range, gender
+ * or interests. Pinned by
  * tests/unit/analyticsUserProperties.test.ts.
  */
 export function analyticsUserProperties(user: { country?: string | null }): UserProperties {

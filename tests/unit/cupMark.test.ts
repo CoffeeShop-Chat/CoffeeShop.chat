@@ -189,7 +189,7 @@ describe('where the mark and the name appear on the website', () => {
   });
 
   it('Young Serif is loaded and is the wordmark font only', () => {
-    expect(read('client/index.html')).toContain('family=Young+Serif');
+    expect(read('client/src/fonts.css')).toContain('font-family: "Young Serif"');
     const tailwind = read('tailwind.config.ts');
     expect(tailwind).toMatch(/wordmark: \['"Young Serif"', "Georgia", "serif"\]/);
     expect(tailwind).toMatch(/display: \['"Bricolage Grotesque"'/);

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { MktPage } from '@/components/marketing/MktPage';
 
 export default function Privacy() {
@@ -31,8 +32,9 @@ export default function Privacy() {
           </span>
         </div>
       ) : (
-        <article className="prose prose-sm max-w-[720px] text-muted-foreground dark:prose-invert prose-headings:font-display prose-headings:font-medium prose-headings:text-foreground prose-strong:text-foreground prose-a:text-primary">
-          <ReactMarkdown>{privacyContent}</ReactMarkdown>
+        <article className="prose prose-sm max-w-[720px] text-muted-foreground dark:prose-invert prose-headings:font-display prose-headings:font-medium prose-headings:text-foreground prose-strong:text-foreground prose-a:text-primary prose-table:block prose-table:overflow-x-auto prose-td:min-w-[7rem] prose-td:align-top prose-th:text-foreground">
+          {/* remark-gfm: without it the policy's tables show as raw "| … |" text. */}
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{privacyContent}</ReactMarkdown>
         </article>
       )}
     </MktPage>

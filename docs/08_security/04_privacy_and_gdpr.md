@@ -129,7 +129,7 @@ Security log files in production (`logs/security.log`, `logs/app.log`) are cappe
 | Signup check (`signup_markers`) | Keyed digest of the existing random cookie for an hour after signup. Expired rows are ignored and swept every minute. Deleting the user removes their row. |
 | Open evasion review (`ban_evasion_reviews`) | Link to a specific ban until case resolution, case deletion or source ban deletion. Only moderators see the linked username and ban time. Case history retains the signal category without the matching values. |
 | Network bans (`ip_bans`) | Until `expires_at` (1–365 days, set by the admin) or lifted; expired rows are ignored and hold only a hash, a reason and dates |
-| Security logs | 5 files × 10 MB rotating (production) |
+| Server and security logs | By size, not by date: 5 files × 10 MB (`server/logger.ts`) and 5 × 20 MB of container output per service (`docker-compose.prod.yml`). The Privacy Policy says the same |
 
 ---
 
@@ -333,3 +333,20 @@ Safety checks run locally. A flagged submission, including one withheld from pub
 ## Inbox and check-in preferences
 
 The export includes the caller's own inbox setting and prompt dismissals. Both tables cascade on account deletion. A dismissal stores the pair of accounts, the time of the choice and the time of the last message covered. Expired rows are purged hourly. Delivery records contain a case or date key and delivery times. They are removed after 30 days, except for keys still needed to avoid repeated alerts for open cases. Staff emails contain only counts and a link. See [content moderation](05_content_moderation.md) for local summary limits.
+
+## Personal Data Protection Act, 2026: what the Privacy Policy must say
+
+Keep these in the policy when editing it. Source: the gazetted Bangla text (Act No. 63 of 2026, 10 April 2026); an engineering reading, not legal advice.
+
+| Act | Requirement | Where |
+|---|---|---|
+| s. 15(2)(a)–(b) | Categories of data, how they are collected, and why | Policy §1 |
+| s. 15(2)(c) | Categories that could harm someone | Policy §1, "Information that needs extra care" |
+| s. 15(2)(d)–(e) | How to use the rights, and how to complain to the National Data Management Authority | Policy §7 |
+| s. 15(2)(f) | Transfers to other places | Policy §§3–4 |
+| s. 15(2)(g) | The data fiduciary's identity and an easy way to reach them | Policy header |
+| ss. 11–13 | Access with recipients, correction, withdrawal, objection, erasure | Policy §7 |
+
+## Third parties the clients contact
+
+Web fonts are served from our own origin (`client/src/fonts.css`; pinned by `tests/unit/selfHostedFonts.test.ts`). Avatars go through `/api/avatars/*`, so DiceBear sees our server and not the person; the mobile preview did not until 2026-12-26, and older app versions still contact DiceBear directly. The text sent to DiceBear holds the account ID with the age range and gender, or the username for a preview.
