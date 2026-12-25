@@ -136,8 +136,8 @@ The following items are mentioned in project documentation or inferred from open
 | Glicko-2 rating system | Done | `server/glickoRating.ts`; per-user stats in `user_game_stats` table |
 | Speed-weighted scoring + anti-cheat timing | Done | Server-timestamped question reveal in `duel_answers.server_revealed_at`; scoring in `server/duelScoring.ts` |
 | Human-first matchmaking with bot fallback | Done | `server/duelMatchmaking.ts`; rating-neutral DuelBot in `server/initializeDuelBot.ts` |
-| Web UI (duels hub + in-progress duel) | Done | `client/src/pages/duels.tsx` + `client/src/lib/duelApi.ts` |
-| Mobile UI (duels hub + duel screen) | Done | `mobile/src/screens/main/DuelsHubScreen.tsx` + `mobile/src/screens/main/DuelScreen.tsx` (incl. Expired no-contest + SaveRank registration prompt, at web parity) |
+| Web UI (duels hub + in-progress duel) | Done | `client/src/pages/duels.tsx` + `client/src/lib/duelApi.ts`; the hub's list is two sections since 2026-12-26, "In play" (your turn first) and "Finished" (five newest, then "Show all N"), split by `client/src/lib/duelSections.ts` |
+| Mobile UI (duels hub + duel screen) | Done | `mobile/src/screens/main/DuelsHubScreen.tsx` + `mobile/src/screens/main/DuelScreen.tsx` (incl. Expired no-contest + SaveRank registration prompt, at web parity); the hub's list has the same two sections (`mobile/src/utils/duelSections.ts`, mirror of the web file) and keeps "Play DuelBot" above a non-empty list |
 | Contextual challenge entry (mobile) | Done | "Challenge to a duel" action in `mobile/src/components/UserActionsMenu.tsx` → `duelApi.create({opponentId})` + cross-tab nav into the Duels stack (`ActiveUsersScreen`) |
 | Offline push nudges (your turn / duel complete) | Done | FCM push via `server/notificationService.ts` when target player is offline |
 

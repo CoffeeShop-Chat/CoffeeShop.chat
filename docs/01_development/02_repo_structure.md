@@ -252,7 +252,7 @@ mobile/
                       #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
                       #   onboarding/LocationScreen.tsx — final signup step (GPS/city/anywhere via
                       #     LocationSelector); account creation happens here (web parity)
-                      #   main/DuelsHubScreen.tsx — duel list, create challenge, leaderboard entry
+                      #   main/DuelsHubScreen.tsx — duel list in two sections (In play / Finished, utils/duelSections.ts), create challenge, Play DuelBot
                       #   main/DuelScreen.tsx — in-progress duel question/answer flow
                       #   main/FriendsScreen.tsx — friends list / requests tabs (no location/presence)
                       #   server/ChooseServerScreen.tsx — type or receive a server address, check it

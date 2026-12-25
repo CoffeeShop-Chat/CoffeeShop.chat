@@ -16,6 +16,7 @@ import {
 } from '@services/duelApi';
 import {useAppTheme, type AppTheme} from '@/theme/cafeQuotidien';
 import {duelTokens, initialOf, stampTint} from '@/theme/duelTokens';
+import {foldFinished, splitDuels} from '@utils/duelSections';
 
 // ── small stamp avatar (tinted rounded tile + initial) ───────────────────────
 function StampAvatar({
@@ -91,6 +92,8 @@ export function DuelsHubScreen() {
   const [duels, setDuels] = useState<EnrichedDuel[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // "Finished" shows its five newest until asked for the rest.
+  const [showAllFinished, setShowAllFinished] = useState(false);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -141,6 +144,68 @@ export function DuelsHubScreen() {
   }
 
   const hasStreak = !!stats && stats.currentWinStreak > 0;
+
+  // Two sections: what is still in play (your turn first), and what is over.
+  // The list used to be one, headed "active duels", finished ones included.
+  const {inPlay, finished} = splitDuels(duels);
+  const finishedShown = foldFinished(finished, showAllFinished);
+
+  const renderRow = (d: EnrichedDuel, i: number) => {
+    const name = d.isBotOpponent
+      ? 'DuelBot'
+      : d.opponentUsername ?? 'Opponent';
+    const yourScore =
+      d.uiStatus === 'your-turn' ? '—' : String(d.yourScore);
+    const oppScore =
+      d.opponentScore === null ? '—' : String(d.opponentScore);
+    const chip = statusChip(d.uiStatus, theme, tokens);
+    return (
+      <View
+        key={d.id}
+        style={[styles.row, i > 0 && styles.rowBorder]}>
+        <StampAvatar name={name} isBot={d.isBotOpponent} />
+        <View style={styles.rowMain}>
+          <View style={styles.rowNameLine}>
+            <Text style={styles.rowName} numberOfLines={1}>
+              {name}
+            </Text>
+            {d.isBotOpponent && (
+              <View style={styles.botChip}>
+                <Text style={styles.botChipText}>BOT</Text>
+              </View>
+            )}
+          </View>
+          <View style={styles.rowMetaLine}>
+            <Text style={styles.rowScore}>
+              {yourScore} · {oppScore}
+            </Text>
+            {!!d.meta && (
+              <Text style={styles.rowMeta}> · {d.meta}</Text>
+            )}
+          </View>
+        </View>
+        {d.uiStatus === 'your-turn' ? (
+          <TouchableOpacity
+            style={styles.playBtn}
+            onPress={() => playRow(d)}>
+            <Text style={styles.playBtnText}>Play</Text>
+          </TouchableOpacity>
+        ) : (
+          <View
+            style={[styles.statusChip, {borderColor: theme.colors.outline}]}>
+            {chip.dot && (
+              <View
+                style={[styles.dot, {backgroundColor: chip.color}]}
+              />
+            )}
+            <Text style={[styles.statusChipText, {color: chip.color}]}>
+              {chip.text}
+            </Text>
+          </View>
+        )}
+      </View>
+    );
+  };
 
   return (
     <ScrollView
@@ -214,13 +279,6 @@ export function DuelsHubScreen() {
           <Text style={styles.ghostBtnText}>Play DuelBot</Text>
         </TouchableOpacity>
       )}
-      {/* active duels */}
-      <View style={styles.sectionHead}>
-        <Text style={styles.monoCap}>active duels</Text>
-        <View style={styles.sectionLine} />
-        <Text style={styles.sectionCount}>{duels.length}</Text>
-      </View>
-
       {duels.length === 0 ? (
         <View style={styles.empty}>
           <View style={styles.emptyIcon}>
@@ -241,64 +299,42 @@ export function DuelsHubScreen() {
           </TouchableOpacity>
         </View>
       ) : (
-        <View style={styles.list}>
-          {duels.map((d, i) => {
-            const name = d.isBotOpponent
-              ? 'DuelBot'
-              : d.opponentUsername ?? 'Opponent';
-            const yourScore =
-              d.uiStatus === 'your-turn' ? '—' : String(d.yourScore);
-            const oppScore =
-              d.opponentScore === null ? '—' : String(d.opponentScore);
-            const chip = statusChip(d.uiStatus, theme, tokens);
-            return (
-              <View
-                key={d.id}
-                style={[styles.row, i > 0 && styles.rowBorder]}>
-                <StampAvatar name={name} isBot={d.isBotOpponent} />
-                <View style={styles.rowMain}>
-                  <View style={styles.rowNameLine}>
-                    <Text style={styles.rowName} numberOfLines={1}>
-                      {name}
-                    </Text>
-                    {d.isBotOpponent && (
-                      <View style={styles.botChip}>
-                        <Text style={styles.botChipText}>BOT</Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={styles.rowMetaLine}>
-                    <Text style={styles.rowScore}>
-                      {yourScore} · {oppScore}
-                    </Text>
-                    {!!d.meta && (
-                      <Text style={styles.rowMeta}> · {d.meta}</Text>
-                    )}
-                  </View>
-                </View>
-                {d.uiStatus === 'your-turn' ? (
+        <>
+          {/* An empty section is left out, heading and all. */}
+          {inPlay.length > 0 && (
+            <View testID="duels-in-play" style={styles.section}>
+              <View style={styles.sectionHead}>
+                <Text style={styles.monoCap}>in play</Text>
+                <View style={styles.sectionLine} />
+                <Text style={styles.sectionCount}>{inPlay.length}</Text>
+              </View>
+              <View style={styles.list}>{inPlay.map(renderRow)}</View>
+            </View>
+          )}
+          {finished.length > 0 && (
+            <View testID="duels-finished">
+              <View style={styles.sectionHead}>
+                <Text style={styles.monoCap}>finished</Text>
+                <View style={styles.sectionLine} />
+                <Text style={styles.sectionCount}>{finished.length}</Text>
+              </View>
+              <View style={styles.list}>
+                {finishedShown.rows.map(renderRow)}
+                {finishedShown.hiddenTotal !== null && (
                   <TouchableOpacity
-                    style={styles.playBtn}
-                    onPress={() => playRow(d)}>
-                    <Text style={styles.playBtnText}>Play</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <View
-                    style={[styles.statusChip, {borderColor: theme.colors.outline}]}>
-                    {chip.dot && (
-                      <View
-                        style={[styles.dot, {backgroundColor: chip.color}]}
-                      />
-                    )}
-                    <Text style={[styles.statusChipText, {color: chip.color}]}>
-                      {chip.text}
+                    testID="duels-show-all"
+                    accessibilityRole="button"
+                    style={styles.showAll}
+                    onPress={() => setShowAllFinished(true)}>
+                    <Text style={styles.showAllText}>
+                      Show all {finishedShown.hiddenTotal}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
                 )}
               </View>
-            );
-          })}
-        </View>
+            </View>
+          )}
+        </>
       )}
     </ScrollView>
   );
@@ -401,7 +437,22 @@ const makeStyles = (t: AppTheme) => {
       letterSpacing: 0.5,
     },
     sectionHead: {flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12},
+    section: {marginBottom: 22},
     sectionLine: {flex: 1, height: 1, backgroundColor: t.colors.outline},
+    showAll: {
+      minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderTopWidth: 1,
+      borderTopColor: t.colors.outline,
+    },
+    showAllText: {
+      fontFamily: 'JetBrainsMono_400Regular',
+      fontSize: 11,
+      letterSpacing: 1.2,
+      textTransform: 'uppercase',
+      color: t.colors.cremaText,
+    },
     sectionCount: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 11, color: d.ink3},
     empty: {
       borderWidth: 1,
@@ -441,7 +492,7 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 11,
     },
     ghostBtnText: {color: t.colors.onSurface, fontWeight: '600', fontSize: 14},
-    practiceBtn: {alignItems: 'center', marginTop: 14, marginBottom: 20, minHeight: 44, justifyContent: 'center'},
+    practiceBtn: {alignItems: 'center', marginTop: 14, marginBottom: 22, minHeight: 44, justifyContent: 'center'},
     list: {
       borderWidth: 1,
       borderColor: t.colors.outline,
