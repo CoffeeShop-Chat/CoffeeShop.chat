@@ -1,10 +1,9 @@
-import React, {useState, useEffect} from 'react';
+import React, {useState} from 'react';
 import {View, StyleSheet, TouchableOpacity, Modal, Pressable} from 'react-native';
 import {Text, Portal} from 'react-native-paper';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import {useQuery, useMutation} from '@tanstack/react-query';
+import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {apiClient} from '@services/apiClient';
-import {queryClient} from '@services/queryClient';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {ratingSummary} from '@utils/ratingDisplay';
 
@@ -24,8 +23,7 @@ export function ClickableStarRating({
   size = 'small',
 }: ClickableStarRatingProps) {
   const theme = useAppTheme();
-  const [rating, setRating] = useState<number | null>(null);
-  const [count, setCount] = useState(0);
+  const queryClient = useQueryClient();
   const [showRatingModal, setShowRatingModal] = useState(false);
 
   // Check if user can rate (must have conversation with messages)
@@ -42,25 +40,14 @@ export function ClickableStarRating({
 
   const canRate = eligibilityData?.canRate || false;
 
-  // Fetch user's rating
-  useEffect(() => {
-    fetchUserRating();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
-
-  const fetchUserRating = async () => {
-    try {
-      const data = await apiClient.get<{rating: number; count: number}>(
-        `/api/users/${userId}/rating`,
-      );
-      setRating(data.rating ?? null);
-      setCount(data.count || 0);
-    } catch (error) {
-      console.error('Error fetching user rating:', error);
-      setRating(null);
-      setCount(0);
-    }
-  };
+  // A query, not a one-time load: whoever saves a rating (this component or
+  // RateUserDialog) invalidates this key, and every place that shows the
+  // person's stars follows. Loaded afresh whenever the stars appear.
+  const {data: ratingData} = useQuery({
+    queryKey: ['userRating', userId],
+    queryFn: () => apiClient.get<{rating: number; count: number}>(`/api/users/${userId}/rating`),
+    staleTime: 0,
+  });
 
   // Submit rating mutation
   const submitRatingMutation = useMutation({
@@ -73,7 +60,6 @@ export function ClickableStarRating({
     },
     onSuccess: () => {
       setShowRatingModal(false);
-      fetchUserRating();
       // Invalidate queries
       queryClient.invalidateQueries({queryKey: ['canRate', userId]});
       queryClient.invalidateQueries({queryKey: ['userRating', userId]});
@@ -96,7 +82,8 @@ export function ClickableStarRating({
   const starSize = size === 'small' ? 14 : size === 'medium' ? 18 : 22;
   const textSize = size === 'small' ? 12 : size === 'medium' ? 14 : 16;
 
-  const summary = ratingSummary(rating, count);
+  const count = ratingData?.count ?? 0;
+  const summary = ratingSummary(ratingData?.rating, count);
 
   return (
     <View style={styles.container}>

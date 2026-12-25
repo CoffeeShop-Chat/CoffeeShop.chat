@@ -4206,7 +4206,7 @@ I'm always learning! Your feedback helps me improve.`;
         event: SecurityEvent.USER_RATED,
         userId: user.id,
         targetUserId: validatedRating.ratedUserId,
-        ipAddress: clientIp,
+        ipAddress: hashedIp,
         additionalData: { rating: validatedRating.rating }
       });
       
