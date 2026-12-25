@@ -31,7 +31,7 @@ interface UserActionsMenuProps {
   onReport: () => void;
   onIgnore: () => void;
   /** Opened from inside the chat with this person: no "Send message" (you are
-   *  there), and no "Rate" row (the caller passes the stars as `children`). */
+   *  already there). */
   inChat?: boolean;
   /** More about the person, shown between the interests and the actions. */
   children?: React.ReactNode;
@@ -61,7 +61,7 @@ export function UserActionsMenu({
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const actions = actionsFor(user.username).filter(
-    action => !(inChat && (action === 'message' || action === 'rate')),
+    action => !(inChat && action === 'message'),
   );
   const { shown, more } = shownInterests(user.interests);
 
