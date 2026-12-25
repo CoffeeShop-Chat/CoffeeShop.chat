@@ -49,6 +49,7 @@ npm run start            # Run production build (NODE_ENV=production)
 # Containerized (reproducible local env; host-agnostic — see docs/03_hosting/05_running_with_docker.md)
 docker compose up --build   # App + Postgres + one-shot schema migrate
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build   # Production single-VPS stack (Hetzner; Caddy TLS + PostGIS). See docs/03_hosting/06_hetzner_deployment.md
+./deploy/prune-docker.sh    # on the server, last step of a staged deploy: keeps the 3 newest rollback images, clears build cache older than 24 h (DRY_RUN=1 only lists). Without it the disk fills (78% on 2026-12-26)
 
 # Database
 npm run db:push          # Push schema changes to PostgreSQL (Drizzle)

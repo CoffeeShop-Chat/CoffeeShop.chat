@@ -158,6 +158,8 @@ docker compose up --build -d
 
 The production build is served from `dist/public/`. The server validates that directory exists at startup and throws a hard error if absent (see `server/index.ts` lines 270-277). A CI gate (`.github/workflows/ci.yml`) runs the build and type checks on push.
 
+The production server is deployed in stages (backup, build, migrate, switch), as written in [Single-VPS deployment → Updating](../03_hosting/06_hetzner_deployment.md). Its last step is `./deploy/prune-docker.sh`, which removes old rollback images and build cache; a deploy that skips it leaves several GB behind each time. If `df -h /` on the server shows the disk filling, run that script (`DRY_RUN=1` first to see what it would remove).
+
 ---
 
 ## RB-09: Restore the Database from Backup

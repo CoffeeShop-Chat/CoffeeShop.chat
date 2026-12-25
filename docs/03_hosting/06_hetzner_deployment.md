@@ -339,7 +339,18 @@ $C build app migrate                                 # old app still serving
 $C up --no-deps --no-build migrate                   # must exit 0 before going on
 $C up -d --no-deps --no-build app                    # the switch: a few seconds
 curl -s -o /dev/null -w '%{http_code}\n' https://coffeeshop.chat/api/health   # 200
+./deploy/prune-docker.sh                             # last: free what the deploy left behind
 ```
+
+`deploy/prune-docker.sh` keeps the three newest `rollback-<stamp>` images and removes the
+older ones, and clears build cache unused for 24 hours (`KEEP_ROLLBACKS`,
+`BUILD_CACHE_KEEP_HOURS`; `DRY_RUN=1` only lists). It touches nothing else: not the running
+containers, the current image, the database volume or the backups. Run it only after the
+health check answers 200, so the image you may need to roll back to is among the three kept.
+Without it the disk fills: each deploy leaves a 2.8 GB image and several GB of build cache,
+and on 2026-12-26, after 15 deploys in four days, the 72 GB disk was 78% full (42 GB cache,
+14 old images). When the disk is full the build fails first, then Postgres stops accepting
+writes. Check with `df -h /` and `docker system df`.
 
 If `migrate` fails, nothing has changed for users: read `docker logs geowhisper-migrate-1`,
 fix, and run it again. A long build over SSH can drop the connection; the build carries
