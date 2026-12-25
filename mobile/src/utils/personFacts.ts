@@ -13,16 +13,31 @@ export function saidFacts(person: {ageRange?: string | null; gender?: string | n
   );
 }
 
+type DistanceBand = 'under10' | 'under50' | 'under100' | 'over100';
+
+const DISTANCE_LABELS: Record<DistanceBand, string> = {
+  under10: 'under 10 km',
+  under50: '10–50 km',
+  under100: '50–100 km',
+  over100: 'over 100 km',
+};
+
 /**
- * Distance in words. `null`/`undefined` means the server had nothing to measure
- * (one of the two people has no GPS position): "Location not set".
- * 0 is a real distance: the server measures on a grid of about 1 km, so two
- * people in the same square are 0 km apart. It used to be read as "no location",
- * and anything under 1 km was printed in metres the grid cannot give.
+ * Distance as a broad range, or null when there is nothing to say (one of the
+ * two people has no position). The server sends the range on purpose, never the
+ * distance. A server older than the ranges sends only a number of km: show the
+ * range it falls in, not the number.
  */
-export function distanceLabel(distance?: number | null): string {
-  if (distance === null || distance === undefined) return 'Location not set';
-  if (distance < 1) return 'Less than 1km away';
-  if (distance < 10) return `${distance.toFixed(1)}km away`;
-  return `${Math.round(distance)}km away`;
+export function distanceLabel(person: {
+  distanceBand?: DistanceBand | null;
+  distance?: number | null;
+}): string | null {
+  if (person.distanceBand !== undefined) {
+    return person.distanceBand ? DISTANCE_LABELS[person.distanceBand] ?? null : null;
+  }
+  const km = person.distance;
+  if (km === null || km === undefined) return null;
+  if (km <= 10) return DISTANCE_LABELS.under10;
+  if (km <= 50) return DISTANCE_LABELS.under50;
+  return km <= 100 ? DISTANCE_LABELS.under100 : DISTANCE_LABELS.over100;
 }

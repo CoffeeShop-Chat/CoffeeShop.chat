@@ -192,12 +192,14 @@ export function UserActionsMenu({
               >
                 {user.username}
               </Text>
-              <Text
-                variant="bodySmall"
-                style={{ color: theme.colors.onSurfaceVariant }}
-              >
-                {personSummary(user)}
-              </Text>
+              {!!personSummary(user) && (
+                <Text
+                  variant="bodySmall"
+                  style={{ color: theme.colors.onSurfaceVariant }}
+                >
+                  {personSummary(user)}
+                </Text>
+              )}
             </View>
             <IconButton
               icon="close"

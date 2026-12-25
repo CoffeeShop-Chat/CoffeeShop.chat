@@ -57,23 +57,15 @@ describe('opensChatDirectly', () => {
 // The sheet's header says who this is, in the same words as the Discover card.
 describe('personSummary', () => {
   it('joins what is known about the person', () => {
-    expect(personSummary({ageRange: '26-35', gender: 'Male', distance: 4.2})).toBe(
-      '26-35 · Male · 4.2km away',
-    );
-  });
-
-  it('says so when the location is not set, as the card does', () => {
-    expect(personSummary({ageRange: '26-35', gender: 'Male'})).toBe(
-      '26-35 · Male · Location not set',
+    expect(personSummary({ageRange: '26-35', gender: 'Male', distanceBand: 'under10', distance: 10})).toBe(
+      '26-35 · Male · under 10 km',
     );
   });
 
   it('leaves out what is missing', () => {
-    expect(personSummary({gender: 'Female', distance: 0.4})).toBe('Female · Less than 1km away');
-    expect(personSummary({ageRange: 'Prefer not to say', gender: 'Prefer not to say'})).toBe('Location not set');
-    expect(personSummary({gender: 'Male', distance: 0})).toBe('Male · Less than 1km away');
-    expect(personSummary({})).toBe('Location not set');
-    expect(personSummary({distance: 37.6})).toBe('38km away');
+    expect(personSummary({ageRange: '26-35', gender: 'Male', distanceBand: null})).toBe('26-35 · Male');
+    expect(personSummary({ageRange: 'Prefer not to say', gender: 'Prefer not to say', distanceBand: 'over100'})).toBe('over 100 km');
+    expect(personSummary({})).toBe('');
   });
 });
 

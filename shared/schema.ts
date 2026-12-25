@@ -1688,7 +1688,11 @@ export type UserWithInterests = User & {
   locationVersion?: string;
   newAccountPostLimit?: number;
   interests: string[];
-  distance?: number;
+  /** For installed apps only; new code shows `distanceBand`. */
+  distance?: number | null;
+  distanceBand?: "under10" | "under50" | "under100" | "over100" | null;
+  /** People list only: near the viewer, or added because few people are. */
+  section?: "nearby" | "around";
   matchPercentage?: number;
   primaryBadge?: string | null;
   badgeCount?: number;

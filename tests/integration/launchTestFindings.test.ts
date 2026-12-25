@@ -77,15 +77,14 @@ describe("distance in the people list", () => {
     for (const user of res.body.users) expect(user.distance).toBeNull();
   });
 
-  it("is still a number between two people who share a GPS position", async () => {
+  it("is the upper edge of a broad band between two people with a GPS position", async () => {
     const viewer = await createAuthedUser();
     const other = await createAuthedUser();
     await storage.updateUser(viewer.id, { latitude: 23.78, longitude: 90.407 } as any);
     await storage.updateUser(other.id, { latitude: 23.79, longitude: 90.407 } as any);
     const res = await request(app).get("/api/users/active").set("Cookie", cookie(viewer));
     const listed = res.body.users.find((u: { id: string }) => u.id === other.id);
-    expect(typeof listed.distance).toBe("number");
-    expect(listed.distance).toBeLessThan(5);
+    expect(listed).toMatchObject({ distance: 10, distanceBand: "under10" });
   });
 });
 

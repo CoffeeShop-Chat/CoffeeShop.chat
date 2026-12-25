@@ -217,6 +217,10 @@ export function snapCoord(coord: number): number {
 }
 ```
 
+**Since 2026-12-25 clients do not get the snapped distance either**, only one of four broad ranges (`distanceBand()`: under 10, 10-50, 50-100, over 100 km), and the list order does not depend on it. With a 0.1 km figure on the grid, someone who faked their position from several places could still find a person's neighbourhood. A range edge still reveals something, so this makes locating someone much slower, not impossible. The limit of 10 location changes an hour helps too.
+
+In a quiet area a profile can be listed to people anywhere for up to 24 hours after its last activity (`server/aroundDiscovery.ts`). Those rows never carry `lastActive`, and every other payload about another person carries it only while they are online now (last five minutes) and show their status (`server/lastActive.ts#visibleLastActive`). The Privacy Policy says so.
+
 The `ST_DWithin` PostGIS radius filter used for proximity queries remains precise server-side (no loss of recall). Only the distance values included in API responses are snapped — the stored coordinates themselves are not affected. This prevents a client from accumulating fine-grained position fixes through repeated distance measurements.
 
 ---

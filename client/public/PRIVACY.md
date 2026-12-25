@@ -19,7 +19,8 @@ wherever they are; Section 7 explains the rights of users outside Bangladesh.
 | Sign-up network identifier | A keyed, one-way hash of the IP address you signed up from, kept with your account (the address itself is not stored) | Detect spam accounts and enforce bans |
 | Sign-up checks | Existing sessions, a keyed hash of the random sign-up cookie, and possible links to active bans | Detect possible ban evasion for moderator review |
 | Profile | Username, optional age range, optional gender, optional bio, avatar | Operate your account and matching |
-| Approximate location | If you grant permission: coordinates **rounded to ~111 m (0.001°)** before storage — never your exact position. Distance shown to other users is snapped to a **~1.1 km grid** | Find nearby users |
+| Approximate location | If you grant permission: coordinates **rounded to ~111 m (0.001°)** before storage — never your exact position. Other users see only a **broad range** (such as "under 10 km"), never the distance | Find nearby users |
+| Who can find you | Your profile appears in the people list for others in your area. When few people are near someone, it can also appear to people **further away, anywhere**, for up to **24 hours** after you last used the app. They are not told when that was. Ghost Mode removes you from the list | Help people find someone to talk to |
 | Content | Posts, comments, chat messages (text and optional in-chat voice messages), stored until deleted or reset | Deliver the Service |
 | P2P voice notes | Audio streams device-to-device (WebRTC) and is **never stored on our servers**. If a direct connection fails, the **encrypted stream may pass through our relay server without being stored or decrypted**. We keep only connection-setup signals and an outcome marker | Deliver the feature |
 | Ban appeals | Your appeal statement, a reference to the ban, submission time and review outcome | Let staff review the decision and show your appeal status |

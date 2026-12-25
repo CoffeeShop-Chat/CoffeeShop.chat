@@ -84,7 +84,11 @@ export interface UserInterest {
 // Extended types for API responses
 export interface UserWithInterests extends User {
   interests: string[];
-  distance?: number;
+  /** From a server older than `distanceBand`; do not show the number. */
+  distance?: number | null;
+  distanceBand?: 'under10' | 'under50' | 'under100' | 'over100' | null;
+  /** People list: near the viewer, or added because few people are. */
+  section?: 'nearby' | 'around';
   matchPercentage?: number;
 }
 
