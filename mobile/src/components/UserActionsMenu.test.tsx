@@ -130,11 +130,10 @@ describe('inside a chat', () => {
     return {labels: Array.from(new Set(labels)), h};
   };
 
-  it('does not offer "Send message" (you are already there) or the Rate row', () => {
+  it('does not offer "Send message" (you are already there); everything else stays', () => {
     const {labels} = renderInChat();
     expect(labels).not.toContain('Send message');
-    expect(labels).not.toContain('Rate');
-    expect(labels).toEqual(expect.arrayContaining(['Challenge to a duel', 'Report', 'Ignore']));
+    expect(labels).toEqual(expect.arrayContaining(['Challenge to a duel', 'Rate', 'Report', 'Ignore']));
   });
 
   it('shows what the caller adds about the person', () => {

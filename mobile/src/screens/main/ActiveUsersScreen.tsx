@@ -22,6 +22,7 @@ import apiClient from '@services/apiClient';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {UserCard} from '@components/UserCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
+import {RateUserDialog} from '@components/RateUserDialog';
 import {duelApi} from '@services/duelApi';
 import {FilterSheet, type FilterOptions} from '@components/FilterSheet';
 import {EmailVerificationBanner} from '@components/EmailVerificationBanner';
@@ -42,6 +43,7 @@ export function ActiveUsersScreen() {
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const [reportOpen, setReportOpen] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
 
   // State
   const [selectedUser, setSelectedUser] = useState<UserWithInterests | null>(
@@ -174,32 +176,12 @@ export function ActiveUsersScreen() {
     }
   };
 
+  // The same rating dialog on Android and iPhone (this used to be an
+  // iOS-only text prompt that never sent the rating).
   const handleRate = () => {
     if (!selectedUser) return;
     setActionsMenuVisible(false);
-    // Show rating dialog
-    Alert.prompt(
-      'Rate User',
-      `Rate ${selectedUser.username} (1-5 stars)`,
-      [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Submit',
-          onPress: (rating?: string) => {
-            const ratingNum = parseInt(rating || '0', 10);
-            if (ratingNum >= 1 && ratingNum <= 5) {
-              // TODO: Call rating API
-              Alert.alert('Success', 'Rating submitted');
-            } else {
-              Alert.alert('Error', 'Please enter a rating between 1 and 5');
-            }
-          },
-        },
-      ],
-      'plain-text',
-      '',
-      'number-pad',
-    );
+    setRateOpen(true);
   };
 
   const handleReport = () => {
@@ -408,6 +390,14 @@ export function ActiveUsersScreen() {
           context="profile"
           onDismiss={() => setReportOpen(false)}
           onSubmitted={() => trackUserReported(selectedUser.id)}
+        />
+      )}
+      {selectedUser && (
+        <RateUserDialog
+          visible={rateOpen}
+          userId={selectedUser.id}
+          username={selectedUser.username}
+          onDismiss={() => setRateOpen(false)}
         />
       )}
       {/* User Actions Menu */}
