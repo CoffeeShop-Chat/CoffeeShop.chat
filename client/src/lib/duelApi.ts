@@ -43,6 +43,10 @@ export interface EnrichedDuel {
   opponentScore: number | null;
   uiStatus: "your-turn" | "waiting" | "won" | "lost" | "draw" | "expired";
   meta: string;
+  /** True when this user sent the challenge. Absent from an older server. */
+  youChallenged?: boolean;
+  /** The other side has finished their run. Absent from an older server. */
+  opponentPlayed?: boolean;
   createdAt: string | null;
   expiresAt: string | null;
 }

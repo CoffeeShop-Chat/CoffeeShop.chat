@@ -1,4 +1,5 @@
 import {isBot} from '@utils/botUtils';
+import {distanceLabel, saidFacts} from '@utils/personFacts';
 
 export type UserAction = 'message' | 'challenge' | 'rate' | 'report' | 'ignore';
 
@@ -22,23 +23,13 @@ export function opensChatDirectly(username: string): boolean {
   return actions.length === 1 && actions[0] === 'message';
 }
 
-/** Distance in the words the Discover card uses. */
-function distanceText(distance?: number | null): string {
-  if (!distance) return 'Location not set';
-  if (distance < 1) return `${Math.round(distance * 1000)}m away`;
-  if (distance < 10) return `${distance.toFixed(1)}km away`;
-  return `${Math.round(distance)}km away`;
-}
-
 /** The line under the name in the sheet: who this is, as the card says it. */
 export function personSummary(person: {
   ageRange?: string | null;
   gender?: string | null;
   distance?: number | null;
 }): string {
-  return [person.ageRange, person.gender, distanceText(person.distance)]
-    .filter(Boolean)
-    .join(' · ');
+  return [...saidFacts(person), distanceLabel(person.distance)].join(' · ');
 }
 
 /** The interests the sheet shows (as the card: four at most, no repeats). */

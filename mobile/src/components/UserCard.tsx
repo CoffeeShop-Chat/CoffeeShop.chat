@@ -11,6 +11,7 @@ import {AddFriend} from './AddFriend';
 import {BadgeChip} from './BadgeChip';
 import AvatarTile from './AvatarTile';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {distanceLabel, saidFacts} from '@utils/personFacts';
 
 interface UserCardProps {
   user: UserWithInterests;
@@ -30,12 +31,7 @@ export function UserCard({
   const theme = useAppTheme();
 
   // Format distance
-  const formatDistance = (distance?: number) => {
-    if (!distance) return 'Location not set';
-    if (distance < 1) return `${Math.round(distance * 1000)}m away`;
-    if (distance < 10) return `${distance.toFixed(1)}km away`;
-    return `${Math.round(distance)}km away`;
-  };
+  const formatDistance = distanceLabel;
 
   // Calculate if user is online (active in last 5 minutes)
   const isOnline = user.lastActive
@@ -44,10 +40,8 @@ export function UserCard({
 
   // Get demographic info
   const getDemographics = () => {
-    const parts = [];
-    if (user.ageRange) parts.push(user.ageRange);
-    if (user.gender) parts.push(user.gender);
-    return parts.join(', ') || 'No demographics';
+    // Only what the person chose to say; nothing at all when they said neither.
+    return saidFacts(user).join(', ');
   };
 
   return (
@@ -86,9 +80,10 @@ export function UserCard({
                   />
                 )}
               </View>
-              {!isBot(user.username) && (
+              {!isBot(user.username) && !!getDemographics() && (
                 <Text
                   variant="bodySmall"
+                  testID="user-card-demographics"
                   style={[styles.demographics, {color: theme.colors.onSurfaceVariant}]}>
                   {getDemographics()}
                 </Text>

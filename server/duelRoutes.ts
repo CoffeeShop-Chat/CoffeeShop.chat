@@ -32,9 +32,21 @@ export function registerDuelRoutes(
     csrfProtection: any;
     sendToUser: (userId: string, payload: unknown) => boolean;
     isUserOnline: (userId: string) => boolean;
+    /** Should this person get a push? (No open connection, or their app is off screen.)
+     *  Without it the old rule applies: push only when nothing could be sent live. */
+    wantsPush?: (userId: string) => boolean;
+    /** The push sender; replaceable in tests. */
+    sendPush?: typeof sendNotificationToUser;
   },
 ) {
   const { authenticateSession, csrfProtection, sendToUser, isUserOnline } = deps;
+  // Looked up at call time, not here: several test files replace the notification
+  // module with a partial stand-in, and reading a missing export throws.
+  const sendPush: typeof sendNotificationToUser = (...args) => (deps.sendPush ?? sendNotificationToUser)(...args);
+  // A phone keeps its connection for a while after the app leaves the screen, so
+  // "something was sent live" does not mean anyone saw it. A challenge sent to a
+  // sleeping phone used to produce nothing at all (launch test, 2026-12-25).
+  const needsPush = (userId: string, live: boolean) => deps.wantsPush ? deps.wantsPush(userId) : !live;
 
   app.post("/api/duels", authenticateSession, csrfProtection, duelLimiter, async (req, res) => {
     try {
@@ -77,8 +89,8 @@ export function registerDuelRoutes(
         kickBotTurn(duel.id, resolvedOpponentId!);
       } else if (resolvedOpponentId) {
         const live = sendToUser(resolvedOpponentId, { type: "duelChallenge", duelId: duel.id, from: user.username });
-        if (!live) {
-          await sendNotificationToUser(resolvedOpponentId, {
+        if (needsPush(resolvedOpponentId, live)) {
+          await sendPush(resolvedOpponentId, {
             title: `${user.username} challenged you to a Trivia Duel!`,
             body: "Tap to play your turn.",
             data: { duelId: duel.id, type: "duel_challenge" },
@@ -179,8 +191,8 @@ export function registerDuelRoutes(
           }
         } else if (fresh?.opponentId && fresh.opponentId !== user.id && !fresh.isBotOpponent && !(await contactPaused(fresh.opponentId))) {
           const live = sendToUser(fresh.opponentId, { type: "duelChallenge", duelId: fresh.id, from: user.username });
-          if (!live) {
-            await sendNotificationToUser(fresh.opponentId, {
+          if (needsPush(fresh.opponentId, live)) {
+            await sendPush(fresh.opponentId, {
               title: "Your turn in a Trivia Duel!",
               body: `${user.username} is waiting for your answers.`,
               data: { duelId: fresh.id, type: "duel_turn" },

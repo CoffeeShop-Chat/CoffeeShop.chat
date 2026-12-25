@@ -764,3 +764,27 @@ describe("fair play across reconnects and scoring changes", () => {
     expect((await storage.getUser(a.id))?.beanBalance).toBe(0);
   });
 });
+
+// The person who had just sent a challenge was told "GentleBear47 challenged
+// you" and "has played" (three-way launch test, 2026-12-25): every duel awaiting
+// a player carried the status "they're waiting", whoever had started it.
+describe("a duel awaiting a player says who started it and who has played", () => {
+  it("nobody has played: the challenger sees their own challenge, the other side a challenge received", async () => {
+    const a = await createAuthedUser(), b = await createAuthedUser();
+    const duel = await createDuel({ challengerId: a.id, opponentId: b.id, category: null, isBotOpponent: false });
+    const mine = (await listDuelsForUserEnriched(a.id)).find(d => d.id === duel.id)!;
+    expect(mine).toMatchObject({ uiStatus: "your-turn", meta: "your challenge", youChallenged: true, opponentPlayed: false });
+    const theirs = (await listDuelsForUserEnriched(b.id)).find(d => d.id === duel.id)!;
+    expect(theirs).toMatchObject({ uiStatus: "your-turn", meta: "challenged you", youChallenged: false, opponentPlayed: false });
+  });
+
+  it("\"they're waiting\" only once the other side has finished", async () => {
+    const a = await createAuthedUser(), b = await createAuthedUser();
+    const duel = await createDuel({ challengerId: a.id, opponentId: b.id, category: null, isBotOpponent: false });
+    await playFullRun(duel.id, a.id, true);
+    const theirs = (await listDuelsForUserEnriched(b.id)).find(d => d.id === duel.id)!;
+    expect(theirs).toMatchObject({ uiStatus: "your-turn", meta: "they're waiting", youChallenged: false, opponentPlayed: true });
+    const mine = (await listDuelsForUserEnriched(a.id)).find(d => d.id === duel.id)!;
+    expect(mine).toMatchObject({ uiStatus: "waiting", meta: "your run is in", youChallenged: true, opponentPlayed: false });
+  });
+});

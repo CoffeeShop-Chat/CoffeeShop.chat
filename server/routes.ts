@@ -1588,10 +1588,23 @@ I'm always learning! Your feedback helps me improve.`;
 
   initModerationNotices({ send: sendToUser });
 
-  registerDuelRoutes(app, { authenticateSession, csrfProtection, sendToUser, isUserOnline });
+  registerDuelRoutes(app, { authenticateSession, csrfProtection, sendToUser, isUserOnline, wantsPush: receiverWantsPush });
 
   const { registerFriendRoutes } = await import("./friendRoutes");
-  registerFriendRoutes(app, { authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter });
+  registerFriendRoutes(app, {
+    authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter,
+    notifyFriendRequest: (addresseeId, fromUsername) => {
+      sendToUser(addresseeId, { type: 'friendRequest', from: fromUsername });
+      if (!receiverWantsPush(addresseeId)) return;
+      void import('./notificationService')
+        .then(({ sendNotificationToUser }) => sendNotificationToUser(addresseeId, {
+          title: 'New friend request',
+          body: `${fromUsername} wants to be friends.`,
+          data: { type: 'friend_request' },
+        }, { type: 'message', priority: 'normal' }))
+        .catch((error) => console.error('Friend request push failed:', error?.message ?? error));
+    },
+  });
 
   registerBadgeRoutes(app, { authenticateSession, apiLimiter });
 
@@ -2106,7 +2119,9 @@ I'm always learning! Your feedback helps me improve.`;
           return res.status(400).json({ message: 'Maximum 10 interests allowed.' });
         }
 
-        await storage.setUserInterests(user.id, validInterests);
+        // Replace, never append: setUserInterests only inserts, so every profile
+        // save used to store each interest once more (found 2026-12-25).
+        await storage.updateUserInterests(user.id, validInterests);
       }
 
       const userInterests = await storage.getUserInterests(user.id);
@@ -2966,7 +2981,7 @@ I'm always learning! Your feedback helps me improve.`;
       ranked.sort((a, b) =>
         Number(badgeMap.has(b.id)) - Number(badgeMap.has(a.id)) ||
         b.matchPercentage - a.matchPercentage ||
-        a.distance - b.distance ||
+        (a.distance ?? Infinity) - (b.distance ?? Infinity) ||
         a.id.localeCompare(b.id)
       );
 
@@ -2981,7 +2996,7 @@ I'm always learning! Your feedback helps me improve.`;
         const index = ranked.findIndex(u => u.id === bot.id);
         if (index >= 0) ranked.splice(index, 1);
         ranked.splice(position, 0, {
-          id: bot.id, interests: botInterests, isRegistered: !!bot.isRegistered, distance: 0,
+          id: bot.id, interests: botInterests, isRegistered: !!bot.isRegistered, distance: null,
           matchPercentage: !botInterests.length && !mine.size
             ? 100 : interestMatchFor(mine, botInterests),
         });
