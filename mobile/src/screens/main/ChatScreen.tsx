@@ -19,7 +19,7 @@ import {useUser} from '@contexts/UserContext';
 import {MessageBubble} from '@components/MessageBubble';
 import {MessageInput} from '@components/MessageInput';
 import {TypingIndicator} from '@components/TypingIndicator';
-import {ClickableStarRating} from '@components/ClickableStarRating';
+import {RateUserDialog} from '@components/RateUserDialog';
 import {ChatPersonHeader} from '@components/ChatPersonHeader';
 import {ChatIntroCard} from '@components/ChatIntroCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
@@ -127,6 +127,7 @@ export function ChatScreen() {
   const [acting, setActing] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [personOpen, setPersonOpen] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
   const {onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
   const {user} = useUser();
 
@@ -722,22 +723,13 @@ export function ChatScreen() {
           onDismiss={() => setPersonOpen(false)}
           onMessage={() => undefined}
           onChallenge={challengeToDuel}
-          onRate={() => undefined}
+          onRate={() => setRateOpen(true)}
           onReport={() => setReportOpen(true)}
           onIgnore={ignorePerson}>
           <View style={styles.personMore} testID="chat-person-more">
-            <View style={styles.personRating}>
-              <ClickableStarRating
-                userId={userId}
-                conversationPartnerId={userId}
-                currentUserId={user?.id || ''}
-                showCount={true}
-                size="small"
-              />
-              <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
-                {ratingText(person)}
-              </Text>
-            </View>
+            <Text variant="bodySmall" testID="chat-person-rating" style={{color: theme.colors.onSurfaceVariant}}>
+              {ratingText(person)}
+            </Text>
             {typeof person.matchPercentage === 'number' && (
               <MatchPercentage percentage={person.matchPercentage} size="small" />
             )}
@@ -749,6 +741,14 @@ export function ChatScreen() {
             <AddFriend userId={userId} />
           </View>
         </UserActionsMenu>
+      )}
+      {!isBot(username) && (
+        <RateUserDialog
+          visible={rateOpen}
+          userId={userId}
+          username={username}
+          onDismiss={() => setRateOpen(false)}
+        />
       )}
       {/* Messages List */}
       <View style={[styles.messagesContainer, {backgroundColor: theme.colors.background}]}>
@@ -886,11 +886,6 @@ const styles = StyleSheet.create({
   personMore: {
     gap: 10,
     marginBottom: 12,
-  },
-  personRating: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
   emptyState: {
     flex: 1,

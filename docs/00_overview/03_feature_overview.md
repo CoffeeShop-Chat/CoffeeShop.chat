@@ -65,6 +65,8 @@ See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 
 After chatting with another user, either party may rate the experience on a 1–5 star scale. Ratings are stored in `userRatings` with two uniqueness constraints — one on `(ipAddress, ratedUserId)` and one on `(conversationPartnerId, raterId, ratedUserId)` — preventing duplicate submissions from the same IP or from the same conversation. Rolling averages are maintained in `users.averageRating` and `users.ratingCount` for display in profile cards. The interactive rating control lives in `client/src/components/clickable-star-rating.tsx`.
 
+In the app, "Rate" in a person's sheet (from Discover or from the chat header) opens one rating dialog on Android and iPhone alike; someone you have not chatted with yet is told so instead of being offered stars.
+
 See: [Moderation Workflow](../07_business_process/01_moderation_workflow.md)
 
 ---
