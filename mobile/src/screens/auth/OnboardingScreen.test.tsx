@@ -1,5 +1,5 @@
 import React from 'react';
-import {Platform} from 'react-native';
+import {Image, Platform} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import {PaperProvider} from 'react-native-paper';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
@@ -106,6 +106,18 @@ it('renders the two iOS welcome icons without the icon font', async () => {
     }
   } finally {
     ios.restore();
+  }
+});
+
+it('shows the CoffeeShop mark on the start button on Android too, not an icon-font cup', async () => {
+  const android = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const tree = await mount({rule: 'open'});
+    const cups = tree.root.findAllByType(Image).filter(image => image.props.testID === 'welcome-coffee-icon');
+    expect(cups).toHaveLength(1);
+    expect(tree.root.findAllByProps({icon: 'coffee'})).toHaveLength(0);
+  } finally {
+    android.restore();
   }
 });
 

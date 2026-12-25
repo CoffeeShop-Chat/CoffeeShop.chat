@@ -17,6 +17,7 @@
 		7E9291F5973F4CFAA129896D /* Geist_400Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5900A0F38D1646A1A125CF4C /* Geist_400Regular.ttf */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		8DA8651E31694FD5AB9C6EE8 /* Geist_500Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BDEF3C5F75BB4BFFAF20A63E /* Geist_500Medium.ttf */; };
+		7C0FFEE5C0FFEE5C0FFEE501 /* YoungSerif-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 7C0FFEE5C0FFEE5C0FFEE502 /* YoungSerif-Regular.ttf */; };
 		D96EF5CA1A11418D9CA93281 /* JetBrainsMono_400Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono_400Regular.ttf */; };
 /* End PBXBuildFile section */
 
@@ -34,6 +35,7 @@
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = CoffeeShopMobile/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = CoffeeShopMobile/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		8BB6B43DE5F84547B99C6EE3 /* OFL-LICENSES.md */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "OFL-LICENSES.md"; path = "../assets/fonts/OFL-LICENSES.md"; sourceTree = "<group>"; };
+		7C0FFEE5C0FFEE5C0FFEE502 /* YoungSerif-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "YoungSerif-Regular.ttf"; path = "../assets/fonts/YoungSerif-Regular.ttf"; sourceTree = "<group>"; };
 		95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono_400Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = JetBrainsMono_400Regular.ttf; path = ../assets/fonts/JetBrainsMono_400Regular.ttf; sourceTree = "<group>"; };
 		BDEF3C5F75BB4BFFAF20A63E /* Geist_500Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = Geist_500Medium.ttf; path = ../assets/fonts/Geist_500Medium.ttf; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
@@ -107,6 +109,7 @@
 			isa = PBXGroup;
 			children = (
 				95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono_400Regular.ttf */,
+				7C0FFEE5C0FFEE5C0FFEE502 /* YoungSerif-Regular.ttf */,
 				1A67AB0A768042569EABC727 /* BricolageGrotesque_600SemiBold.ttf */,
 				BDEF3C5F75BB4BFFAF20A63E /* Geist_500Medium.ttf */,
 				5900A0F38D1646A1A125CF4C /* Geist_400Regular.ttf */,
@@ -189,6 +192,7 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				D96EF5CA1A11418D9CA93281 /* JetBrainsMono_400Regular.ttf in Resources */,
+				7C0FFEE5C0FFEE5C0FFEE501 /* YoungSerif-Regular.ttf in Resources */,
 				61DF8F097DFA4B879A33363A /* BricolageGrotesque_600SemiBold.ttf in Resources */,
 				8DA8651E31694FD5AB9C6EE8 /* Geist_500Medium.ttf in Resources */,
 				7E9291F5973F4CFAA129896D /* Geist_400Regular.ttf in Resources */,

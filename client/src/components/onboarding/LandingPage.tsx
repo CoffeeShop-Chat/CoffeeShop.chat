@@ -134,7 +134,7 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
         {/* Brand block */}
         <div className="mt-6 text-center">
           <div className="mb-2.5 flex justify-center">
-            <CoffeeMark size={76} />
+            <CoffeeMark size={76} animated />
           </div>
           <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
             —— anonymous café ——
@@ -144,9 +144,11 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
               invite only
             </div>
           )}
-          <h1 className="mt-3.5 font-display leading-[0.9] tracking-[-0.02em]">
-            <span className="text-[clamp(2.75rem,15vw,4rem)]">coffeeshop</span>
-            <span className="text-[clamp(2.25rem,12vw,3.25rem)] text-primary">.</span>
+          {/* The name: Young Serif (font-wordmark). It runs about 10% wider than
+              the headline font, so the sizes are 10% smaller than they were. */}
+          <h1 className="mt-3.5 font-wordmark leading-[0.95] tracking-[-0.01em]" data-testid="wordmark">
+            <span className="text-[clamp(2.5rem,13.5vw,3.6rem)]">coffeeshop</span>
+            <span className="text-[clamp(2rem,10.8vw,2.9rem)] text-primary">.</span>
           </h1>
           <p className="mx-auto mt-3.5 max-w-[340px] text-pretty text-[15px] leading-relaxed text-muted-foreground">
             Pull up a chair. Strangers, short notes, slow talk —

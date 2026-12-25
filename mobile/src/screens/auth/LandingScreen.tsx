@@ -16,11 +16,11 @@ import {
   Chip,
 } from 'react-native-paper';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {generateUsername} from '@utils/usernameGenerator';
 import {INTERESTS, AGE_RANGES, GENDERS} from '@shared/schema';
-import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useAppTheme, wordmarkStyle} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {CupGlyph} from '@components/CupGlyph';
 import {TablesFullNotice} from '@components/TablesFullNotice';
 import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
@@ -95,10 +95,14 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
 
           <View
             style={[styles.iconContainer, {backgroundColor: theme.colors.primaryContainer}]}>
-            <Icon name="coffee" size={40} color={theme.colors.cremaText} />
+            <CupGlyph size={40} color={theme.colors.cremaText} testID="landing-cup" />
           </View>
           <Text variant="headlineMedium" style={styles.title}>
-            Welcome to Coffeeshop!
+            Welcome to{' '}
+            <Text testID="landing-wordmark" style={wordmarkStyle}>
+              Coffeeshop
+            </Text>
+            !
           </Text>
           <Text
             variant="bodyMedium"

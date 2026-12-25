@@ -6,26 +6,23 @@ import {
   Surface,
 } from 'react-native-paper';
 import {useNavigation} from '@react-navigation/native';
-import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useAppTheme, wordmarkStyle} from '@/theme/cafeQuotidien';
 import type {PublicJoinPolicy} from '@shared/schema';
 import {joinApi} from '@services/joinApi';
 import {welcomeNote} from '@utils/joinPolicy';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {CupGlyph} from '@components/CupGlyph';
 import {useServer} from '@contexts/ServerContext';
 import {serverHost, sourceLink} from '@utils/serverAddress';
 import {useServerInfo} from '@/hooks/useServerInfo';
 import {OPEN_SOURCE_LINE} from '@utils/serverCopy';
 
-// Render these two iOS controls without relying on icon-font loading at launch.
+// The mark, on both platforms: an image, so it needs no icon font at launch.
 function CoffeeIcon({color, size}: {color: string; size: number}) {
-  return (
-    <View testID="welcome-coffee-icon" accessible={false} style={[styles.icon, {transform: [{scale: size / 20}]}]}>
-      <View style={[styles.cupHandle, {borderColor: color}]} />
-      <View style={[styles.cup, {backgroundColor: color}]} />
-      <View style={[styles.saucer, {backgroundColor: color}]} />
-    </View>
-  );
+  return <CupGlyph testID="welcome-coffee-icon" color={color} size={size} />;
 }
+
+// Render this iOS control without relying on icon-font loading at launch.
 
 function LoginIcon({color, size}: {color: string; size: number}) {
   return (
@@ -75,7 +72,10 @@ export function OnboardingScreen() {
         {/* Header */}
         <View style={styles.header}>
           {policy?.rule === 'code' && <Eyebrow style={styles.inviteEyebrow}>invite only</Eyebrow>}
-          <Text variant="headlineMedium" style={[styles.title, {color: theme.colors.primary}]}>
+          <Text
+            variant="headlineMedium"
+            testID="welcome-wordmark"
+            style={[styles.title, {color: theme.colors.primary}, wordmarkStyle]}>
             CoffeeShop.Chat
           </Text>
           <Text
@@ -104,7 +104,7 @@ export function OnboardingScreen() {
               onPress={handleStartBrewing}
               style={styles.ctaButton}
               contentStyle={styles.ctaContent}
-              icon={Platform.OS === 'ios' ? CoffeeIcon : 'coffee'}>
+              icon={CoffeeIcon}>
               Start Brewing Connections
             </Button>
             <Text
@@ -185,17 +185,6 @@ export function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   icon: {width: 20, height: 20},
-  cup: {
-    position: 'absolute', left: 2, top: 3, width: 13, height: 12,
-    borderBottomLeftRadius: 4, borderBottomRightRadius: 4,
-  },
-  cupHandle: {
-    position: 'absolute', right: 1, top: 3, width: 8, height: 8,
-    borderWidth: 2, borderRadius: 3,
-  },
-  saucer: {
-    position: 'absolute', left: 1, bottom: 2, width: 15, height: 2, borderRadius: 1,
-  },
   door: {
     position: 'absolute', right: 1, top: 1, width: 10, height: 18,
     borderWidth: 2, borderLeftWidth: 0, borderRadius: 2,
