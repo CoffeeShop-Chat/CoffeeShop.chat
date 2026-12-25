@@ -23,9 +23,11 @@ export function ChatIntroCard({person}: {person: PersonCard}) {
       <Text variant="headlineMedium" numberOfLines={1} style={[styles.name, {color: theme.colors.onSurface}]}>
         {person.username}
       </Text>
-      <Text variant="bodySmall" testID="chat-intro-where" style={{color: theme.colors.onSurfaceVariant}}>
-        {cardWhere(person)}
-      </Text>
+      {!!cardWhere(person) && (
+        <Text variant="bodySmall" testID="chat-intro-where" style={{color: theme.colors.onSurfaceVariant}}>
+          {cardWhere(person)}
+        </Text>
+      )}
       <View style={styles.rating}>
         <Icon name="star" size={14} color={theme.colors.cremaText} />
         <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>

@@ -62,17 +62,19 @@ export function UserCard({
             {/* User Info */}
             <View style={styles.userInfo}>
               <View style={styles.nameRow}>
-                <Text
-                  variant="headlineMedium"
-                  numberOfLines={1}
-                  style={[styles.username, {color: theme.colors.onSurface}]}>
-                  {user.username}
-                </Text>
-                {isOnline && (
-                  <View
-                    style={[styles.onlineDot, {backgroundColor: theme.colors.success}]}
-                  />
-                )}
+                <View style={styles.nameAndDot}>
+                  <Text
+                    variant="headlineMedium"
+                    numberOfLines={1}
+                    style={[styles.username, {color: theme.colors.onSurface}]}>
+                    {user.username}
+                  </Text>
+                  {isOnline && (
+                    <View
+                      style={[styles.onlineDot, {backgroundColor: theme.colors.success}]}
+                    />
+                  )}
+                </View>
                 {!isBot(user.username) && (
                   <BadgeChip
                     interest={user.primaryBadge}
@@ -207,6 +209,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     columnGap: 8,
     rowGap: 4,
+  },
+  nameAndDot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+    gap: 8,
   },
   username: {
     flexShrink: 1,

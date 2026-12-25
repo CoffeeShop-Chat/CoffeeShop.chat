@@ -36,7 +36,8 @@ const otter = {
   interests: ['Movies', 'Sports', 'Travel'],
   sharedInterests: ['Movies'],
   matchPercentage: 60,
-  distance: 3.2,
+  distance: 10,
+  distanceBand: 'under10' as const,
   averageRating: 4.8,
   ratingCount: 12,
   lastActive: new Date().toISOString(),
@@ -89,7 +90,7 @@ describe('ChatPersonHeader', () => {
 describe('ChatIntroCard', () => {
   it('opens a new conversation with the whole card', () => {
     const {text, root} = mount(<ChatIntroCard person={otter} />);
-    expect(text('chat-intro-where')).toBe('26-35 · Female · 3.2km away');
+    expect(text('chat-intro-where')).toBe('26-35 · Female · under 10 km');
     expect(text('chat-intro-bio')).toBe('Night-shift nurse. Talks about films and football.');
     expect(text('chat-intro-hint')).toBe('You both like Movies. Say hello.');
     const words = root.findAll(node => typeof node.type === 'string' && typeof node.props.children === 'string').map(node => node.props.children);
@@ -106,9 +107,9 @@ describe('ChatIntroCard', () => {
 
   it('says only what is known: no bio, no location, nothing shared', () => {
     const {text, has} = mount(
-      <ChatIntroCard person={{...otter, ageRange: 'Prefer not to say', gender: null, bio: null, distance: null, sharedInterests: [], ratingCount: 0, averageRating: 0}} />,
+      <ChatIntroCard person={{...otter, ageRange: 'Prefer not to say', gender: null, bio: null, distance: null, distanceBand: null, sharedInterests: [], ratingCount: 0, averageRating: 0}} />,
     );
-    expect(text('chat-intro-where')).toBe('Location not set');
+    expect(tree!.root.findAllByProps({testID: 'chat-intro-where'})).toHaveLength(0);
     expect(has('chat-intro-bio')).toBe(false);
     expect(text('chat-intro-hint')).toBe('Say hello.');
   });

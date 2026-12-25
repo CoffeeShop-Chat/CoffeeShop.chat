@@ -325,6 +325,24 @@ export function ActiveUsersScreen() {
 
   const rows = activeUsersData ? discoveryRows(activeUsersData.pages) : [];
 
+  // Scrolls with the list: fixed above it, "people nearby" would also stand
+  // over the people further down who are not.
+  const listHeader = (
+    <View style={styles.filterRow}>
+      <Eyebrow>people nearby</Eyebrow>
+      <TouchableOpacity
+        onPress={() => setFilterSheetVisible(true)}
+        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
+        style={[styles.filterStamp, {borderColor: theme.colors.outline}]}>
+        <Text
+          variant="labelSmall"
+          style={[styles.filterStampText, {color: theme.colors.cremaText}]}>
+          FILTERS
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
       {/* Header */}
@@ -335,27 +353,13 @@ export function ActiveUsersScreen() {
       {/* Email Verification Banner */}
       <EmailVerificationBanner />
 
-      {/* Filters — right-aligned stamp above the list */}
-      <View style={styles.filterRow}>
-        <Eyebrow>people nearby</Eyebrow>
-        <TouchableOpacity
-          onPress={() => setFilterSheetVisible(true)}
-          hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
-          style={[styles.filterStamp, {borderColor: theme.colors.outline}]}>
-          <Text
-            variant="labelSmall"
-            style={[styles.filterStampText, {color: theme.colors.cremaText}]}>
-            FILTERS
-          </Text>
-        </TouchableOpacity>
-      </View>
-
       {/* User List */}
       <FlatList
         data={rows}
         keyExtractor={item => item.key}
         renderItem={renderRow}
         contentContainerStyle={styles.listContent}
+        ListHeaderComponent={listHeader}
         ListFooterComponent={renderLoadMore()}
         refreshControl={
           <RefreshControl
@@ -434,8 +438,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 4,
   },
   filterStamp: {
     borderWidth: 1,
