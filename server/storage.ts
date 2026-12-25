@@ -145,7 +145,8 @@ import { type SQL, eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt,
 import { randomUUID, randomBytes, timingSafeEqual, createHash, createHmac } from "crypto";
 import { hashQuestion } from './triviaDeduplication';
 import { hasProAccess } from './entitlements';
-import { snapCoord, discoveryBoundingBox, DISCOVERY_CANDIDATE_CAP } from './locationPrivacy';
+import { snapCoord, distanceKm, discoveryBoundingBox, DISCOVERY_CANDIDATE_CAP } from './locationPrivacy';
+import { isNewcomer } from './discoveryOrder';
 import { RecentDiscovery, windowCandidates, WINDOW_SIZE, type CandidateRow, type RecentRow } from "./recentDiscovery";
 import { shouldRefreshLastActive } from './lastActive';
 import { applyBeanDelta, PRO_PLAN_COST_CB, PRO_PLAN_DAYS } from "./beanLedger";
@@ -186,9 +187,10 @@ export interface DiscoveryCandidate {
   id: string;
   isRegistered: boolean;
   interests: string[];
+  isNewcomer: boolean;
   /** Kilometres between two GPS positions, or null when there is nothing to measure
-   *  (the viewer or the other person has no GPS position). Never 0 as a stand-in:
-   *  the clients print 0 as "< 1 km". */
+   *  (the viewer or the other person has no GPS position). Server-side only: send
+   *  clients the band (`locationPrivacy.distanceBand`), never this number. */
   distance: number | null;
 }
 
@@ -487,7 +489,8 @@ export class DatabaseStorage implements IStorage {
       )) AS interests
       FROM (
         SELECT id, latitude, longitude, country, city, is_registered, last_active,
-               EXTRACT(EPOCH FROM last_active)::float8 * 1000 AS active_ms
+               EXTRACT(EPOCH FROM last_active)::float8 * 1000 AS active_ms,
+               EXTRACT(EPOCH FROM created_at)::float8 * 1000 AS created_ms
         FROM ${users}
         WHERE ghost_mode = false AND last_active > ${cutoff}::timestamp
         ORDER BY last_active DESC, id LIMIT ${WINDOW_SIZE}
@@ -675,7 +678,7 @@ export class DatabaseStorage implements IStorage {
         if (km <= radiusKm) distance = km;
         else if (!row.local) continue;
       }
-      candidates.push({ id: row.id, isRegistered: !!row.is_registered, interests: row.interests, distance });
+      candidates.push({ id: row.id, isRegistered: !!row.is_registered, interests: row.interests, isNewcomer: isNewcomer(row.created_ms), distance });
     }
     return candidates;
   }
@@ -686,7 +689,7 @@ export class DatabaseStorage implements IStorage {
     const sources: SQL[] = [];
     const add = (condition: SQL, gps: boolean, capped = true) => {
       sources.push(sql`(
-        SELECT id, latitude, longitude, is_registered, ${gps}::boolean AS gps
+        SELECT id, latitude, longitude, is_registered, created_at, ${gps}::boolean AS gps
         FROM ${users}
         WHERE ghost_mode = false AND last_active > ${cutoff}::timestamp AND (${condition})
         ORDER BY last_active DESC, id
@@ -714,8 +717,9 @@ export class DatabaseStorage implements IStorage {
       WITH candidates AS (${sql.join(sources, sql` UNION ALL `)}),
       unique_users AS (
         SELECT id, latitude, longitude, is_registered,
+               EXTRACT(EPOCH FROM created_at)::float8 * 1000 AS created_ms,
                bool_or(gps) AS gps, bool_or(NOT gps) AS local
-        FROM candidates GROUP BY id, latitude, longitude, is_registered
+        FROM candidates GROUP BY id, latitude, longitude, is_registered, created_at
       )
       SELECT c.*, ARRAY_TO_JSON(ARRAY(
         SELECT DISTINCT i.interest FROM ${userInterests} i WHERE i.user_id = c.id
@@ -1197,19 +1201,7 @@ export class DatabaseStorage implements IStorage {
 
   // Helper function to calculate distance between two points
   private calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-    const R = 6371; // Earth's radius in kilometers
-    const dLat = this.toRadians(lat2 - lat1);
-    const dLon = this.toRadians(lon2 - lon1);
-    const a = 
-      Math.sin(dLat/2) * Math.sin(dLat/2) +
-      Math.cos(this.toRadians(lat1)) * Math.cos(this.toRadians(lat2)) * 
-      Math.sin(dLon/2) * Math.sin(dLon/2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-    return R * c;
-  }
-
-  private toRadians(degrees: number): number {
-    return degrees * (Math.PI/180);
+    return distanceKm(lat1, lon1, lat2, lon2);
   }
 
   // Ignore methods

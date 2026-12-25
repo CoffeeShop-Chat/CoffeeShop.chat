@@ -52,7 +52,7 @@ it('ranks the union of GPS and city matches once, with interest filtering, priva
   const onlyGps = await person({ ...here });
   const hidden = await person({ ...city, ...nearby });
   const ignored = await person({ ...city, ...nearby });
-  await person({ ...far });
+  const away = await person({ ...far }); // 200 km off: listed only because few people are near
   await person({ ...city, ...here, ghostMode: true });
   await person({ ...city, lastActive: new Date(0) });
   await storage.ignoreUser(hidden.id, me.id);
@@ -60,10 +60,11 @@ it('ranks the union of GPS and city matches once, with interest filtering, priva
   for (const u of [me, both]) await storage.setUserInterests(u.id, ['Music', 'Sports']);
   const list = (suffix: string) => request(app).get('/api/users/active' + suffix).set('Cookie', cookie(me)).expect(200);
   const all = (await list('')).body;
-  expect(all.pagination.total).toBe(3);
-  expect(all.users.map((u: {id: string}) => u.id).sort()).toEqual([both.id, onlyCity.id, onlyGps.id].sort());
+  expect(all.pagination.total).toBe(4);
+  expect(all.users.map((u: {id: string}) => u.id).slice(0, 3).sort()).toEqual([both.id, onlyCity.id, onlyGps.id].sort());
+  expect(all.users[3]).toMatchObject({ id: away.id, section: 'around' });
   expect(all.users[0]).toMatchObject({ id: both.id, matchPercentage: 100 });
-  expect(all.users[0].distance).toBeCloseTo(5.56, 1);
+  expect(all.users[0].distance).toBe(10) // the band's upper edge, never 5.56;
   for (const key of ['latitude', 'longitude', 'signupIpHash', 'email']) expect(all.users[0]).not.toHaveProperty(key);
   expect((await list('?interests=Music')).body.pagination.total).toBe(1);
   expect((await list('?page=2&limit=1')).body.users[0].id).toBe(all.users[1].id);

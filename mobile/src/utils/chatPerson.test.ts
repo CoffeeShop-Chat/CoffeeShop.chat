@@ -1,6 +1,6 @@
 import {botLine, cardWhere, headerLabel, headerLine, introHint, isOnlineNow, ratingText} from './chatPerson';
 
-const otter = {username: 'QuietOtter58', ageRange: '26-35', gender: 'Female', matchPercentage: 60, distance: 3.2};
+const otter = {username: 'QuietOtter58', ageRange: '26-35', gender: 'Female', matchPercentage: 60, distance: 10, distanceBand: 'under10' as const};
 
 describe('headerLine', () => {
   it('says age range, gender and match', () => {
@@ -23,9 +23,10 @@ describe('headerLine', () => {
 
 describe('cardWhere', () => {
   it('adds the distance in the Discover card\'s words', () => {
-    expect(cardWhere(otter)).toBe('26-35 · Female · 3.2km away');
-    expect(cardWhere({username: 'A', gender: 'Male', distance: null})).toBe('Male · Location not set');
-    expect(cardWhere({username: 'A', distance: 0})).toBe('Less than 1km away');
+    expect(cardWhere(otter)).toBe('26-35 · Female · under 10 km');
+    expect(cardWhere({username: 'A', gender: 'Male', distanceBand: null})).toBe('Male');
+    // A server older than the ranges sends the number only.
+    expect(cardWhere({username: 'A', distance: 0})).toBe('under 10 km');
   });
 });
 
