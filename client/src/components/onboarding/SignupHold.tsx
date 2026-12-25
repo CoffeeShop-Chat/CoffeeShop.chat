@@ -5,6 +5,7 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { LoginModal } from '@/components/auth/LoginModal';
 import { formatCountdown, type LocationChoice, type RefusalKind } from '@/lib/signupHold';
 import { LocalRings, CityGlobe, Constellation } from './LocationGlyphs';
+import { LOCATION_PRIVACY_LINE } from '@/lib/locationCopy';
 
 const GLYPHS = { a: LocalRings, b: CityGlobe, c: Constellation } as const;
 
@@ -147,7 +148,7 @@ export function SignupHold({
         )}
 
         <p className="mt-5 text-center font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground">
-          location stays on your device · hashed before it leaves
+          {LOCATION_PRIVACY_LINE}
         </p>
 
         <div className="mt-3">

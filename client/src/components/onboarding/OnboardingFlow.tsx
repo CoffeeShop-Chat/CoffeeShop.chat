@@ -10,6 +10,7 @@ import { fetchJoinPolicy, hasJoinPass, type JoinPass } from '@/lib/joinPolicy';
 import ReactMarkdown from 'react-markdown';
 import { Loader2, ArrowRight } from 'lucide-react';
 import { trackOnboardingStep, trackOnboardingCompleted } from '@/lib/analytics';
+import { LOCATION_PRIVACY_LINE } from '@/lib/locationCopy';
 
 interface OnboardingFlowProps {
   initialData: {
@@ -322,7 +323,7 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
           </div>
 
           <p className="mt-5 text-center font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground">
-            location stays on your device · hashed before it leaves
+            {LOCATION_PRIVACY_LINE}
           </p>
 
           <div className="mt-3">

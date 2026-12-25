@@ -69,7 +69,9 @@ describe('personSummary', () => {
   });
 
   it('leaves out what is missing', () => {
-    expect(personSummary({gender: 'Female', distance: 0.4})).toBe('Female · 400m away');
+    expect(personSummary({gender: 'Female', distance: 0.4})).toBe('Female · Less than 1km away');
+    expect(personSummary({ageRange: 'Prefer not to say', gender: 'Prefer not to say'})).toBe('Location not set');
+    expect(personSummary({gender: 'Male', distance: 0})).toBe('Male · Less than 1km away');
     expect(personSummary({})).toBe('Location not set');
     expect(personSummary({distance: 37.6})).toBe('38km away');
   });

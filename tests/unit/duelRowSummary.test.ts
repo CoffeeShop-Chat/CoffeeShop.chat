@@ -15,6 +15,21 @@ describe("duelRowSummary", () => {
   it("your turn, without revealing their score", () => {
     expect(duelRowSummary({ ...base, uiStatus: "your-turn", yourScore: 0, meta: "they're waiting" })).toBe("Your turn · MagicPenguin43 has played");
   });
+  // The sender of a challenge was told the other person "has played" (2026-12-25).
+  it("your turn on a challenge you sent, before anyone has played", () => {
+    expect(duelRowSummary({ ...base, uiStatus: "your-turn", yourScore: 0, meta: "your challenge", youChallenged: true, opponentPlayed: false }))
+      .toBe("Your turn · you challenged MagicPenguin43");
+  });
+  it("your turn on a challenge you received, before they have played", () => {
+    expect(duelRowSummary({ ...base, uiStatus: "your-turn", yourScore: 0, meta: "challenged you", youChallenged: false, opponentPlayed: false }))
+      .toBe("Your turn · MagicPenguin43 challenged you");
+  });
+  it("\"has played\" follows the server's flag, not the old status text", () => {
+    expect(duelRowSummary({ ...base, uiStatus: "your-turn", yourScore: 0, meta: "they're waiting", youChallenged: true, opponentPlayed: false }))
+      .toBe("Your turn · you challenged MagicPenguin43");
+    expect(duelRowSummary({ ...base, uiStatus: "your-turn", yourScore: 0, meta: "challenged you", youChallenged: false, opponentPlayed: true }))
+      .toBe("Your turn · MagicPenguin43 has played");
+  });
   it("your turn when they haven't played either", () => {
     expect(duelRowSummary({ ...base, uiStatus: "your-turn", yourScore: 0, meta: "" })).toBe("Your turn");
   });
