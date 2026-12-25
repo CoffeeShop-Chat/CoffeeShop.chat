@@ -441,7 +441,7 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 11,
     },
     ghostBtnText: {color: t.colors.onSurface, fontWeight: '600', fontSize: 14},
-    practiceBtn: {alignItems: 'center', marginTop: 14, minHeight: 44, justifyContent: 'center'},
+    practiceBtn: {alignItems: 'center', marginTop: 14, marginBottom: 20, minHeight: 44, justifyContent: 'center'},
     list: {
       borderWidth: 1,
       borderColor: t.colors.outline,
