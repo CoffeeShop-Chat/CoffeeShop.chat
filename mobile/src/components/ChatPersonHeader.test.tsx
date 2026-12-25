@@ -38,7 +38,7 @@ const otter = {
   matchPercentage: 60,
   distance: 10,
   distanceBand: 'under10' as const,
-  averageRating: 4.8,
+  averageRating: 480, // the stored form: the average times 100
   ratingCount: 12,
   lastActive: new Date().toISOString(),
 } as any;

@@ -2,6 +2,7 @@
 // The facts are the Discover card's, and only those (design:
 // docs/design/2026-12-25-chat-window-who-claude-design-prompt.md).
 import {distanceLabel, saidFacts} from './personFacts';
+import {starsFromStored} from './ratingDisplay';
 
 export interface ChatPersonFacts {
   username: string;
@@ -11,6 +12,7 @@ export interface ChatPersonFacts {
   distance?: number | null;
   distanceBand?: 'under10' | 'under50' | 'under100' | 'over100' | null;
   lastActive?: string | Date | null;
+  /** Stored form: the average times 100 (see starsFromStored). */
   averageRating?: number | null;
   ratingCount?: number | null;
   sharedInterests?: string[] | null;
@@ -48,8 +50,9 @@ export function cardWhere(person: ChatPersonFacts): string {
 
 export function ratingText(person: ChatPersonFacts): string {
   const count = person.ratingCount ?? 0;
-  if (!count || !person.averageRating) return 'No ratings yet';
-  return `${person.averageRating.toFixed(1)} from ${count} ${count === 1 ? 'rating' : 'ratings'}`;
+  const stars = starsFromStored(person.averageRating);
+  if (!count || !stars) return 'No ratings yet';
+  return `${stars.toFixed(1)} from ${count} ${count === 1 ? 'rating' : 'ratings'}`;
 }
 
 /** The last line of the card that opens a new conversation. */

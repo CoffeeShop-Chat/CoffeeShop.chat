@@ -8,6 +8,7 @@ import {BadgeChip} from '@components/BadgeChip';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {chatInChatsTab} from '@navigation/chatRoute';
 import AvatarTile from '@components/AvatarTile';
+import {starsFromStored} from '@utils/ratingDisplay';
 
 const FRIENDS_CAP = 500;
 
@@ -21,13 +22,14 @@ function RatingSummary({user}: {user: FriendUser}) {
       </Text>
     );
   }
-  const rounded = Math.round(user.averageRating);
+  const average = starsFromStored(user.averageRating);
+  const rounded = Math.round(average);
   const stars =
     '★'.repeat(Math.max(0, Math.min(5, rounded))) +
     '☆'.repeat(Math.max(0, 5 - Math.min(5, rounded)));
   return (
     <Text variant="bodySmall" style={{color: theme.colors.warn}}>
-      {stars} {user.averageRating.toFixed(1)} ({user.ratingCount})
+      {stars} {average.toFixed(1)} ({user.ratingCount})
     </Text>
   );
 }

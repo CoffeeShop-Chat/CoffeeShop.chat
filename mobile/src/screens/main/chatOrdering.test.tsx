@@ -699,13 +699,32 @@ describe('who you are talking to', () => {
     expect(mockSheet.props).toBeNull();
   });
 
-  it('a bot gets its stamp and no card is asked for', async () => {
+  // The header showed a letter tile for a bot while the chat list showed its
+  // picture (seen on a Pixel, 2026-12-26): the picture comes from the same
+  // answer, and nothing else of it is used for a bot.
+  it('a bot gets its stamp, its picture, and no card', async () => {
     mockChatName = 'TriviaBot';
+    mockCard.mockResolvedValue({...otter, username: 'TriviaBot', avatarUrl: '/api/avatars/bot-1'});
+    mockGet.mockResolvedValue([]);
+    const tree = await renderScreen();
+    const pictures = () => tree.root.findAll(node =>
+      typeof node.props.source?.uri === 'string' && node.props.source.uri.includes('/api/avatars/bot-1'));
+    await flushUntil(() => pictures().length > 0);
+    expect(mockCard).toHaveBeenCalledWith('bot-1');
+    expect(pictures().length).toBeGreaterThan(0);
+    expect(textOf(tree, 'chat-header-bot')).toBe('BOT');
+    expect(textOf(tree, 'chat-header-line')).toBe('Trivia games · always here');
+    expect(has(tree, 'chat-intro-card')).toBe(false);
+    expect(mockSheet.props).toBeNull();
+  });
+
+  it('a bot whose picture cannot be loaded keeps its stamp and line', async () => {
+    mockChatName = 'TriviaBot';
+    mockCard.mockRejectedValue(new Error('offline'));
     mockGet.mockResolvedValue([]);
     const tree = await renderScreen();
     await flush();
     expect(textOf(tree, 'chat-header-bot')).toBe('BOT');
     expect(textOf(tree, 'chat-header-line')).toBe('Trivia games · always here');
-    expect(mockCard).not.toHaveBeenCalled();
   });
 });

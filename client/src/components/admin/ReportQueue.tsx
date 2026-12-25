@@ -1,4 +1,5 @@
 import {useGrant} from "./AdminPermissions";
+import { starsFromStored } from "@/lib/ratingDisplay";
 import {EvidencePurpose,EmergencyHold} from "./SafeguardControls";
 import {evidenceRequired} from "@shared/moderationSafeguards";
 import { CaseControls, canDecide, useCaseWork } from "./CaseControls";
@@ -307,7 +308,7 @@ export default function ReportQueue({ reportId, onResolved, onWorkChanged }: { r
                         {report.reportedUser.username}
                       </span>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
-                        ⭐ {report.reportedUser.averageRating || 0}
+                        ⭐ {starsFromStored(report.reportedUser.averageRating).toFixed(1)}
                       </span>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
                         <i className={`h-1.5 w-1.5 rounded-full ${statusDotClass(report.status)}`} />

@@ -9,6 +9,7 @@ import { Eyebrow, Stamp, PrimaryButton, GhostButton } from "@/components/beans/a
 import { friendsApi, type FriendUser } from "@/lib/friendsApi";
 import { LinkEmailModal } from "@/components/profile/LinkEmailModal";
 import { useStartChat } from "@/hooks/useStartChat";
+import { starsFromStored } from "@/lib/ratingDisplay";
 
 const FRIENDS_CAP = 500;
 
@@ -49,8 +50,8 @@ function FriendRow({ f, action }: { f: FriendUser; action: React.ReactNode }) {
           {f.isPro && <ProMark />}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <Stars rating={f.averageRating} />
-          <span className="font-mono text-[10px] text-muted-foreground">{f.averageRating.toFixed(1)}</span>
+          <Stars rating={starsFromStored(f.averageRating)} />
+          <span className="font-mono text-[10px] text-muted-foreground">{starsFromStored(f.averageRating).toFixed(1)}</span>
           {place && (
             <>
               <span className="text-muted-foreground/60">·</span>
