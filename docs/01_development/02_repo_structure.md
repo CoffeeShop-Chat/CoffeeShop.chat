@@ -13,7 +13,7 @@ GeoWhisper/
 ├── db/                   # Legacy SQL files (not used by drizzle-kit)
 ├── scripts/              # Standalone Node utility + ops shell scripts
 ├── docs/                 # This documentation tree
-├── .github/workflows/    # CI (ci.yml — build-test job)
+├── .github/workflows/    # CI (ci.yml), CodeQL (codeql.yml), iOS Release build (ios-release.yml)
 ├── package.json          # Root — web dependencies + npm scripts
 ├── tailwind.config.ts    # Tailwind v3 config with custom palette tokens
 ├── vite.config.ts        # Vite config (client build + dev server)
@@ -389,6 +389,7 @@ Coverage spans the anonymous-session lifecycle, CSRF enforcement, authorization/
 | `docker-compose.yml` | App + PostgreSQL services for local/containerised runs |
 | `.dockerignore` | Files excluded from the Docker build context |
 | `.github/workflows/ci.yml` | CI pipeline — `build-test` job (check, lint, build, audit, tests) |
+| `.github/workflows/ios-release.yml` | Unsigned iOS Release build with the JavaScript bundle (not a required check) |
 | `ecosystem.config.js` | PM2 process config for production deployments |
 
 ## Moderation additions
