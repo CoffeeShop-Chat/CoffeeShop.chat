@@ -20,6 +20,14 @@ import {MessageBubble} from '@components/MessageBubble';
 import {MessageInput} from '@components/MessageInput';
 import {TypingIndicator} from '@components/TypingIndicator';
 import {ClickableStarRating} from '@components/ClickableStarRating';
+import {ChatPersonHeader} from '@components/ChatPersonHeader';
+import {ChatIntroCard} from '@components/ChatIntroCard';
+import {UserActionsMenu} from '@components/UserActionsMenu';
+import {AddFriend} from '@components/AddFriend';
+import {MatchPercentage} from '@components/MatchPercentage';
+import {personCardApi} from '@services/personCardApi';
+import {duelApi} from '@services/duelApi';
+import {ratingText} from '@utils/chatPerson';
 import {TriviaTicket} from '@components/TriviaTicket';
 import {isBot, isTriviaBot} from '@utils/botUtils';
 import {parseTriviaQuestion} from '@utils/triviaTicket';
@@ -118,11 +126,58 @@ export function ChatScreen() {
   const [quietAfter, setQuietAfter] = useState(0);
   const [acting, setActing] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [personOpen, setPersonOpen] = useState(false);
   const {onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
   useEffect(() => setQuietAfter(0), [userId]);
+
+  // Who this is: the facts of the Discover card, so nobody has to leave the
+  // chat to remember. Not for bots. A failed load leaves the name alone.
+  const person = useQuery({
+    queryKey: ['person-card', userId, user?.id],
+    queryFn: () => personCardApi.get(userId),
+    enabled: !!userId && !isBot(username),
+    staleTime: 60 * 1000,
+    retry: false,
+  }).data ?? null;
+
+  const challengeToDuel = async () => {
+    try {
+      const {duel} = await duelApi.create({opponentId: userId, allowBot: false});
+      // Cross-tab navigation into the Duels stack, as Discover does it.
+      // @ts-ignore - navigation types
+      navigation.navigate('Duels', {screen: 'Duel', params: {duelId: duel.id}});
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to start a duel. Please try again.');
+    }
+  };
+
+  const ignorePerson = () => {
+    Alert.alert(
+      'Ignore User',
+      `Are you sure you want to ignore ${username}? You will no longer see each other.`,
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Ignore',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await apiClient.post(`/api/users/${userId}/ignore`);
+              for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
+                queryClient.invalidateQueries({queryKey: [key]});
+              }
+              navigation.goBack();
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to ignore user');
+            }
+          },
+        },
+      ],
+    );
+  };
   const flatListRef = useRef<FlatList>(null);
 
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
@@ -574,6 +629,15 @@ export function ChatScreen() {
   const renderEmptyState = () => {
     if (isLoading) return null;
 
+    // A new conversation opens with the person's whole card.
+    if (person) {
+      return (
+        <View style={styles.introState}>
+          <ChatIntroCard person={person} />
+        </View>
+      );
+    }
+
     return (
       <View style={styles.emptyState}>
         <Text variant="bodyLarge" style={styles.emptyText}>
@@ -622,19 +686,10 @@ export function ChatScreen() {
       <Appbar.Header
         style={[styles.header, {borderBottomColor: theme.colors.outline}]}>
         <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content
-          title={username}
-          subtitle={
-            !isBot(username) ? (
-              <ClickableStarRating
-                userId={userId}
-                conversationPartnerId={userId}
-                currentUserId={user?.id || ''}
-                showCount={true}
-                size="small"
-              />
-            ) : undefined
-          }
+        <ChatPersonHeader
+          username={username}
+          person={person}
+          onPress={() => setPersonOpen(true)}
         />
         {!isBot(username) && (
           <Appbar.Action icon="flag" accessibilityLabel="Report user" onPress={() => setReportOpen(true)} />
@@ -657,6 +712,43 @@ export function ChatScreen() {
             if (blocked) navigation.goBack();
           }}
         />
+      )}
+      {/* The person's card, from a tap on the header */}
+      {person && (
+        <UserActionsMenu
+          inChat
+          visible={personOpen}
+          user={{...person, distance: person.distance ?? undefined} as any}
+          onDismiss={() => setPersonOpen(false)}
+          onMessage={() => undefined}
+          onChallenge={challengeToDuel}
+          onRate={() => undefined}
+          onReport={() => setReportOpen(true)}
+          onIgnore={ignorePerson}>
+          <View style={styles.personMore} testID="chat-person-more">
+            <View style={styles.personRating}>
+              <ClickableStarRating
+                userId={userId}
+                conversationPartnerId={userId}
+                currentUserId={user?.id || ''}
+                showCount={true}
+                size="small"
+              />
+              <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
+                {ratingText(person)}
+              </Text>
+            </View>
+            {typeof person.matchPercentage === 'number' && (
+              <MatchPercentage percentage={person.matchPercentage} size="small" />
+            )}
+            {!!person.bio && (
+              <Text variant="bodyMedium" style={{color: theme.colors.onSurface}}>
+                {person.bio}
+              </Text>
+            )}
+            <AddFriend userId={userId} />
+          </View>
+        </UserActionsMenu>
       )}
       {/* Messages List */}
       <View style={[styles.messagesContainer, {backgroundColor: theme.colors.background}]}>
@@ -785,6 +877,20 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     marginTop: 16,
+  },
+  introState: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingVertical: 24,
+  },
+  personMore: {
+    gap: 10,
+    marginBottom: 12,
+  },
+  personRating: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   emptyState: {
     flex: 1,

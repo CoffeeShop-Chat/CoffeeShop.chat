@@ -123,6 +123,7 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/users/active` | The people list: near the viewer (city → district → GPS 50 km → people with no location; active in the last hour), widened when fewer than 20 people are there. TriviaBot and SupportBot are at positions 0 and 1. Supports `?page`, `?limit`, `?interests`. See [People list](#people-list). |
+| `GET` | `/api/users/:id/card` | The person card for the app's chat window (2026-12-25): what the Discover card shows about this person, for this viewer. Returns the sanitized profile plus `interests` (each once), `sharedInterests` (those the viewer has too), `matchPercentage`, `distanceBand` and `distance` (a broad range as in [People list](#people-list), never the distance; only between two GPS positions inside the 50 km discovery radius, never for someone in ghost mode), `primaryBadge`, `badgeCount`. `lastActive` is `null` when the person hides their online status. `404` for an unknown or malformed id and for anyone ignored in either direction. `Cache-Control: private, no-store`. |
 | `GET` | `/api/matches` | Get smart-ranked matches within 50 km radius using `matchService.ts` interest scoring. Requires GPS location. |
 | `GET` | `/api/users/ignored` | Get list of ignored user IDs. CSRF required. |
 | `POST` | `/api/users/ignore` | Ignore a user by `userId` in body. CSRF required. |
@@ -140,7 +141,7 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 
 - **Order** (`server/discoveryOrder.ts`): match groups (30% or more, 1-29%, none), shuffled inside each group once per UTC day and differently per viewer. A badge moves a person up inside their group only. In a busy area the first 48 people are 30 best matches, 10 newcomers (accounts 1 to 7 days old) and 8 random people. Exact distance never affects the order, because the order would reveal it.
 - **Widening** (`server/aroundDiscovery.ts`): below 20 people, the list goes on with people active in the last 24 hours, in steps: 50 km or the same city, 100 km, 300 km, anywhere. It stops at the step that reaches 20 and holds at most 48 people in total. These rows have `section: "around"` and always `lastActive: null`. Bots, banned accounts and accounts on a safety hold are left out.
-- **`distanceBand`**: `under10`, `under50`, `under100`, `over100`, or `null` when there is nothing to measure. The exact distance never leaves the server. `distance` remains for installed apps only and holds the band's upper edge (10, 50, 100) or `null`. `GET /api/matches` does the same.
+- **`distanceBand`**: `under10`, `under50`, `under100`, `over100`, or `null` when there is nothing to measure. The exact distance never leaves the server. `distance` remains for installed apps only and holds the band's upper edge (10, 50, 100) or `null`. `GET /api/matches` and `GET /api/users/:id/card` do the same.
 
 ### Feed / Posts / Comments
 

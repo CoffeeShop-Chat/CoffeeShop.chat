@@ -31,6 +31,21 @@ jest.mock('@contexts/UserContext', () => ({
   useUser: () => ({user: {id: 'user-1', username: 'me'}}),
 }));
 
+// The person's card (GET /api/users/:id/card). Off by default, so every other
+// test sees the screen as before; the "who you are talking to" tests turn it on.
+const mockCard = jest.fn();
+jest.mock('@services/personCardApi', () => ({
+  personCardApi: {get: (...args: unknown[]) => mockCard(...args)},
+}));
+// The sheet itself has its own tests; here it only records what it was given.
+const mockSheet: {props: any} = {props: null};
+jest.mock('@components/UserActionsMenu', () => ({
+  UserActionsMenu: (props: any) => {
+    mockSheet.props = props;
+    return null;
+  },
+}));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
   useRoute: () => ({params: {userId: 'bot-1', username: mockChatName}}),
@@ -221,6 +236,9 @@ beforeEach(() => {
   mockWs.readHandlers.clear();
   mockWs.typingHandlers.clear();
   mockWs.sendTyping.mockClear();
+  mockCard.mockReset();
+  mockCard.mockRejectedValue(new Error('no card in this test'));
+  mockSheet.props = null;
   // markAsRead posts to /read; default it (and any stray POST) to a no-op.
   mockPost.mockResolvedValue({});
 });
@@ -609,5 +627,85 @@ describe('replying to a message', () => {
     const tree = await renderScreen();
     await flushUntil(() => bubbleProps(tree).length === 1 && bubbleProps(tree)[0].onReply === undefined);
     expect(bubbleProps(tree)[0].onReply).toBeUndefined();
+  });
+});
+
+// The chat window used to show a name and nothing else (founder, 2026-12-25).
+describe('who you are talking to', () => {
+  const otter = {
+    id: 'bot-1', username: 'WildLion10', avatarUrl: null, ageRange: '26-35', gender: 'Male',
+    bio: 'Football and long walks.', interests: ['Sports', 'Politics'], sharedInterests: ['Sports'],
+    matchPercentage: 25, distance: null, averageRating: 0, ratingCount: 0, lastActive: null,
+  };
+  const message = {
+    id: 'm1', senderId: 'bot-1', receiverId: 'user-1', content: 'Hello.',
+    messageType: 'text', createdAt: new Date(Date.now() - 60000).toISOString(),
+  };
+  const textOf = (tree: renderer.ReactTestRenderer, testID: string) => {
+    const found = tree.root.findAll(node => node.props.testID === testID && typeof node.type === 'string');
+    return found.length ? found[0].props.children : null;
+  };
+  const has = (tree: renderer.ReactTestRenderer, testID: string) =>
+    tree.root.findAll(node => node.props.testID === testID).length > 0;
+
+  beforeEach(() => {
+    mockChatName = 'WildLion10';
+    mockCard.mockResolvedValue(otter);
+  });
+
+  it('a new conversation opens with the person\'s card', async () => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: false} : []));
+    const tree = await renderScreen();
+    await flushUntil(() => has(tree, 'chat-intro-card'));
+    expect(mockCard).toHaveBeenCalledWith('bot-1');
+    expect(textOf(tree, 'chat-intro-where')).toBe('26-35 · Male · Location not set');
+    expect(textOf(tree, 'chat-intro-hint')).toBe('You both like Sports. Say hello.');
+  });
+
+  it('the header says who this is while you talk, and the card gives way to the messages', async () => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: false} : [message]));
+    const tree = await renderScreen();
+    await flushUntil(() => textOf(tree, 'chat-header-line') !== null);
+    expect(textOf(tree, 'chat-header-name')).toBe('WildLion10');
+    expect(textOf(tree, 'chat-header-line')).toBe('26-35 · Male · 25% match');
+    expect(has(tree, 'chat-intro-card')).toBe(false);
+  });
+
+  it('a tap on the header opens the card as a sheet, without "Send message"', async () => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: false} : [message]));
+    const tree = await renderScreen();
+    await flushUntil(() => has(tree, 'chat-header-person'));
+    expect(mockSheet.props.visible).toBe(false);
+    expect(mockSheet.props.inChat).toBe(true);
+    const header = tree.root.findAll(node => node.props.testID === 'chat-header-person' && typeof node.props.onPress === 'function')[0];
+    await act(async () => header.props.onPress());
+    expect(mockSheet.props.visible).toBe(true);
+    expect(mockSheet.props.user.username).toBe('WildLion10');
+  });
+
+  it('a failed load leaves the name alone and the old empty state', async () => {
+    mockCard.mockRejectedValue(new Error('offline'));
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(String(url).endsWith('/contact') ? {paused: false} : []));
+    const tree = await renderScreen();
+    await flush();
+    await flush();
+    expect(textOf(tree, 'chat-header-name')).toBe('WildLion10');
+    expect(has(tree, 'chat-header-line')).toBe(false);
+    expect(has(tree, 'chat-intro-card')).toBe(false);
+    expect(mockSheet.props).toBeNull();
+  });
+
+  it('a bot gets its stamp and no card is asked for', async () => {
+    mockChatName = 'TriviaBot';
+    mockGet.mockResolvedValue([]);
+    const tree = await renderScreen();
+    await flush();
+    expect(textOf(tree, 'chat-header-bot')).toBe('BOT');
+    expect(textOf(tree, 'chat-header-line')).toBe('Trivia games · always here');
+    expect(mockCard).not.toHaveBeenCalled();
   });
 });
