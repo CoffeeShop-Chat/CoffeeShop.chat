@@ -135,14 +135,17 @@ export function ChatScreen() {
   useEffect(() => setQuietAfter(0), [userId]);
 
   // Who this is: the facts of the Discover card, so nobody has to leave the
-  // chat to remember. Not for bots. A failed load leaves the name alone.
-  const person = useQuery({
+  // chat to remember. A failed load leaves the name alone. A bot has no card,
+  // but its picture comes from the same answer: without it the header showed
+  // a letter tile where the chat list shows the bot's picture.
+  const card = useQuery({
     queryKey: ['person-card', userId, user?.id],
     queryFn: () => personCardApi.get(userId),
-    enabled: !!userId && !isBot(username),
+    enabled: !!userId,
     staleTime: 60 * 1000,
     retry: false,
   }).data ?? null;
+  const person = isBot(username) ? null : card;
 
   const challengeToDuel = async () => {
     try {
@@ -689,6 +692,7 @@ export function ChatScreen() {
         <Appbar.BackAction onPress={() => navigation.goBack()} />
         <ChatPersonHeader
           username={username}
+          avatarUrl={card?.avatarUrl ?? null}
           person={person}
           onPress={() => setPersonOpen(true)}
         />
