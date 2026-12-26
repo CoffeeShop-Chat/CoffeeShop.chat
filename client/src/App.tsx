@@ -29,6 +29,7 @@ import VerifyEmail from "@/pages/verifyEmail";
 import MagicLink from "@/pages/magicLink";
 import PasswordReset from "@/pages/passwordReset";
 import Friends from "@/pages/friends";
+import IgnoredPeople from "@/pages/ignored";
 import NotFound from "@/pages/not-found";
 import { AgeVerification } from "./components/AgeVerification";
 import { adminPanelBase } from "@/lib/adminPanelPath";
@@ -125,6 +126,7 @@ function Router() {
       {adminBase && <Route path={adminBase} component={AdminPanel} />}
       <Route path="/duels" component={DuelsRedirect} />
       <Route path="/friends" component={Friends} />
+      <Route path="/ignored" component={IgnoredPeople} />
       <Route component={NotFound} />
     </Switch>
   );

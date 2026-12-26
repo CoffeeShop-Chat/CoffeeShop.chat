@@ -507,11 +507,12 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
             )}
             <div className="mt-1 space-y-1 text-xs text-muted-foreground">
               {/* Age and Gender line - Hidden for bots */}
-              {!isBot(otherUser.username) && (
+              {/* Only what the person chose to give: an unset value is left out, not shown as "Unknown". */}
+              {!isBot(otherUser.username) && (otherUser.ageRange || otherUser.gender) && (
                 <div className="flex items-center space-x-1">
-                  <span>{otherUser.ageRange || 'Unknown'}</span>
-                  <span>•</span>
-                  <span>{otherUser.gender || 'Unknown'}</span>
+                  {otherUser.ageRange && <span>{otherUser.ageRange}</span>}
+                  {otherUser.ageRange && otherUser.gender && <span>•</span>}
+                  {otherUser.gender && <span>{otherUser.gender}</span>}
                 </div>
               )}
 

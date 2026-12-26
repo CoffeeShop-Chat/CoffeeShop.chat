@@ -29,7 +29,7 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 | `GET` | `/api/users/:id` | Get a user by ID (sanitized — no email or exact coordinates). Includes trivia-badge fields: `badges` (full array of active badge interest keys, primary first), `primaryBadge`, `badgeCount` — see [Trivia Badges](#trivia-badges) below. |
 | `GET` | `/api/users/:id/interests` | Get a user's interests array. |
 | `GET` | `/api/users/me/export` | GDPR data export. Returns the caller's own data (profile, account email, interests, posts, comments, messages, ratings) as a downloadable JSON file. |
-| `DELETE` | `/api/users/me` | GDPR account erasure. Permanently deletes the caller's own account and all associated data, then clears the session. CSRF required. |
+| `DELETE` | `/api/users/me` | GDPR account erasure. Permanently deletes the caller's own account and all associated data, then clears the session. CSRF required. With `?onlyIfAnonymous=1` it deletes only an account that has no email linked and otherwise answers `409` with `code: "HAS_EMAIL"` and changes nothing: the clients send this from "Sign out anyway" on an account with no email (2026-12-27), so a client that is wrong about the account never deletes one that could be signed back in to. |
 | `POST` | `/api/logout` | Invalidate session and clear cookie. |
 | `GET` | `/api/support` | Return the SupportBot ID and the active FAQ questions and answers for the signed-in user. |
 | `GET` | `/api/csrf-token` | Get a CSRF token for the authenticated session. |
@@ -131,7 +131,7 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | `GET` | `/api/users/active` | The people list: near the viewer (city → district → GPS 50 km → people with no location; active in the last hour), widened when fewer than 20 people are there. TriviaBot and SupportBot are at positions 0 and 1. Supports `?page`, `?limit`, `?interests`. See [People list](#people-list). |
 | `GET` | `/api/users/:id/card` | The person card for the app's chat window (2026-12-25): what the Discover card shows about this person, for this viewer. Returns the sanitized profile plus `interests` (each once), `sharedInterests` (those the viewer has too), `matchPercentage`, `distanceBand` and `distance` (a broad range as in [People list](#people-list), never the distance; only between two GPS positions inside the 50 km discovery radius, never for someone in ghost mode), `primaryBadge`, `badgeCount`. `lastActive` is `null` unless the person is online now and shows their status. `404` for an unknown or malformed id and for anyone ignored in either direction. `Cache-Control: private, no-store`. `averageRating` is the stored number (the average times 100, as in every profile payload); `GET /api/users/:id/rating` is the one that answers in stars. |
 | `GET` | `/api/matches` | Get smart-ranked matches within 50 km radius using `matchService.ts` interest scoring. Requires GPS location. |
-| `GET` | `/api/users/ignored` | Get list of ignored user IDs. CSRF required. |
+| `GET` | `/api/users/ignored` | The people the caller ignores: `ignoredUserIds` and `ignoredUsers` (`id`, `username`, `avatarUrl`, sorted by username). CSRF required. Read by the app's Ignored people screen and, since 2026-12-27, the web page `/ignored`. |
 | `POST` | `/api/users/ignore` | Ignore a user by `userId` in body. CSRF required. |
 | `POST` | `/api/users/:userId/ignore` | Ignore a user by URL param. CSRF required. |
 | `DELETE` | `/api/users/:userId/ignore` | Unignore a user. CSRF required. |
