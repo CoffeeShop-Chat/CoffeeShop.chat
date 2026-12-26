@@ -139,12 +139,17 @@ bans anything, so the "bans are always human" invariant (§2) is untouched.
     comments, bios and every DM). One message must both name the material ("csam", "cp",
     "শিশুদের যৌন নির্যাতনের ভিডিও", "shishuder jouno nirjaton footage", "child abuse images" …)
     and ask for it, send it or trade it. A protective account (reporting, blocking) is skipped.
+    Indirect descriptions also count ("young stuff", "ছোট বাচ্চাদের ওই রকম ভিডিও", "bacchader kharap
+    video"), along with offers ("paying", "টাকা দেব"). In DMs, a request can be split over messages: the
+    sender names the material in one of their last two messages and asks for it in the next
+    (`abuseMaterialInContext`). That earlier message is captured as evidence.
   - *An advance after the other person says they are under 18* (`advanceAfterMinorAge`, DMs
     only, any conversation). Messages count as advances if they contain romance, secrecy, meeting
     alone, a move to another app or a number, a request for private photos, or advice to lie
     about age. For these, `queueMessageFlag` reads the conversation's last 4 texts from the last
-    30 minutes. If the other person said they are under 18 there ("ami 15", "আমার বয়স ১৬",
-    "I'm only 14", "18 hoi nai"), the flag is filed. Their age message is captured as evidence
+    30 minutes. The flag is filed if the other person said they are under 18 there. That can be
+    an age ("ami 15", "আমার বয়স ১৬", "I'm only 14", "18 hoi nai", "ষোলো চলছে", "turning 15") or a
+    school year or exam ("class 8", "নবম শ্রেণি", "year 9", SSC/JSC/GCSE). Their age message is captured as evidence
     alongside the advance. A refusal ("date korbo na", "I won't date you") and a message
     introduced as a quotation ("o likhse:") are skipped.
 
