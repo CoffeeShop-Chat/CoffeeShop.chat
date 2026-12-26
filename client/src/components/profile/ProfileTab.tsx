@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { AnalyticsConsentSwitch } from '@/components/AnalyticsConsent';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StampAvatar } from '@/components/ui/StampAvatar';
 import { MapPin, HelpCircle, FileText, LogOut, RefreshCw, Bell, Volume2, Mail, CheckCircle2, XCircle, Pencil, Check, Shield, ShieldAlert, Coins, Users, Download, Trash2 } from 'lucide-react';
@@ -658,6 +659,8 @@ export function ProfileTab() {
                 data-testid="switch-message-sound"
               />
             </div>
+
+            <AnalyticsConsentSwitch />
 
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">

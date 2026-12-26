@@ -61,11 +61,13 @@ import {
   isNewAccount,
   containsLink,
   isLocationChange,
+  maxNewContactsPerDay,
   newAccountMaxNewContactsPerDay,
   LINKS_NOT_YET_MESSAGE,
   NEW_ACCOUNT_POSTS_PER_15_MIN,
   LOCATION_CHANGES_PER_HOUR,
 } from "./newAccount";
+import { messageFingerprints, repeatMessageMaxPeople } from "./repeatMessages";
 import {
   apiLimiter,
   signupStatusLimiter,
@@ -202,38 +204,70 @@ const CONVERSATION_LIMIT_MESSAGE = "You're sending messages too quickly to this 
 /** Shown for every refused sign-up that must not say why (e.g. a network ban). */
 const SIGNUP_REFUSED_MESSAGE = "We can't create an account right now. Please try again later.";
 
+const REPEATED_MESSAGE = "You've already sent this message to several people. Please write something different.";
+const OUTREACH_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 /**
- * First-day rules for direct messages (server/newAccount.ts): a new account
- * may start at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY conversations with
- * people it has never talked to, and may not put a link in them. Messages in
- * a conversation that already exists (either side wrote before) are never
- * limited here. Returns the refusal, or null to go ahead. Callers run it after
- * the bot branch, so bots are exempt.
+ * Limits on writing to people who have not written back:
+ *  - no links in any message during an account's first day;
+ *  - the same text, link, number or handle to at most REPEAT_MESSAGE_MAX_PEOPLE
+ *    of them a day (server/repeatMessages.ts), and moderators get a flag;
+ *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY (first day) or
+ *    MAX_NEW_CONTACTS_PER_DAY (later) new conversations a day.
+ * Accepted friends and anyone who ever wrote to the sender are exempt from the
+ * last two. The counts live in `rate_limits`, not in the messages themselves:
+ * a sender can delete a conversation, which used to hand back the allowance.
+ * Returns the refusal, or null to go ahead. Callers run it last, after the bot
+ * branch, because it uses up the allowance.
  */
-async function checkNewAccountDm(
+async function checkOutreach(
   sender: User,
   receiverId: string,
   content: string | null | undefined,
 ): Promise<{ status: number; message: string } | null> {
-  if (!isNewAccount(sender)) return null;
+  const isNew = isNewAccount(sender);
   // No links in ANY message during the first day (founder decision
   // 2026-12-22): checking only the first message to a stranger let a new
   // account say "hi" and then send an off-platform link.
-  if (containsLink(content)) {
+  if (isNew && containsLink(content)) {
     return { status: 400, message: LINKS_NOT_YET_MESSAGE };
   }
-  const known = await storage.hasEverMessaged(sender.id, receiverId)
-    || await storage.hasEverMessaged(receiverId, sender.id);
-  if (known) return null;
-  const max = newAccountMaxNewContactsPerDay();
-  const started = await storage.countNewContactsSince(sender.id, new Date(Date.now() - 24 * 60 * 60 * 1000));
-  if (started >= max) {
-    return {
-      status: 429,
-      message: `New accounts can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
-    };
+  if (await storage.hasEverMessaged(receiverId, sender.id)) return null;
+  if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return null;
+
+  if (content && await isRepeatedToMany(sender.id, receiverId, content)) {
+    return { status: 429, message: REPEATED_MESSAGE };
   }
-  return null;
+
+  if (await storage.hasEverMessaged(sender.id, receiverId)) return null;
+  const max = isNew ? newAccountMaxNewContactsPerDay() : maxNewContactsPerDay();
+  if (await storage.checkRateLimit(`newcontact:${sender.id}`, max, OUTREACH_WINDOW_MS)) return null;
+  return {
+    status: 429,
+    message: `${isNew ? "New accounts" : "You"} can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
+  };
+}
+
+/** Counts this text for the sender; true when it has already gone to too many people. */
+async function isRepeatedToMany(senderId: string, receiverId: string, content: string): Promise<boolean> {
+  const prints = messageFingerprints(content);
+  if (prints.length === 0) return false;
+  // Repeating yourself to the same person is one person, not several.
+  const already = new Set(
+    (await storage.recentTextsTo(senderId, receiverId, new Date(Date.now() - OUTREACH_WINDOW_MS))).flatMap(messageFingerprints),
+  );
+  const max = repeatMessageMaxPeople();
+  let repeated = false;
+  for (const print of prints) {
+    if (already.has(print)) continue;
+    if (await storage.checkRateLimit(`repeat:${senderId}:${print}`, max, OUTREACH_WINDOW_MS)) continue;
+    repeated = true;
+  }
+  // One flag a day per sender: the refused text itself was never saved.
+  if (repeated && await storage.checkRateLimit(`repeatflag:${senderId}`, 1, OUTREACH_WINDOW_MS)) {
+    queueContentFlag({ userId: senderId, kind: "text", itemId: randomUUID(), text: sanitizeText(content, 5000), categories: ["repeated_message"] });
+  }
+  return repeated;
 }
 
 const LOCATION_LIMIT_MESSAGE = `You can change your location ${LOCATION_CHANGES_PER_HOUR} times per hour.`;
@@ -882,10 +916,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
             return;
           }
 
-          // First-day rules: new-conversation cap and no links to strangers.
-          const newAccountRefusal = await checkNewAccountDm(user, receiverId, isAudioMessage ? null : content);
-          if (newAccountRefusal) {
-            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: newAccountRefusal.message }));
+          // Last check before saving: it uses up the sender's daily allowance.
+          const outreachRefusal = await checkOutreach(user, receiverId, isAudioMessage ? null : content);
+          if (outreachRefusal) {
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: outreachRefusal.message }));
             return;
           }
 
@@ -3799,10 +3833,10 @@ I'm always learning! Your feedback helps me improve.`;
       const refusal = await dmRefusal(user.id, receiverId);
       if (refusal) return res.status(refusal.status).json({ message: refusal.message });
 
-      // First-day rules: new-conversation cap and no links to strangers.
-      const newAccountRefusal = await checkNewAccountDm(user, receiverId, content);
-      if (newAccountRefusal) {
-        return res.status(newAccountRefusal.status).json({ message: newAccountRefusal.message });
+      // Last check before saving: it uses up the sender's daily allowance.
+      const outreachRefusal = await checkOutreach(user, receiverId, content);
+      if (outreachRefusal) {
+        return res.status(outreachRefusal.status).json({ message: outreachRefusal.message });
       }
 
       const sanitizedContent = checkedContent;

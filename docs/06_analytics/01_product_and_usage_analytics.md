@@ -43,11 +43,25 @@ silently skips initialization and all `window.gtag` calls become no-ops via the
 
 ---
 
+## Consent
+
+Since 2026-12-26 nothing is loaded from Google until the visitor chooses **Allow**
+(`client/src/lib/analyticsConsent.ts`, `client/src/components/AnalyticsConsent.tsx`). The answer is
+kept in `localStorage` under `analytics-consent` (`yes` / `no`); no answer counts as no. It can be
+changed on `/privacy` and in Profile → Settings. Turning it off sets Google's `ga-disable-<id>`
+switch, stops every event from `analytics.ts` and deletes the `_ga` cookies, which are also deleted
+on load for anyone who has not said yes (they may date from before we asked). The page has no
+`preconnect` or `dns-prefetch` to Google for the same reason. Expect far lower numbers than before:
+only people who agree are counted. Pinned by `tests/unit/analyticsConsent.test.ts`.
+
+The mobile app has no Google Analytics and so no prompt.
+
+---
+
 ## Deferred / Lazy Loading
 
-To avoid blocking the initial page render, the `<script>` block in `client/index.html`
-waits for the browser `load` event before injecting the `gtag.js` script tag and
-configuring GA4:
+With consent given, the `<script>` block in `client/index.html` (`window.startAnalytics`) waits for
+the browser `load` event before downloading `gtag.js`, so it never delays the first render:
 
 See the loader itself in `client/index.html`; it is not repeated here, so the two cannot drift.
 
@@ -65,17 +79,15 @@ Key points:
   set for every event, Google's automatic ones included.
 - `send_page_view: false` suppresses the automatic page view hit; page views are sent
   explicitly via `trackPageView()` so the app has full control over timing.
-- A DNS prefetch (`<link rel="dns-prefetch" href="https://www.googletagmanager.com" />`) and
-  a `preconnect` are declared in `<head>` to reduce TCP/TLS overhead once the script is
-  eventually fetched.
+- Commands sent before the download are queued, so the first page view is counted.
 
 ---
 
 ## Tracking Utilities — `client/src/lib/analytics.ts`
 
 All tracking calls are routed through this module. Every exported function starts with an
-`isGA4Available()` guard that confirms both that `window.gtag` is a function and that
-`window.GA4_MEASUREMENT_ID` starts with `G-`. In environments without a valid ID (local
+`isGA4Available()` guard that confirms that the visitor allows analytics, that `window.gtag` is a
+function and that `window.GA4_MEASUREMENT_ID` starts with `G-`. In environments without a valid ID (local
 dev, CI, tests) every function is a safe no-op.
 
 ### Page Views

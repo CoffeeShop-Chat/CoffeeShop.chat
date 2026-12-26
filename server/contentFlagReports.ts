@@ -26,7 +26,7 @@ import { and, desc, eq, gt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
 import { messages, userReports, reportEvidence } from "@shared/schema";
-import { normalizeForScan, scanText, type FlagCategory } from "./contentFlagger";
+import { FLAG_CATEGORIES, normalizeForScan, scanText, type FlagCategory } from "./contentFlagger";
 import { advanceAfterMinorAge, advanceTerm, saysUnder18 } from "./minorContactRules";
 import { describeDbError } from "./pgErrors";
 
@@ -59,9 +59,7 @@ function categoriesFrom(reasons: string[]): string[] {
   return auto.slice("auto:".length).split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-const CATEGORY_ORDER: FlagCategory[] = [
-  "csae", "direct_threat", "sexual_solicitation", "contact_or_offplatform", "link", "scam", "harassment_slur",
-];
+const CATEGORY_ORDER: readonly FlagCategory[] = FLAG_CATEGORIES;
 
 function mergeCategories(existing: string[], added: string[]): string[] {
   const all = new Set([...existing, ...added]);

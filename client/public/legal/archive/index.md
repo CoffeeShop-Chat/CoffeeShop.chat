@@ -13,6 +13,7 @@ Past versions of the CoffeeShop.chat legal documents are kept here for reference
 - [Privacy Policy — Beta 1.2.1, independent operator (published 2026-12-10 for 2026-12-30)](/legal/archive/PRIVACY-beta-1.2.1_2026-12-30.md)
 - [Privacy Policy — Beta 1.3 (published for 2026-12-31; replaced before it took effect)](/legal/archive/PRIVACY-beta-1.3_2026-12-31.md)
 - [Privacy Policy — Beta 1.3.1, wider discovery (published 2026-12-26 for 2026-12-31; replaced before it took effect)](/legal/archive/PRIVACY-beta-1.3.1_2026-12-31.md)
+- [Privacy Policy — Beta 1.3.2, rewritten against the 2026 Act (published 2026-12-26 for 2026-12-31; replaced before it took effect)](/legal/archive/PRIVACY-beta-1.3.2_2026-12-31.md)
 - [Child Safety Policy — 1.0 (2026-06-13)](/legal/archive/CHILD-SAFETY-1.0_2026-06-13.md)
 - [Child Safety Policy — 1.1, detection-wording update (2026-07-07)](/legal/archive/CHILD-SAFETY-1.1_2026-07-07.md)
 - [Child Safety Policy — 1.2, invitations by discretion (2026-07-10)](/legal/archive/CHILD-SAFETY-1.2_2026-07-10.md)
