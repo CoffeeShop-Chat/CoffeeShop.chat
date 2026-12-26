@@ -7,11 +7,13 @@
  *      deletes whatever newer releases added, data included.
  *   2. When the database refuses a statement, drizzle-kit prints the error and
  *      still exits 0, with the statements before the failed one left applied.
- *      Every run also drops and re-adds three long-named foreign keys and two
- *      expression indexes, so a failure in between can leave them missing
- *      without anyone noticing. And a question drizzle-kit cannot ask without a
- *      terminal ("truncate the table?", when it adds a unique rule to a table
- *      that has rows) ends the push the same way: exit 0, nothing applied.
+ *      Until that day every run also dropped and re-added three long-named
+ *      foreign keys and two expression indexes (shared/schema.ts no longer
+ *      declares them that way), so a failure in between could leave them
+ *      missing without anyone noticing. And a question drizzle-kit cannot ask
+ *      without a terminal ("truncate the table?", when it adds a unique rule
+ *      to a table that has rows) ends the push the same way: exit 0, nothing
+ *      applied.
  *
  * So: before the push, refuse when it would drop something that was not named
  * in ALLOW_SCHEMA_DROPS; after it, fail unless the database holds everything

@@ -107,7 +107,8 @@ BASE_URL=https://coffeeshop.chat EXPECT_RULE=code INVITE_CODE=<a-minted-code> ba
 health/db · HTTPS-redirect + HSTS + nonce-CSP · unknown `/api`→404 · the joining rule itself ·
 sign-up without a code refused **with the rule's own answer** (`403 JOIN_CODE_REQUIRED`; a rate limit or
 a server error is not a refusal) · valid-code sign-up · set-location · people list (PostGIS) ·
-**ghost mode (fails if `FREE_PRO_UNTIL` is unset)** · duel-vs-bot · magic-link request · the throwaway
+**ghost mode (fails if `FREE_PRO_UNTIL` is unset)** · a duel against the bot (asked for with `vsBot`,
+so no real person is challenged; fails if the duel landed on a person) · magic-link request · the throwaway
 account erased **and its session dead** · the admin page.
 
 Exit code 0 = every check ran and passed. 1 = a check failed. 2 = incomplete: an input was missing

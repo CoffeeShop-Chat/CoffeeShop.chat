@@ -24,6 +24,8 @@ interface Answers {
   nonce: boolean;
   adminTag: boolean;
   duelStatus: number;
+  /** A server that pairs the duel with a person whatever the request asks for. */
+  duelPairsPerson: boolean;
 }
 
 const working = (): Answers => ({
@@ -36,6 +38,7 @@ const working = (): Answers => ({
   nonce: true,
   adminTag: true,
   duelStatus: 200,
+  duelPairsPerson: false,
 });
 
 let answers: Answers;
@@ -43,6 +46,9 @@ let server: http.Server;
 let base: string;
 let seen: string[];
 let deleted: boolean;
+let duelRequests: Record<string, unknown>[];
+/** How many real people got a challenge from the throwaway account. */
+let peopleChallenged: number;
 
 function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
@@ -58,6 +64,8 @@ beforeEach(async () => {
   answers = working();
   seen = [];
   deleted = false;
+  duelRequests = [];
+  peopleChallenged = 0;
   server = http.createServer(async (req, res) => {
     // The script reads headers with HEAD requests; answer them like GET.
     const route = `${req.method === "HEAD" ? "GET" : req.method} ${req.url}`;
@@ -92,7 +100,16 @@ beforeEach(async () => {
     if (route === "POST /api/users/location") return json(200, { ok: true });
     if (route === "GET /api/users/active") return json(200, { users: [], pagination: { page: 1, total: 0, hasNext: false } });
     if (route === "POST /api/users/me/ghost-mode") return json(200, { ghostMode: true });
-    if (route === "POST /api/duels") return json(answers.duelStatus, answers.duelStatus === 200 ? { duel: { id: "duel-1" } } : { message: "no" });
+    if (route === "POST /api/duels") {
+      const sent = await body(req);
+      duelRequests.push(sent);
+      if (answers.duelStatus !== 200) return json(answers.duelStatus, { message: "no" });
+      // Like the real server: only vsBot skips matchmaking, and matchmaking
+      // picks a real person before the bot.
+      const againstBot = sent.vsBot === true && !answers.duelPairsPerson;
+      if (!againstBot) peopleChallenged += 1;
+      return json(200, { duel: { id: "duel-1", isBotOpponent: againstBot }, opponentUsername: againstBot ? "DuelBot" : "someone_real" });
+    }
     if (route === "GET /api/users/me") return json(200, { id: "user-smoke-1" });
     if (route === "DELETE /api/users/me") {
       if (answers.deleteStatus === 200) deleted = true;
@@ -125,6 +142,28 @@ function smoke(env: Record<string, string>): Promise<{ status: number; output: s
 const RELEASE = { PROFILE: "release", EXPECT_RULE: "code", INVITE_CODE: "ABCD-1234" };
 
 describe("scripts/prod-smoke.sh", () => {
+  // Found 2026-12-26, before the first full run on production: the duel step
+  // asked for matchmaking ("allowBot"), which picks a real person before the
+  // bot. That person would get a challenge from an account erased seconds later.
+  it("plays its duel against the bot, so no real person is challenged", async () => {
+    const result = await smoke(RELEASE);
+
+    expect(duelRequests).toEqual([{ vsBot: true }]);
+    expect(peopleChallenged).toBe(0);
+    expect(result.output).toMatch(/duel created against the bot/);
+    expect(result.status).toBe(0);
+  });
+
+  it("fails when the duel was made against a person all the same", async () => {
+    answers.duelPairsPerson = true;
+
+    const result = await smoke(RELEASE);
+
+    expect(result.output).toMatch(/against a person/);
+    expect(result.status).toBe(1);
+    expect(seen).toContain("DELETE /api/users/me");
+  });
+
   it("passes when every check ran and passed, and leaves no account behind", async () => {
     const result = await smoke(RELEASE);
 

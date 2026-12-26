@@ -23,6 +23,13 @@ Use `db:push` for:
 
 **List a multi-column `unique()` in the table's column order.** drizzle-kit reads the rule back from the database in that order; declared otherwise, every push tries to add it again, and adding a unique rule to a table with rows makes drizzle-kit ask "truncate the table?". `--force` does not answer that, and without a terminal the push gives up with exit 0 and nothing applied (this switched production's schema step off until 2026-12-26). The guarded step reports it as "drizzle-kit could not ask a question" and prints the question.
 
+**Two more declarations make every push drop a thing and add it again** (three foreign keys and two indexes did, until 2026-12-26). The note on `LONG_FOREIGN_KEY_NAMES` in `shared/schema.ts` has the detail:
+
+- **A foreign key whose generated name is longer than 63 bytes.** drizzle names it `<table>_<column>_<other table>_<other column>_fk`; Postgres keeps 63 bytes, so the name in the database never equals the name in the code. Declare it with `foreignKey({ name, columns, foreignColumns })` and a name of at most 63 bytes.
+- **An index that puts a plain column next to an expression.** drizzle-kit reads it back with every column marked as an expression and cannot match it. Write every column as SQL (``sql`incident_id` ``). drizzle-kit then compares only the index's name, so a changed index needs a new name.
+
+`tests/unit/schemaGuard.test.ts` fails on a new case of either, and `tests/integration/guardedDbPush.test.ts` checks that a repeat run leaves every constraint and index in place (same object id).
+
 `npm run db:check` does step 1 only and also lists what a push would create. It changes nothing and exits 1 when the push would be refused. The checks live in `server/schemaGuard.ts`; tables that belong to an extension (PostGIS's `spatial_ref_sys`) are left out, as in `drizzle.config.ts`. See the [deployment runbook](../03_hosting/06_hetzner_deployment.md) (B9) for how a deploy and a rollback use it.
 
 `drizzle-kit generate` + `drizzle-kit migrate` can be used if you need an explicit, reviewable SQL trail (useful for auditing or staging environments).

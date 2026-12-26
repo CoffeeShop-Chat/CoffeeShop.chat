@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import type { UserWithInterests } from '@shared/schema';
 import { trackUserCreated, setUserProperties, analyticsUserProperties } from '@/lib/analytics';
 import { queryClient } from '@/lib/queryClient';
@@ -18,7 +19,9 @@ interface UserContextType {
   banned: boolean;
   setUser: (user: UserWithInterests | null) => void;
   setCsrfToken: (token: string | null) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
+  /** Forgets the session in this tab without asking the server: for use once the server has already ended it. */
+  forgetSession: () => void;
   refreshCsrfToken: () => Promise<string | undefined>;
   isAuthenticated: boolean;
 }
@@ -75,6 +78,13 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const csrfRefreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const csrfRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const csrfLongRetryIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  // Whether this tab holds a session the server could still end: a loaded user,
+  // or an account under review or banned (a cookie without a profile).
+  const hasSessionRef = useRef(false);
+  const signOutRef = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    hasSessionRef.current = !!user || restricted;
+  }, [user, restricted]);
 
   // Always validate the cookie on mount. Password and magic-link sign-in can
   // establish a session on a device that has no cached user in localStorage.
@@ -243,8 +253,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     }
   }, [user, csrfToken, restricted]);
 
-  const logout = async () => {
-    // Clear all timers
+  const stopCsrfTimers = () => {
     if (csrfRefreshIntervalRef.current) {
       clearInterval(csrfRefreshIntervalRef.current);
       csrfRefreshIntervalRef.current = null;
@@ -257,33 +266,65 @@ export function UserProvider({ children }: { children: ReactNode }) {
       clearInterval(csrfLongRetryIntervalRef.current);
       csrfLongRetryIntervalRef.current = null;
     }
+  };
 
-    // Deactivate the web push token while the session + CSRF are still valid.
-    await disableWebPush();
+  // Forgets the session in this tab. Sends nothing, and is safe to call twice.
+  // Call it directly only when the server has already ended the session (a
+  // confirmed account deletion); everything else goes through logout().
+  const forgetSession = () => {
+    hasSessionRef.current = false;
+    stopCsrfTimers();
 
-    try {
-      // Call backend to clear httpOnly cookie and delete session
-      await fetch('/api/logout', {
-        method: 'POST',
-        credentials: 'include'
-      });
-    } catch (error) {
-      console.error('Logout error:', error);
-    } finally {
-      // CRITICAL: Clear ALL cached data (conversations, messages, posts, etc.)
-      // This prevents the next user from seeing the previous user's data
-      queryClient.clear();
-      
-      // Clear client-side state regardless of API success
+    // Take the signed-in screens down before anything else. React handles the
+    // address change below at once, ahead of an ordinary state change; left to
+    // its usual timing, those screens drew once more and asked for the feed,
+    // the unread count and the duel count with a session that no longer exists.
+    flushSync(() => {
       setUnderReview(false);
       setBanned(false);
       setUser(null);
-      localStorage.removeItem('sessionToken');
       setLocationStatus("ready");
       setCsrfToken(null);
-      localStorage.removeItem('user');
-      window.location.hash = '';
-    }
+    });
+
+    // CRITICAL: Clear ALL cached data (conversations, messages, posts, etc.)
+    // This prevents the next user from seeing the previous user's data. After
+    // the screens are gone, so that none of them fetches into the empty cache.
+    queryClient.clear();
+
+    localStorage.removeItem('sessionToken');
+    localStorage.removeItem('user');
+    window.location.hash = '';
+  };
+
+  const logout = (): Promise<void> => {
+    // A request that was already on its way can come back 401 after the session
+    // ended (sign-out or account deletion). There is nothing left to sign out of.
+    if (!hasSessionRef.current) return Promise.resolve();
+    // Several 401s arrive together: one sign-out request serves them all.
+    if (signOutRef.current) return signOutRef.current;
+
+    signOutRef.current = (async () => {
+      stopCsrfTimers();
+
+      // Deactivate the web push token while the session + CSRF are still valid.
+      await disableWebPush();
+
+      try {
+        // Call backend to clear httpOnly cookie and delete session
+        await fetch('/api/logout', {
+          method: 'POST',
+          credentials: 'include'
+        });
+      } catch (error) {
+        console.error('Logout error:', error);
+      } finally {
+        // Clear client-side state regardless of API success
+        forgetSession();
+        signOutRef.current = null;
+      }
+    })();
+    return signOutRef.current;
   };
 
   const value = {
@@ -295,6 +336,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     setUser,
     setCsrfToken,
     logout,
+    forgetSession,
     refreshCsrfToken,
     isAuthenticated: !!user // Cookie-based auth for both HTTP and WebSocket
   };

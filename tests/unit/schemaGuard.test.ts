@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { is } from "drizzle-orm";
+import { SQL, is } from "drizzle-orm";
 import { PgTable, getTableConfig, index, integer, pgTable, serial, text, unique } from "drizzle-orm/pg-core";
 import * as realSchema from "../../shared/schema";
 import {
@@ -336,5 +336,41 @@ describe("the real schema", () => {
 
   it("has such rules to check", () => {
     expect(tables.flatMap((t) => t.uniqueConstraints).filter((rule) => rule.columns.length > 1).length).toBeGreaterThan(5);
+  });
+
+  // Postgres keeps the first 63 bytes of a name. A foreign key whose name in
+  // the code is longer never matches the one in the database, so every push
+  // drops it and adds it again (three did, until 2026-12-26).
+  it("gives every foreign key a name Postgres keeps whole", () => {
+    const tooLong = tables.flatMap((table) => table.foreignKeys
+      .map((key) => key.getName())
+      .filter((name) => Buffer.byteLength(name, "utf8") > 63)
+      .map((name) => `${table.name}: ${name} (${Buffer.byteLength(name, "utf8")} bytes) — declare it with foreignKey({ name })`));
+    expect(tooLong).toEqual([]);
+  });
+
+  it("names the three long foreign keys as existing databases already hold them", () => {
+    const names = Object.values(realSchema.LONG_FOREIGN_KEY_NAMES);
+    expect(names.map((name) => name.length)).toEqual([63, 63, 63]);
+    const declared = new Set(tables.flatMap((table) => table.foreignKeys.map((key) => key.getName())));
+    expect(names.filter((name) => !declared.has(name))).toEqual([]);
+  });
+
+  // drizzle-kit reads an index that has any expression back with every column
+  // marked as an expression. Next to a plain column in the code, that never
+  // matches, and every push drops the index and makes it again (two did).
+  it("writes every column of an expression index as SQL", () => {
+    const mixed = tables.flatMap((table) => table.indexes
+      .filter((idx) => {
+        const expressions = idx.config.columns.filter((column) => is(column, SQL)).length;
+        return expressions > 0 && expressions < idx.config.columns.length;
+      })
+      .map((idx) => `${table.name}.${idx.config.name}`));
+    expect(mixed).toEqual([]);
+  });
+
+  it("has foreign keys and expression indexes to check", () => {
+    expect(tables.flatMap((t) => t.foreignKeys).length).toBeGreaterThan(100);
+    expect(tables.flatMap((t) => t.indexes).filter((idx) => idx.config.columns.some((column) => is(column, SQL))).length).toBeGreaterThanOrEqual(2);
   });
 });

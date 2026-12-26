@@ -61,6 +61,18 @@ async function columnExists(table: string, column: string): Promise<boolean> {
   return rows.length === 1;
 }
 
+/** Every constraint and index in the public schema, by name, with its object id. */
+async function objectIds(): Promise<Map<string, string>> {
+  const rows = await sql<{ name: string; id: string }>(`
+    SELECT 'constraint ' || conrelid::regclass::text || '.' || conname AS name, oid::text AS id
+      FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+    UNION ALL
+    SELECT 'index ' || c.relname, c.oid::text
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind = 'i'`);
+  return new Map(rows.map((row) => [row.name, row.id]));
+}
+
 describe("the guarded schema step (scripts/guardedDbPush.ts)", () => {
   beforeAll(async () => {
     await sql(`CREATE DATABASE "${database}"`, withDatabase(sharedUrl, "postgres"));
@@ -83,6 +95,72 @@ describe("the guarded schema step (scripts/guardedDbPush.ts)", () => {
     expect(result.output).toContain("the database matches the code");
     expect(result.status).toBe(0);
   }, RUN_TIMEOUT);
+
+  it("a repeat run drops nothing and makes nothing again", async () => {
+    // Until 2026-12-26 every run dropped and re-added three foreign keys (their
+    // generated names are longer than the 63 bytes Postgres keeps, so the name
+    // in the database never matched the code) and two indexes (a plain column
+    // next to an expression, which drizzle-kit cannot match). A failure between
+    // the drop and the add would have left them missing. A thing that was
+    // dropped and made again comes back under a new object id.
+    const before = await objectIds();
+
+    const result = run();
+
+    expect(result.status).toBe(0);
+    const after = await objectIds();
+    const remade = [...before.keys()].filter((name) => after.get(name) !== before.get(name));
+    expect(remade).toEqual([]);
+    expect(after.size).toBe(before.size);
+  }, RUN_TIMEOUT);
+
+  it("keeps the two expression indexes exactly as they were written", async () => {
+    // shared/schema.ts writes every column of these two as SQL so that a repeat
+    // run leaves them alone. The price: drizzle-kit no longer sees a change to
+    // them. If this fails because the index was changed on purpose, give the
+    // index a new name (here and in the schema) so existing databases get it.
+    const rows = await sql<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE schemaname = 'public' AND indexname IN ('emergency_active_idx', 'incident_follow_ups_action_idx')
+       ORDER BY indexname`,
+    );
+
+    expect(rows).toEqual([
+      {
+        indexname: "emergency_active_idx",
+        indexdef: "CREATE INDEX emergency_active_idx ON public.moderation_approvals USING btree ((targets[1]), expires_at) WHERE (kind = 'emergency'::text)",
+      },
+      {
+        indexname: "incident_follow_ups_action_idx",
+        indexdef: "CREATE UNIQUE INDEX incident_follow_ups_action_idx ON public.incident_follow_ups USING btree (incident_id, lower(action)) WHERE (completed_at IS NULL)",
+      },
+    ]);
+  });
+
+  it("keeps the three long-named foreign keys, with their delete rule", async () => {
+    const rows = await sql<{ conname: string; definition: string }>(
+      `SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+       WHERE connamespace = 'public'::regnamespace AND contype = 'f'
+         AND conrelid IN ('admin_lockdown_alerts'::regclass, 'incident_review_coverage'::regclass, 'moderation_corrections'::regclass)
+         AND conname ~ '(incident_id|review_id)'
+       ORDER BY conname`,
+    );
+
+    expect(rows).toEqual([
+      {
+        conname: "admin_lockdown_alerts_incident_id_admin_lockdown_incidents_id_f",
+        definition: "FOREIGN KEY (incident_id) REFERENCES admin_lockdown_incidents(id) ON DELETE CASCADE",
+      },
+      {
+        conname: "incident_review_coverage_review_id_incident_follow_up_reviews_i",
+        definition: "FOREIGN KEY (review_id) REFERENCES incident_follow_up_reviews(id) ON DELETE CASCADE",
+      },
+      {
+        conname: "moderation_corrections_review_id_moderation_quality_reviews_id_",
+        definition: "FOREIGN KEY (review_id) REFERENCES moderation_quality_reviews(id) ON DELETE CASCADE",
+      },
+    ]);
+  });
 
   it("passes on a database that holds ratings and Bean entries, and keeps them", async () => {
     // What production looked like on 2026-12-26: drizzle-kit wanted to add

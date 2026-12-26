@@ -233,9 +233,17 @@ if [ "$CREATED" = "1" ]; then
     no "ghost mode answered $STATUS"
   fi
 
-  call POST /api/duels -b "$JAR" -H "$H_JSON" -H "$H_CSRF" -d '{"allowBot":true}'
-  if [ "$STATUS" = "200" ] && [ -n "$(field "['duel']['id']")" ]; then ok "duel created"
-  else no "duel was not created (answered $STATUS)"; fi
+  # vsBot forces the DuelBot. Matchmaking ("allowBot") picks a real person
+  # before the bot, and that person would get a challenge from an account that
+  # is erased a moment later.
+  call POST /api/duels -b "$JAR" -H "$H_JSON" -H "$H_CSRF" -d '{"vsBot":true}'
+  if [ "$STATUS" = "200" ] && [ -n "$(field "['duel']['id']")" ] && [ "$(field "['duel']['isBotOpponent']")" = "True" ]; then
+    ok "duel created against the bot"
+  elif [ "$STATUS" = "200" ]; then
+    no "the duel was made against a person, not the bot — someone real was challenged by the throwaway account"
+  else
+    no "duel was not created (answered $STATUS)"
+  fi
 
   call POST /api/auth/magic-link -H "$H_JSON" -d '{"email":"smoke@example.com"}'
   if [ "$STATUS" = "200" ]; then ok "magic-link request → 200 (the email itself is checked by hand)"
