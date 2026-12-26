@@ -20,6 +20,8 @@ The web client is a React 18 single-page application built with Vite. In develop
 |------|-----------|-------|
 | `/` | `Home` (pages/home.tsx) | Main authenticated app shell — renders tabs |
 | `/terms` | `Terms` | Terms of service page |
+| `/legal/archive` | `LegalArchive` | List of past versions of the Terms, Privacy Policy and Child Safety Policy (`client/public/legal/archive/index.md`). The current Terms and Privacy Policy point here |
+| `/legal/archive/:name` | `LegalArchive` | One past version, rendered from `/legal/archive/<name>.md` |
 | `/verify-email/:token` | `VerifyEmail` | Email verification callback |
 | `/magic-link/:token` | `MagicLink` | Magic-link login callback |
 | `/password-reset/:token` | `PasswordReset` | Password reset form |
@@ -29,7 +31,7 @@ The web client is a React 18 single-page application built with Vite. In develop
 | `<ADMIN_PANEL_PATH>` | `AdminPanel` | Full admin dashboard |
 | `*` | `NotFound` | 404 fallback |
 
-All routes are declared in the `Router` component inside `App.tsx`. GA4 page-view events are fired on route changes via `trackPageView`, for the public pages in `ANALYTICS_PATHS` only (never login-link, verification, password-reset or admin pages).
+All routes are declared in the `Router` component inside `App.tsx`. The policy pages (`terms.tsx`, `privacy.tsx`, `child-safety.tsx`) read their date badge from the document they show (`policyDateLabel()` in `client/src/lib/policyPages.ts`), never from a string in the page; links between the documents lead to the rendered pages (`PolicyLink`). `isPolicyPage()` lists the pages that stay readable while an account is under review or banned. GA4 page-view events are fired on route changes via `trackPageView`, for the public pages in `ANALYTICS_PATHS` only (never login-link, verification, password-reset or admin pages).
 
 **Admin routes come from the server, not the bundle.** `<ADMIN_PANEL_PATH>` is the server's `ADMIN_PANEL_PATH` setting (default `/admin`). The client never hardcodes it: the server adds a `<meta name="admin-panel-path">` tag to the page only when the requested address is the panel's (`server/adminPanelPath.ts`, used by both the production handler in `server/index.ts` and the dev handler in `server/vite.ts`), `client/src/lib/adminPanelPath.ts#adminPanelBase()` reads it once, and `Router` registers the four admin routes only when it is present. Admin pages build their own links with `adminPanelUrl('/login')` and the like — never a literal path. `tests/unit/adminPanelPath.test.ts` pins that `App.tsx`, `shared/constants.ts` and `robots.txt` carry no admin address.
 
@@ -48,6 +50,7 @@ All routes are declared in the `Router` component inside `App.tsx`. GA4 page-vie
 | `magicLink.tsx` | Reads the token from the URL, calls `/api/auth/magic-link/:token` |
 | `passwordReset.tsx` | Password reset form; calls `/api/auth/password-reset/:token` |
 | `terms.tsx` | Static terms of service |
+| `legal-archive.tsx` | The archive of past policy versions: the list, or one version when the route carries a name. Shows a retry message when the file is missing (the server answers a missing file with the app's own page, which `looksLikeMarkdown()` refuses) |
 | `not-found.tsx` | 404 page |
 
 ---

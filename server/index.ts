@@ -177,30 +177,7 @@ try {
     const publicPage = compilePage(html);
     const adminPage = compilePage(withAdminPanelPath(html));
 
-    // Add cache headers for static assets before serving
-    app.use((req, res, next) => {
-      const filePath = req.path;
-
-      // Versioned assets (JS, CSS with hash) - long cache
-      if (/\.(js|css)$/.test(filePath) && /[.-][a-f0-9]{8,}\./.test(filePath)) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-      // Images - medium cache
-      else if (/\.(jpg|jpeg|png|gif|svg|webp|avif|ico)$/.test(filePath)) {
-        res.setHeader('Cache-Control', 'public, max-age=2592000'); // 30 days
-      }
-      // Fonts - long cache
-      else if (/\.(woff|woff2|ttf|otf|eot)$/.test(filePath)) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-      // HTML files - no cache (always revalidate)
-      else if (/\.html$/.test(filePath)) {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      }
-
-      next();
-    });
-
+    // Cache headers are set where a file is known to exist: staticFiles, cacheControlFor.
     // Not index.html: the page goes through the nonce-injecting fallback below.
     app.use(staticFiles(distPath));
 

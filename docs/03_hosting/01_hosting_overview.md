@@ -2,7 +2,7 @@
 
 ## Current Deployment Model
 
-GeoWhisper (branded as **Coffeeshop**) currently runs on a **local machine** during this phase of development — the app via `npm run dev` and a local **PostgreSQL 17** instance. The project is **no longer hosted on Replit** (the `.replit` config and the `@replit/*` Vite plugins have been removed). The **pre-launch production host is a [Hetzner CX22 VPS](./06_hetzner_deployment.md)** — a single VPS running the app + PostGIS via `docker-compose.prod.yml` with Caddy handling TLS automatically. The plan is to migrate to a larger/managed host once there is meaningful traction.
+GeoWhisper (branded as **Coffeeshop**) currently runs on a **local machine** during this phase of development — the app via `npm run dev` and a local **PostgreSQL 17** instance. The project is **no longer hosted on Replit** (the `.replit` config and the `@replit/*` Vite plugins have been removed). The **production host is a single VPS at Contabo, in the EU** (set up with the [single-VPS runbook](./06_hetzner_deployment.md), which was written for a Hetzner CX22 and works unchanged) — it runs the app + PostGIS via `docker-compose.prod.yml` with Caddy handling TLS automatically. The plan is to migrate to a larger/managed host once there is meaningful traction.
 
 The deployment is a monolithic Node.js application that handles both the HTTP API and client-asset delivery from a single process. To keep the runtime reproducible and portable to any future host, the repo now ships a **container** (`Dockerfile` + `docker-compose.yml`) that brings up the app plus its database with one command — see [Running with Docker](./05_running_with_docker.md). A VM/PM2 path (`deploy.sh` + `ecosystem.config.js`) remains available as an alternative.
 
@@ -30,7 +30,7 @@ Node.js process  (port 5000, container-internal; host port varies)
 
 | Component | Location | Notes |
 |---|---|---|
-| Node.js application | Hetzner CX22 VPS (pre-launch); Docker container as the migration vehicle | Listens on `0.0.0.0:5000` inside the process/container |
+| Node.js application | Contabo VPS (EU); Docker container as the migration vehicle | Listens on `0.0.0.0:5000` inside the process/container |
 | React SPA | Served from `dist/public/` by the same Node.js process | Static files with long-lived cache headers for hashed assets |
 | REST API | Same Node.js process, path prefix `/api` | CORS applied only to `/api` routes |
 | WebSocket server | Same Node.js process, path `/ws` | Used for real-time chat |

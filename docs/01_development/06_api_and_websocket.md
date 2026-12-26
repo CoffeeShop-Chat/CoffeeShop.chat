@@ -204,7 +204,7 @@ Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 like
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/api/ratings` | Submit a 1–5 star rating. CSRF required. Requires prior conversation. IP-hashed for duplicate detection. |
-| `GET` | `/api/users/:id/rating` | Get average rating and count for a user. |
+| `GET` | `/api/users/:id/rating` | Get average rating and count for a user. The web people list does not call it: each row already carries `averageRating` and `ratingCount`, and the card shows those (`summaryFromStored()` in `client/src/lib/ratingDisplay.ts`). Until 2026-12-26 one visit to the list sent a request per card. |
 | `GET` | `/api/ratings/can-rate/:userId` | Check if the current user is eligible to rate another user. |
 
 ### Friends (mutual-consent social graph)

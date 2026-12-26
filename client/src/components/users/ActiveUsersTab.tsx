@@ -18,6 +18,7 @@ import { UserReportDialog } from '@/components/user-report-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { useStartChat } from '@/hooks/useStartChat';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
+import { summaryFromStored } from '@/lib/ratingDisplay';
 import { UserActionDialog } from '@/components/ui/user-action-dialog';
 import { isBot } from '@/lib/botUtils';
 import { arrangePeople, distanceLabel as distanceText, peopleLabel, type PeoplePage } from '@/lib/discoveryList';
@@ -81,6 +82,7 @@ function ActiveUserCard({
                 currentUserId={currentUserId}
                 showCount={false}
                 size="sm"
+                summary={summaryFromStored(activeUser)}
               />
             )}
             {!userIsBot && activeUser.interests && activeUser.interests.length > 0 && (
