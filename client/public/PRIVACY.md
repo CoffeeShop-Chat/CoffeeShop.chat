@@ -1,7 +1,7 @@
 # Privacy Policy — CoffeeShop.chat (Public Beta)
 
-**Data Controller:** the individual who runs CoffeeShop.chat, an independent project (not a
-company) ("**the Operator**").
+**Data Controller:** CoffeeShop.chat, an independent project run by an individual in Bangladesh
+(not a company) ("**CoffeeShop**", "**the Operator**", "**we**").
 **Contact:** privacy@coffeeshop.chat
 
 **Last updated:** 26 December 2026, effective 31 December 2026. Versions: /legal/archive.
@@ -16,7 +16,8 @@ wherever they are; Section 7 explains the rights of users outside Bangladesh.
 - You don't need your real name, phone number or email. An email is optional.
 - Your exact position is never stored. Other people see a broad distance range, and your city if
   you set one.
-- We don't sell data or show ads. The website uses Google Analytics; the mobile app does not.
+- We don't sell data or show ads. The website uses Google Analytics **only if you allow it**; the
+  mobile app never does.
 - Chats are stored on our server until deleted, and they are **not end-to-end encrypted**. Text
   is checked automatically for safety, and a person may read parts of it in the cases listed in
   Section 2.
@@ -51,12 +52,13 @@ a rating.
 | Optional email | Only if you link an email for login, stored with a securely hashed password | Login and recovery |
 | Technical | If you turn on notifications: a push token and your device's system and version; **pseudonymised IP** — IPs are SHA-256 hashed before logging; raw IPs are not retained except transiently to serve requests | Security and delivery |
 | Diagnostics (beta) | Error logs kept on our own servers, which may incidentally include fragments of content involved in a bug | Fix the bugs you find |
-| Analytics (website only) | **Google Analytics 4** (Google LLC): which public pages you open, which features you use (for example that you sent a message or post and how long it was, never its words), whether you set a location, your **country**, and technical details of your browser. Google sees your IP address when your browser connects, and gives your browser a random identifier in a cookie. Analytics does not run on login, email-verification or password-reset links. We do not use it for advertising | Understand usage and improve the Service |
+| Analytics (website only, **only if you allow it**) | **Google Analytics 4** (Google LLC): which public pages you open, which features you use (for example that you sent a message or post and how long it was, never its words), whether you set a location, your **country**, and technical details of your browser. Google sees your IP address when your browser connects, and gives your browser a random identifier in a cookie. Analytics does not run on login, email-verification or password-reset links. We do not use it for advertising | Understand usage and improve the Service |
 
 We do **not** sell personal data and show **no advertising**. Apart from the analytics provider
-named above and in Section 3, we use no trackers. You can stop Google Analytics with the
-[Google Analytics Opt-out Browser Add-on](https://tools.google.com/dlpage/gaoptout) or by
-blocking its cookies in your browser. The Service works the same without it.
+named above and in Section 3, we use no trackers. The website asks before it uses Google Analytics. Until you choose **Allow**, nothing is loaded from
+Google Analytics and it sets no cookies. You can change your answer at any time with the switch at
+the top of this page on the website, or in **Profile → Settings**. Turning it off stops it at once
+and removes its cookies from your browser. The Service works the same either way.
 
 **Information that needs extra care.** Some of this could harm someone if it were exposed or
 misused: your location, your private messages, your age range and gender, and records of
@@ -70,9 +72,9 @@ ID numbers in your profile, posts or chats. We never ask for them.
 |---|---|---|
 | `sessionToken` | Keeps you signed in | 30 days |
 | `signupBudget` | Limits repeated sign-ups from one browser | 1 hour |
-| `_ga`, `_ga_…` | Google Analytics (website only) | Up to 2 years |
+| `_ga`, `_ga_…` | Google Analytics (website only, only if you allow it) | Up to 2 years, or until you turn it off |
 | Storage in your browser | A copy of your own profile | Until you sign out |
-| Storage in your browser | Your theme and sound settings, and a note of a chat to open | Until you clear your browser data |
+| Storage in your browser | Your theme and sound settings, your answer about Google Analytics, and a note of a chat to open | Until you clear your browser data |
 
 The mobile app keeps your sign-in and settings on your phone.
 
@@ -88,7 +90,8 @@ can request review at **appeals@coffeeshop.chat**.
 We use your data to operate the Service (accounts, matching, message delivery, notifications),
 to handle reports and keep users safe, to secure the platform, and to debug and improve a
 pre-release product. We process data needed to provide the service you request and to meet
-legal obligations. We ask for your permission before using your location or sending notifications.
+legal obligations. We ask for your permission before using your location, sending notifications or
+using Google Analytics.
 Section 7 explains how to withdraw it. Safety and security checks are described below.
 
 **Fair play.** For ranked attempts we verify the mobile app using Google Play Integrity or
@@ -106,6 +109,12 @@ A clear statement that you are under 18 can pause access until a moderator revie
 Certain signs of exploitation or grooming can pause access for up to 24 hours. We withhold
 the submission that triggered the pause and keep the evidence with reports (Section 6).
 During a hold, we pause incoming contact.
+
+**Limits against spam.** We limit how many new conversations an account can start in a day, and how
+many people who have not replied can be sent the same message, link or contact detail. To
+recognise a repeat we keep a keyed, one-way hash of parts of the message for a day, not the words.
+When someone reaches the repeat limit, further copies are not delivered, and a moderator may see
+the text. To dispute a mistake, contact **appeals@coffeeshop.chat**.
 
 **Patterns across conversations.** We prioritize open child-safety concerns involving
 the same account and different participants within 30 days. Moderators can compare
@@ -162,7 +171,8 @@ authorities where Section 5 applies:
 - **Zoho** — hosts the mailboxes you write to, such as privacy@coffeeshop.chat
 - **Google Play Integrity and Apple App Attest** — mobile app verification for ranked duels
 - **Firebase Cloud Messaging (Google)** — push notification delivery (token only)
-- **Google Analytics (Google LLC)** — website usage analytics, as described in Section 1
+- **Google Analytics (Google LLC)** — website usage analytics, only if you allow it, as described in
+  Section 1
 - **DiceBear** — draws avatar pictures. Our server sends it the text the picture is drawn from:
   an account ID with the age range and gender you chose, if any, or a username for a preview.
   It does not receive your IP address, except from older versions of our mobile app, which contact
@@ -217,6 +227,7 @@ deletion timelines (Terms, Section 5.4).
 | Report evidence | While a report is open and for 90 days after review or dismissal. If the report itself is deleted, the 90 days run from capture. Deleting the original post or message does not erase the evidence copy. |
 | Other safety/moderation and preserved data | Duration of the investigation or legal process, then deleted |
 | Error logs and pseudonymised security logs | Limited by size, not by date: the oldest entries are overwritten as new ones arrive |
+| Spam-limit counters and message hashes | Expire after 24 hours, then deleted |
 | Google Analytics | Held by Google for the period set in our Google Analytics account |
 | End of beta | Unless migrated to the launched service with notice to you, beta personal data is deleted |
 
@@ -234,7 +245,8 @@ At any time, free of charge, you can:
   in Section 6.
 - **Withdraw your consent.** For location, turn off the permission in your device settings; to
   remove a location we already saved, change your location to **Anywhere**. For notifications, turn
-  them off in the app or your device. You can clear optional profile details at any time. This does
+  them off in the app or your device. For Google Analytics, use the switch on this page or in
+  **Profile → Settings** on the website. You can clear optional profile details at any time. This does
   not affect what we did before you withdrew.
 - **Object** to a use of your data that could harm you, including an automatic one.
 

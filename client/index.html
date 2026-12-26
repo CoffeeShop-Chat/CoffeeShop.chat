@@ -30,50 +30,57 @@
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
-    
-    <!-- DNS Prefetch for external resources -->
-    <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
-    
-    <!-- Preconnect to critical origins -->
-    <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     
-    <!-- Google Analytics, after page load and only on the public pages listed here. Login-link,
-         email-verification and password-reset addresses contain a live token, and the admin panel's
-         address is private: Google's script reads the page address by itself, so it must not be
-         loaded there at all. Keep the list equal to ANALYTICS_PATHS in src/lib/analytics.ts
-         (tests/unit/analyticsPageAddress.test.ts). -->
+    <!-- Google Analytics: only after the visitor allows it (src/lib/analyticsConsent.ts), and only
+         on the public pages listed here. Nothing may contact Google before that, so no preconnect
+         or dns-prefetch either. Login-link, email-verification and password-reset addresses contain
+         a live token, and the admin panel's address is private: Google's script reads the page
+         address by itself, so it must not be loaded there at all. Keep the list equal to
+         ANALYTICS_PATHS in src/lib/analytics.ts (tests/unit/analyticsPageAddress.test.ts). -->
     <script>
-      window.addEventListener('load', function() {
-        window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
+      (function() {
+        var id = '%VITE_GA4_MEASUREMENT_ID%';
         var publicPages = ['/', '/terms', '/privacy', '/child-safety', '/about', '/duels', '/friends'];
-        var path = window.location.pathname.replace(/\/+$/, '') || '/';
-        if (publicPages.indexOf(path) === -1 || document.querySelector('meta[name="admin-panel-path"]')) return;
-        if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
+        function currentPath() { return window.location.pathname.replace(/\/+$/, '') || '/'; }
+        if (!id.startsWith('G-') || publicPages.indexOf(currentPath()) === -1 ||
+            document.querySelector('meta[name="admin-panel-path"]')) return;
+        window.GA4_MEASUREMENT_ID = id;
+
+        // Its presence tells the app that analytics can be offered on this page.
+        window.startAnalytics = function() {
+          if (window.gtag) return;
           var script = document.createElement('script');
           script.async = true;
-          script.src = 'https://www.googletagmanager.com/gtag/js?id=' + window.GA4_MEASUREMENT_ID;
-          document.head.appendChild(script);
+          script.src = 'https://www.googletagmanager.com/gtag/js?id=' + id;
+          // Commands queue up in dataLayer; the download itself waits for the page to finish loading.
+          function download() { document.head.appendChild(script); }
+          if (document.readyState === 'complete') download();
+          else window.addEventListener('load', download);
 
           window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
+          function gtag(){window.dataLayer.push(arguments);}
           window.gtag = gtag;
           gtag('js', new Date());
           // Every event, Google's automatic ones included, carries these instead of the raw
           // address and referrer. The previous page of our own may have been a login link.
           var sameSite = document.referrer.indexOf(window.location.origin + '/') === 0;
           gtag('set', {
-            page_location: window.location.origin + path,
+            page_location: window.location.origin + currentPath(),
             page_referrer: sameSite ? '' : document.referrer
           });
-          gtag('config', window.GA4_MEASUREMENT_ID, {
+          gtag('config', id, {
             send_page_view: false
           });
-        }
-      });
+        };
+
+        var choice = null;
+        try { choice = window.localStorage.getItem('analytics-consent'); } catch (e) { /* storage blocked: no */ }
+        if (choice === 'yes') window.startAnalytics();
+      })();
     </script>
   </body>
 </html>

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { AnalyticsConsentSwitch } from '@/components/AnalyticsConsent';
 import { MktPage } from '@/components/marketing/MktPage';
 
 export default function Privacy() {
@@ -24,6 +25,7 @@ export default function Privacy() {
 
   return (
     <MktPage eyebrow="legal · /privacy" title="Privacy, plainly." updated="Effective · 31 December 2026">
+      <div className="mb-8 max-w-[720px] empty:hidden"><AnalyticsConsentSwitch /></div>
       {isLoading ? (
         <div className="flex items-center gap-3 text-muted-foreground">
           <Loader2 className="h-5 w-5 animate-spin text-primary" />

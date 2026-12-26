@@ -10,7 +10,9 @@ import { WebSocketProvider } from "@/contexts/WebSocketContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { AnalyticsConsentBanner } from "@/components/AnalyticsConsent";
 import { trackPageView } from "@/lib/analytics";
+import { useAnalyticsConsent } from "@/lib/analyticsConsent";
 import { enableWebPush } from "@/lib/webPush";
 import { getNotificationSettings } from "@/lib/notificationSound";
 import Home from "@/pages/home";
@@ -78,10 +80,12 @@ function Router() {
   const adminBase = adminPanelBase();
   const { underReview, banned, logout } = useUser();
 
-  // Track page views on route changes
+  const { choice } = useAnalyticsConsent();
+
+  // Track page views on route changes, and the current page once analytics is allowed
   useEffect(() => {
     trackPageView(location);
-  }, [location]);
+  }, [location, choice]);
 
   if ((underReview || banned) && !adminBase && !["/privacy", "/terms", "/child-safety", "/about"].includes(location)) {
     return <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-5 px-6">
@@ -134,6 +138,7 @@ function App() {
                   <OfflineBanner />
                   <Toaster />
                   <Router />
+                  <AnalyticsConsentBanner />
                 </WebSocketProvider>
               </CsrfTokenSetup>
             </UserProvider>
