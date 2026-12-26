@@ -20,11 +20,12 @@ Before starting the server runbook you need:
 
 Four things that have burned deployments before — read before starting:
 
-1. **`db:push` on a populated database** — the one-shot `migrate` service runs
-   `npm run db:push` non-interactively against a *fresh* database at first boot.
-   Never run it interactively against a populated production DB if it prompts to
-   truncate tables (see the CLAUDE.md migration gotchas). That prompt will hang
-   or destroy data. On a fresh VPS this is not a concern.
+1. **`db:push` on a populated database** — the one-shot `migrate` service runs the
+   schema step non-interactively (`npm run db:push:guarded`, see B9). Never run a bare
+   `npm run db:push` against the production database: interactively it may prompt to
+   truncate tables (see the CLAUDE.md migration gotchas), and with `--force` it drops
+   whatever the code does not declare and reports success even when a statement
+   failed. On a fresh VPS this is not a concern.
 
 2. **HSTS preload** — the app sends `Strict-Transport-Security: max-age=...; preload`.
    Once HTTPS is live, browsers refuse plain HTTP to `coffeeshop.chat` for up to a
@@ -352,9 +353,39 @@ and on 2026-12-26, after 15 deploys in four days, the 72 GB disk was 78% full (4
 14 old images). When the disk is full the build fails first, then Postgres stops accepting
 writes. Check with `df -h /` and `docker system df`.
 
-If `migrate` fails, nothing has changed for users: read `docker logs geowhisper-migrate-1`,
-fix, and run it again. A long build over SSH can drop the connection; the build carries
-on, so reconnect and check `tail /tmp/<log>` instead of starting a second build.
+**The schema step is guarded** (`npm run db:push:guarded` → `scripts/guardedDbPush.ts`,
+`server/schemaGuard.ts`). A bare `drizzle-kit push --force` has two traps, both reproduced
+on 2026-12-26: it drops every table and column the code does not declare, and it exits 0
+even when the database refuses a statement, with the statements before the failed one left
+applied. Every run also drops and re-adds a few unique rules and foreign keys, so a failure
+in between used to leave them missing without a sign. `migrate` therefore:
+
+- **stops before changing anything** when the database has a table or column this code
+  does not declare, and prints their names. That is how older code looks to a newer
+  database.
+- **fails after the push** when drizzle-kit printed a database error, or when a table,
+  column, index, unique rule or foreign key the code declares is missing.
+
+Exit code 0 from `migrate` means the database holds everything the code declares. When it
+fails the app has not been switched, but the schema may be partly changed: read
+`docker logs geowhisper-migrate-1`, fix the cause and run the step again before going on.
+A long build over SSH can drop the connection; the build carries on, so reconnect and check
+`tail /tmp/<log>` instead of starting a second build.
+
+A release that removes a table or column on purpose needs one run that names what may go
+(the refusal prints the exact line), after the backup:
+
+```bash
+ALLOW_SCHEMA_DROPS=old_table,users.old_column $C up --no-deps --no-build migrate
+```
+
+Give it on the command line, for that run only. Never save it in `.env.production`: there
+it would allow the same drops on every later deploy. To see what a push of the built code
+would drop or create, without changing anything:
+
+```bash
+$C run --rm --no-deps migrate npm run db:check
+```
 
 `db:push` in the `migrate` step drops the two geography GiST indexes
 (`posts_location_geog_gist_idx`, `users_location_geog_gist_idx`) because drizzle-kit does
@@ -362,19 +393,26 @@ not know them; the app recreates them at boot (`server/migrations/addGeographyIn
 On today's data that takes milliseconds. On a very large `posts` table the rebuild briefly
 blocks writes to it during startup.
 
-**Rolling back:** the quickest way is the image tagged before the deploy, with no rebuild:
+**Rolling back** means switching the app back to the image tagged before the deploy. No
+rebuild, and the database stays as it is:
 
 ```bash
 docker tag geowhisper-app:rollback-<stamp> geowhisper-app
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --no-deps --no-build app
 ```
 
-Or rebuild an older commit:
+**Never roll back by rebuilding an older commit** (`git checkout <older>` and
+`up -d --build`). That runs the schema step from the older code, and a bare push deleted
+every table added since, with its rows (reproduced on 2026-12-26). The guard now refuses
+it, but the rule stands: never run `migrate` from code older than the database.
 
-```bash
-git checkout <previous-commit>
-docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
-```
+The older image then runs against the newer schema. That is safe when the release being
+undone only added things (tables, nullable columns, indexes). So keep releases additive:
+stop using a column in one release and drop it in a later one, once there is no wish to go
+back. If a release removed or renamed something the previous image needs, do not go back to
+that image: fix forward. If data must come from the pre-deploy backup, restore it into a
+separate database (B8, step 5) and carry across what was written since; never restore over
+the only current copy.
 
 The fastest cutover rollback when the app is unreachable is reverting the DNS `A`
 record to the previous host's IP. No code change needed for a pure DNS rollback.
