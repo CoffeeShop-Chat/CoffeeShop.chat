@@ -21,6 +21,8 @@ Use `db:push` for:
 2. runs `drizzle-kit push --force` and fails if it exits non-zero or prints a database error;
 3. reads the database again and fails unless every declared table, column, index, unique rule and foreign key is there, and every allowed drop is gone.
 
+**List a multi-column `unique()` in the table's column order.** drizzle-kit reads the rule back from the database in that order; declared otherwise, every push tries to add it again, and adding a unique rule to a table with rows makes drizzle-kit ask "truncate the table?". `--force` does not answer that, and without a terminal the push gives up with exit 0 and nothing applied (this switched production's schema step off until 2026-12-26). The guarded step reports it as "drizzle-kit could not ask a question" and prints the question.
+
 `npm run db:check` does step 1 only and also lists what a push would create. It changes nothing and exits 1 when the push would be refused. The checks live in `server/schemaGuard.ts`; tables that belong to an extension (PostGIS's `spatial_ref_sys`) are left out, as in `drizzle.config.ts`. See the [deployment runbook](../03_hosting/06_hetzner_deployment.md) (B9) for how a deploy and a rollback use it.
 
 `drizzle-kit generate` + `drizzle-kit migrate` can be used if you need an explicit, reviewable SQL trail (useful for auditing or staging environments).

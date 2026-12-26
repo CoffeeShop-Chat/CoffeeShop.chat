@@ -7,8 +7,11 @@
  *      deletes whatever newer releases added, data included.
  *   2. When the database refuses a statement, drizzle-kit prints the error and
  *      still exits 0, with the statements before the failed one left applied.
- *      Every run also drops and re-adds a few unique rules and foreign keys, so
- *      a failure in between can leave them missing without anyone noticing.
+ *      Every run also drops and re-adds three long-named foreign keys and two
+ *      expression indexes, so a failure in between can leave them missing
+ *      without anyone noticing. And a question drizzle-kit cannot ask without a
+ *      terminal ("truncate the table?", when it adds a unique rule to a table
+ *      that has rows) ends the push the same way: exit 0, nothing applied.
  *
  * So: before the push, refuse when it would drop something that was not named
  * in ALLOW_SCHEMA_DROPS; after it, fail unless the database holds everything
@@ -157,6 +160,19 @@ export function pushOutputHasError(output: string): boolean {
   return /^\s*error:/im.test(plain) || /severity: 'ERROR'/.test(plain) || /^\s*code: '[0-9A-Z]{5}'/m.test(plain);
 }
 
+/**
+ * The question drizzle-kit wanted to ask when it stopped for want of a
+ * terminal, or null. `--force` answers the data-loss confirmation only; adding
+ * a unique rule to a table that has rows still asks "truncate the table?".
+ */
+export function unaskedQuestion(output: string): string | null {
+  // eslint-disable-next-line no-control-regex
+  const plain = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+  if (!/Interactive prompts require a TTY/i.test(plain)) return null;
+  const asked = plain.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("·"));
+  return asked.length > 0 ? asked[asked.length - 1].replace(/^·\s*/, "") : "(the question was not printed)";
+}
+
 export interface GuardedPushDeps {
   code: SchemaShape;
   allowedDrops: Set<string>;
@@ -175,9 +191,17 @@ export async function guardedPush(deps: GuardedPushDeps): Promise<GuardedPushRes
   if (refused.length > 0) return { ok: false, stage: "before", problems: refused };
 
   const { exitCode, output } = await deps.push();
+  const question = unaskedQuestion(output);
+  if (question) {
+    return {
+      ok: false,
+      stage: "push",
+      problems: [`drizzle-kit could not ask a question (no terminal) and gave up without applying anything: ${question}`],
+    };
+  }
   if (exitCode !== 0) return { ok: false, stage: "push", problems: [`drizzle-kit exited with code ${exitCode}`] };
   if (pushOutputHasError(output)) {
-    return { ok: false, stage: "push", problems: ["drizzle-kit printed a database error and still exited 0"] };
+    return { ok: false, stage: "push", problems: ["drizzle-kit printed an error and still exited 0"] };
   }
 
   const after = await deps.readDatabase();
@@ -219,9 +243,12 @@ export function explain(result: GuardedPushResult): string {
     return [
       "SCHEMA GUARD: the schema step did not finish.",
       list(result.problems),
-      "drizzle-kit can exit 0 after the database refuses a statement, and the statements",
-      "before the failed one stay applied. Read the output above, fix the cause and run",
-      "the schema step again. Do not start the new app until it passes.",
+      "drizzle-kit can exit 0 after an error. When the database refused a statement, the",
+      "statements before it stay applied. When it could not ask a question, nothing was",
+      "applied; a question about a unique rule usually means the rule's columns are not",
+      "declared in the table's column order, so every push tries to add it again",
+      "(shared/schema.ts, note on user_ratings_convo_uq). Read the output above, fix the",
+      "cause and run the schema step again. Do not start the new app until it passes.",
     ].join("\n");
   }
   return [

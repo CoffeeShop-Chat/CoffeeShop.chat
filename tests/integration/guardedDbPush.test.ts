@@ -84,6 +84,25 @@ describe("the guarded schema step (scripts/guardedDbPush.ts)", () => {
     expect(result.status).toBe(0);
   }, RUN_TIMEOUT);
 
+  it("passes on a database that holds ratings and Bean entries, and keeps them", async () => {
+    // What production looked like on 2026-12-26: drizzle-kit wanted to add
+    // user_ratings_convo_uq again, saw rows, tried to ask "truncate the table?"
+    // and, with no terminal, gave up with exit 0 and nothing applied.
+    await sql(`INSERT INTO users (username) VALUES ('rater_one'), ('rated_one')`);
+    await sql(`INSERT INTO user_ratings (rater_id, rated_user_id, conversation_partner_id, rating, ip_address)
+               SELECT a.id, b.id, b.id, 5, 'hash' FROM users a, users b WHERE a.username = 'rater_one' AND b.username = 'rated_one'`);
+    await sql(`INSERT INTO bean_transactions (user_id, amount, reason, ref_type, ref_id, balance_after)
+               SELECT id, 25, 'duel_earn', 'duel', 'duel-1', 25 FROM users WHERE username = 'rater_one'`);
+
+    const result = run();
+
+    expect(result.output).not.toMatch(/truncate/i);
+    expect(result.output).toContain("the database matches the code");
+    expect(result.status).toBe(0);
+    expect(await sql(`SELECT count(*)::int AS n FROM user_ratings`)).toEqual([{ n: 1 }]);
+    expect(await sql(`SELECT count(*)::int AS n FROM bean_transactions`)).toEqual([{ n: 1 }]);
+  }, RUN_TIMEOUT);
+
   it("refuses to run as older code: a table from a newer release keeps its rows", async () => {
     await sql(`CREATE TABLE newer_release_table (id serial PRIMARY KEY, note text)`);
     await sql(`INSERT INTO newer_release_table (note) VALUES ('written after the upgrade')`);

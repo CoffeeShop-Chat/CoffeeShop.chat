@@ -383,6 +383,12 @@ in between used to leave them missing without a sign. `migrate` therefore:
   database.
 - **fails after the push** when drizzle-kit printed a database error, or when a table,
   column, index, unique rule or foreign key the code declares is missing.
+- **fails when drizzle-kit could not ask a question.** `--force` does not answer every
+  question: when it adds a unique rule to a table that has rows it asks whether to
+  truncate the table, and with no terminal it gives up with exit 0 and nothing applied.
+  The step prints the question. The cause is in the schema, usually a multi-column
+  `unique()` not declared in the table's column order (see the migrations doc); fix it
+  there. Never answer that question by hand on production.
 
 Exit code 0 from `migrate` means the database holds everything the code declares. When it
 fails the app has not been switched, but the schema may be partly changed: read
