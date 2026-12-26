@@ -278,7 +278,7 @@ export interface IStorage {
   getActiveRestriction(userId: string): Promise<ModerationAction | undefined>;
   getModerationHistory(userId: string): Promise<ModerationAction[]>;
   hasEverMessaged(senderId: string, receiverId: string): Promise<boolean>;
-  countNewContactsSince(userId: string, since: Date): Promise<number>;
+  recentTextsTo(senderId: string, receiverId: string, since: Date): Promise<string[]>;
   getActiveIpBan(ipHash: string): Promise<IpBan | undefined>;
   createIpBan(ban: { ipHash: string; reason: string; createdBy: string | null; expiresAt: Date }): Promise<IpBan>;
   deleteIpBan(id: string): Promise<boolean>;
@@ -1993,29 +1993,13 @@ export class DatabaseStorage implements IStorage {
     return !!row;
   }
 
-  /**
-   * How many conversations `userId` started with someone new since `since`: a
-   * conversation whose first message (either direction) was sent by userId at
-   * or after `since`. Conversations with bots don't count.
-   */
-  async countNewContactsSince(userId: string, since: Date): Promise<number> {
-    const sinceUtc = since.toISOString().replace("Z", "");
-    const result = await db.execute(sql`
-      SELECT count(*)::int AS n FROM (
-        SELECT
-          CASE WHEN m.sender_id = ${userId} THEN m.receiver_id ELSE m.sender_id END AS partner,
-          min(m.created_at) AS first_at,
-          (array_agg(m.sender_id ORDER BY m.created_at, m.id))[1] AS first_sender
-        FROM messages m
-        WHERE m.sender_id = ${userId} OR m.receiver_id = ${userId}
-        GROUP BY 1
-      ) c
-      WHERE c.first_sender = ${userId}
-        AND c.first_at >= ${sinceUtc}::timestamp
-        AND NOT EXISTS (SELECT 1 FROM ${botUsers} b WHERE b.user_id = c.partner)
-    `);
-    const rows = (result as any).rows ?? result;
-    return Number(rows[0]?.n ?? 0);
+  /** The latest texts (at most 50) `senderId` sent this person since `since`. */
+  async recentTextsTo(senderId: string, receiverId: string, since: Date): Promise<string[]> {
+    const rows = await db.select({ content: messages.content }).from(messages)
+      .where(and(eq(messages.senderId, senderId), eq(messages.receiverId, receiverId), gt(messages.createdAt, since)))
+      .orderBy(desc(messages.createdAt))
+      .limit(50);
+    return rows.map((r) => r.content);
   }
 
   async getActiveIpBan(ipHash: string): Promise<IpBan | undefined> {

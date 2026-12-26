@@ -4,7 +4,8 @@
  * what a fresh account can do is what a spammer gets per account:
  *
  *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY new conversation partners a
- *    day (replies to people who wrote first are never limited);
+ *    day (replies to people who wrote first are never limited); older accounts
+ *    have the looser MAX_NEW_CONTACTS_PER_DAY;
  *  - no links in posts, comments, the bio, or a first message to a stranger;
  *  - a lower post cap (NEW_ACCOUNT_POSTS_PER_15_MIN).
  *
@@ -17,6 +18,7 @@
 
 const DEFAULT_NEW_ACCOUNT_HOURS = 24;
 const DEFAULT_MAX_NEW_CONTACTS = 10;
+const DEFAULT_MAX_NEW_CONTACTS_LATER = 40;
 
 /** How many new posts a new account may make in 15 minutes (older accounts: postLimiter's 10). */
 export const NEW_ACCOUNT_POSTS_PER_15_MIN = 3;
@@ -48,6 +50,13 @@ export function newAccountMaxNewContactsPerDay(
   return positiveWholeNumber(raw) ?? DEFAULT_MAX_NEW_CONTACTS;
 }
 
+/** MAX_NEW_CONTACTS_PER_DAY: the same cap once the first day is over (default 40). */
+export function maxNewContactsPerDay(
+  raw: string | undefined = process.env.MAX_NEW_CONTACTS_PER_DAY,
+): number {
+  return positiveWholeNumber(raw) ?? DEFAULT_MAX_NEW_CONTACTS_LATER;
+}
+
 /** True while the account is younger than `hours`. Rows with no creation time are treated as old. */
 export function isNewAccount(
   user: { createdAt: Date | string | null | undefined },
@@ -73,6 +82,11 @@ const LINK_RE = new RegExp(
   String.raw`|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:${TLDS.join("|")})\b(?:\/\S*)?`,
   "i",
 );
+
+/** Every link in the text, as written. */
+export function findLinks(text: string): string[] {
+  return text.match(new RegExp(LINK_RE.source, "gi")) ?? [];
+}
 
 /** Whether the text holds something a person could follow as a link. */
 export function containsLink(text: string | null | undefined): boolean {

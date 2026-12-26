@@ -2,6 +2,7 @@
  * Google Analytics 4 Tracking Utility
  * Provides type-safe analytics tracking for the application
  */
+import { analyticsAllowed } from './analyticsConsent';
 
 // Define types for analytics events
 export interface UserProperties {
@@ -31,9 +32,10 @@ export interface OnboardingEventParams {
   interests_selected?: number;
 }
 
-// Type guard to check if GA4 is initialized
+// GA4 is loaded and the visitor still allows it
 function isGA4Available(): boolean {
   return typeof window !== 'undefined' &&
+         analyticsAllowed() &&
          typeof window.gtag === 'function' &&
          !!window.GA4_MEASUREMENT_ID?.startsWith('G-');
 }

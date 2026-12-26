@@ -6,17 +6,19 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANALYTICS_PATHS, analyticsPath, trackPageView } from "@/lib/analytics";
+import { ANALYTICS_CONSENT_KEY } from "@/lib/analyticsConsent";
 import { ADMIN_PANEL_PATH_META } from "@shared/adminPanelPath";
 
 const html = readFileSync("client/index.html", "utf8").replace("%VITE_GA4_MEASUREMENT_ID%", "G-TEST");
 const loader = html.split("<script>").slice(1).map(s => s.split("</script>")[0]).find(s => s.includes("gtag/js"))!;
 
 /** Runs the page's own loader against a stand-in browser. */
-function load(path: string, { admin = false, referrer = "" } = {}) {
+function load(path: string, { admin = false, referrer = "", choice = "yes" as string | null } = {}) {
   const scripts: string[] = [];
   let onLoad = () => {};
   const window: any = {
     location: { pathname: path, origin: "https://chat.test", href: `https://chat.test${path}?secret=1#x` },
+    localStorage: { getItem: (key: string) => (key === ANALYTICS_CONSENT_KEY ? choice : null) },
     addEventListener: (_: string, fn: () => void) => { onLoad = fn; },
   };
   const document = {
@@ -29,7 +31,7 @@ function load(path: string, { admin = false, referrer = "" } = {}) {
   const scope = new Proxy(window, { has: (t, k) => k in t || k === "dataLayer" });
   new Function("scope", "window", "document", `with (scope) { ${loader} }`)(scope, window, document);
   onLoad();
-  return { scripts, sent: JSON.stringify((window.dataLayer ?? []).map((a: any) => [...a])), gtag: window.gtag };
+  return { scripts, sent: JSON.stringify((window.dataLayer ?? []).map((a: any) => [...a])), gtag: window.gtag, start: window.startAnalytics };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -43,6 +45,18 @@ describe("the loader in index.html", () => {
     });
   it("does not load on the admin panel's page, whatever its address", () => {
     expect(load("/", { admin: true }).scripts).toEqual([]);
+  });
+  it.each([null, "no"])("loads nothing from Google while the choice is %s, but can be started", choice => {
+    const page = load("/", { choice });
+    expect(page.scripts).toEqual([]);
+    expect(page.gtag).toBeUndefined();
+    expect(page.start).toBeTypeOf("function");
+  });
+  it("cannot be started at all on a page that holds a token", () => {
+    expect(load("/magic-link/tok123").start).toBeUndefined();
+  });
+  it("does not contact Google early through a connection hint", () => {
+    expect(html).not.toMatch(/rel="(?:preconnect|dns-prefetch)"/);
   });
   it("sends a clean address and hides our own previous page", () => {
     const page = load("/about/", { referrer: "https://chat.test/magic-link/tok123" });
@@ -65,7 +79,7 @@ describe("trackPageView", () => {
 
   it("reports only the path of a public page", () => {
     const gtag = vi.fn();
-    vi.stubGlobal("window", { gtag, GA4_MEASUREMENT_ID: "G-TEST", location: { origin: "https://chat.test" } });
+    vi.stubGlobal("window", { gtag, localStorage: { getItem: () => "yes" }, GA4_MEASUREMENT_ID: "G-TEST", location: { origin: "https://chat.test" } });
     vi.stubGlobal("document", { title: "T" });
     trackPageView("/friends?with=abc#x");
     expect(gtag).toHaveBeenCalledWith("event", "page_view",
