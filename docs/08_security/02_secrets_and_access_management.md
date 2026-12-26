@@ -25,6 +25,7 @@ Secrets are supplied exclusively through environment variables. The `.env` file 
 | `VITE_GA4_MEASUREMENT_ID` | `vite.config.ts` | Google Analytics 4 measurement ID (client-side only). |
 | `DISABLE_HTTPS_REDIRECT` | `server/index.ts` | Set to `true` to skip the production HTTPS redirect (e.g., when TLS is terminated upstream). |
 | `IP_HASH_SECRET` | `server/ipPseudonymization.ts` | HMAC-SHA-256 pepper for IP pseudonymisation. If absent, a process-local random key is generated at startup (suitable for development; in production this key will not survive restarts, breaking rate-limit correlation across restarts). Set to a long random value in production. |
+| `TURNSTILE_SECRET_KEY` | `server/turnstile.ts` | **Secret.** Confirms sign-up tokens with Cloudflare. `TURNSTILE_SITE_KEY` beside it is public. Rotate in the Cloudflare dashboard, then update the setting and restart; sign-ups are refused while the two disagree. |
 | `SENTRY_DSN` | error/monitoring integration | Sentry Data Source Name. **Not a secret** — a DSN is designed to be embedded (including in client bundles) and only authorizes event ingestion, so it does not require secret handling. |
 
 ---

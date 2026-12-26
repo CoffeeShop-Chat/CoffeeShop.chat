@@ -104,6 +104,7 @@ import {
 } from "./security";
 import { isCodeValid, normalizeCode, claimInviteCode } from "./inviteCodes";
 import { getJoinPolicy, evaluateJoin, isNearby, toPublicJoinPolicy, JOIN_DENIAL_MESSAGES } from "./joinPolicy";
+import { refuseHumanCheck, registerTurnstileRoutes, verifyHumanCheck } from './turnstile';
 import { createInviteRequest } from "./inviteRequests";
 import { logSecurityEvent, SecurityEvent, safeDbError } from "./logger";
 import { requireAccess } from "./adminAuth";
@@ -554,6 +555,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .sendFile('waiting.html', { root: 'client/public' });
     });
   }
+
+  // GET /api/signup/check and the apps' /human-check page.
+  registerTurnstileRoutes(app);
 
   // Public yes/no for the sign-up screens: no count, no reason. The proxy's
   // manual pause is not visible here; a sign-up it refuses still answers
@@ -1909,6 +1913,12 @@ I'm always learning! Your feedback helps me improve.`;
       if (process.env.NODE_ENV === 'development') {
         console.log('User creation - Final coordinates: hasLat=%s, hasLng=%s, hasCity=%s', finalLatitude != null, finalLongitude != null, !!city);
       }
+
+      // Is it a person? (server/turnstile.ts; off until its keys are set.) After the
+      // cheap checks, because a token works once, and before anything about an
+      // invitation code is given away or an account is created.
+      const humanCheck = await verifyHumanCheck(req.body.turnstileToken);
+      if (humanCheck !== 'ok') return refuseHumanCheck(res, humanCheck);
 
       // Joining rule (server/joinPolicy.ts). With no stored rule this is exactly the old
       // INVITE_GATE_ENABLED behaviour. joinLatitude/joinLongitude are the visitor's proof

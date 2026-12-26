@@ -34,6 +34,7 @@ a rating.
 | Joining data | How you joined (open registration, invitation code, or presence at a venue) and, if you used one, your invitation code. A venue location check is used once at sign-up and never stored | Operate the joining rules in force when you signed up |
 | Sign-up network identifier | A keyed, one-way hash of the IP address you signed up from, kept with your account (the address itself is not stored) | Detect spam accounts and enforce bans |
 | Sign-up checks | Existing sessions, a keyed hash of the random sign-up cookie, and possible links to active bans | Detect possible ban evasion for moderator review |
+| Check that you are a person | When you press the last button of sign-up, your browser or app may contact **Cloudflare Turnstile**, which looks at technical signals (such as your IP address, browser type and how the connection is made) and tells us only whether the check passed. It is not used at any other time, and we do not store its result | Keep out automated sign-ups |
 | Invitation requests | If you ask for an invitation: your email address, your note, and our decision | Decide on the request and send you a code |
 | Profile | Username, interests, optional age range, optional gender, optional bio, avatar. Other people can see these | Operate your account and matching |
 | City and country | The city or country you set. Other people can see them | Show you local people and posts |
@@ -169,6 +170,9 @@ authorities where Section 5 applies:
 - **Microsoft (OneDrive)** — off-site copies of the rotating database backups
 - **Resend** — sends our emails (only if you link an email or ask for an invitation)
 - **Zoho** — hosts the mailboxes you write to, such as privacy@coffeeshop.chat
+- **Cloudflare (Turnstile)** — checks, at sign-up only, that a person and not a program is signing up.
+  Cloudflare also uses the signals to improve its bot detection, under its own
+  [Turnstile privacy terms](https://www.cloudflare.com/turnstile-privacy-policy/)
 - **Google Play Integrity and Apple App Attest** — mobile app verification for ranked duels
 - **Firebase Cloud Messaging (Google)** — push notification delivery (token only)
 - **Google Analytics (Google LLC)** — website usage analytics, only if you allow it, as described in

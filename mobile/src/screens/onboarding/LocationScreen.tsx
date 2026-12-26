@@ -13,6 +13,7 @@ import {isJoinRefused, joinRefusalAlert} from '@utils/joinPolicy';
 import {DEFAULT_RETRY_SECONDS, locationChoiceLabel, refusalKind, type RefusalKind} from '@utils/signupHold';
 import {SignupHoldPanel} from '@components/SignupHoldPanel';
 import {TablesFullNotice} from '@components/TablesFullNotice';
+import {HumanCheckError, useHumanCheck} from '@components/HumanCheck';
 import {useAppActive} from '@/hooks/useAppActive';
 
 type LocationRouteParams = {Location: {userData?: AnonymousSignupData}};
@@ -48,6 +49,7 @@ export function LocationScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [hold, setHold] = useState<SignupHold | null>(null);
   const appActive = useAppActive();
+  const humanCheck = useHumanCheck();
   // One sign-up request at a time, whoever asks: the button, the countdown or "Try now".
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -64,13 +66,18 @@ export function LocationScreen() {
     setHold(current => (current ? {...current, sending: true} : current));
     try {
       const loc = location && location.type !== 'none' ? location : undefined;
-      const user = await authApi.createAnonymousUser({
-        ...userData,
-        latitude: loc?.latitude,
-        longitude: loc?.longitude,
-        country: loc?.country,
-        city: loc?.city,
-      });
+      // A fresh token for every attempt: each works once, for five minutes.
+      const turnstileToken = await humanCheck.getToken();
+      const user = await authApi.createAnonymousUser(
+        {
+          ...userData,
+          latitude: loc?.latitude,
+          longitude: loc?.longitude,
+          country: loc?.country,
+          city: loc?.city,
+        },
+        turnstileToken,
+      );
       inFlight.current = false;
       setUser(user);
       // No manual navigation — AppNavigator re-renders on user state.
@@ -95,6 +102,14 @@ export function LocationScreen() {
         return;
       }
       setHold(null);
+      // The check did not finish. Their answers are kept; they can press again.
+      if (error instanceof HumanCheckError) {
+        if (error.reason !== 'cancelled') {
+          Alert.alert("Couldn't check you're a person", error.message);
+        }
+        setSubmitting(false);
+        return;
+      }
       const message: string = error?.message || 'Failed to create your account';
       if (message.includes('409') || message.toLowerCase().includes('already taken')) {
         Alert.alert(
@@ -216,6 +231,7 @@ export function LocationScreen() {
           )}
         </Surface>
       </ScrollView>
+      {humanCheck.element}
     </View>
   );
 }

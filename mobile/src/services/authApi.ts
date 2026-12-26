@@ -34,6 +34,8 @@ export interface AnonymousSignupData {
  */
 async function createAnonymousUser(
   data: AnonymousSignupData,
+  /** One-use proof from the server's sign-up check; absent when it has none. */
+  turnstileToken?: string,
 ): Promise<UserWithInterests> {
   const response = await apiClient.post<{user: UserWithInterests}>(
     '/api/users/anonymous',
@@ -51,6 +53,7 @@ async function createAnonymousUser(
       longitude: data.longitude,
       country: data.country,
       city: data.city,
+      turnstileToken,
     },
   );
   return response.user;

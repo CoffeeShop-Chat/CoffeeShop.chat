@@ -10,6 +10,7 @@ import { registerRoutes } from "./routes";
 import { log } from "./vite";
 import { ipPseudonymizationMiddleware } from "./ipPseudonymization";
 import { appBuildHeader } from "./appBuild";
+import { resolveTurnstile, TURNSTILE_ORIGIN } from "./turnstile";
 
 // CORS configuration - only applied to API routes
 // Build allowed origins from environment variable with sensible defaults
@@ -61,6 +62,11 @@ function scriptNonce(nonce: string) {
   return `'nonce-${nonce}'`;
 }
 
+/** Cloudflare's sign-up check, named in the policy only while it is switched on. */
+function turnstileSource(): string[] {
+  return resolveTurnstile().status === "on" ? [TURNSTILE_ORIGIN] : [];
+}
+
 export function buildScriptSrc(nonce: string, isProd: boolean): string[] {
   return [
     "'self'",
@@ -68,6 +74,7 @@ export function buildScriptSrc(nonce: string, isProd: boolean): string[] {
     // Google Analytics 4 (founder decision 2026-12-16; see client/index.html).
     "https://www.googletagmanager.com",
     "https://www.google-analytics.com",
+    ...turnstileSource(),
   ];
 }
 
@@ -173,7 +180,7 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: process.env.NODE_ENV === 'production'
-          ? ["'self'", (_req, res) => scriptNonce((res as Response).locals.nonce), "https://www.googletagmanager.com", "https://www.google-analytics.com"]
+          ? ["'self'", (_req, res) => scriptNonce((res as Response).locals.nonce), "https://www.googletagmanager.com", "https://www.google-analytics.com", ...turnstileSource()]
           : buildScriptSrc('', false),
         styleSrc: [
           "'self'",
@@ -199,7 +206,7 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
         ],
         objectSrc: ["'none'"],
         mediaSrc: ["'self'"],
-        frameSrc: ["'none'"],
+        frameSrc: turnstileSource().length ? turnstileSource() : ["'none'"],
         // Force https for subresources in production only. In dev the server is
         // plain http, so upgrading (helmet's default) makes scripts fail over a
         // LAN IP (https://<ip> → SSL error → blank page). null removes the default.

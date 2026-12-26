@@ -349,4 +349,6 @@ Keep these in the policy when editing it. Source: the gazetted Bangla text (Act 
 
 ## Third parties the clients contact
 
+With the sign-up check switched on, the browser (or the app's web view) loads Cloudflare Turnstile when the last sign-up button is pressed, and at no other time. Cloudflare then sees the visitor's IP address and browser signals directly; our server sends it only the token. Named in the policy, §§1 and 3.
+
 Web fonts are served from our own origin (`client/src/fonts.css`; pinned by `tests/unit/selfHostedFonts.test.ts`). Avatars go through `/api/avatars/*`, so DiceBear sees our server and not the person; the mobile preview did not until 2026-12-26, and older app versions still contact DiceBear directly. The text sent to DiceBear holds the account ID with the age range and gender, or the username for a preview.
