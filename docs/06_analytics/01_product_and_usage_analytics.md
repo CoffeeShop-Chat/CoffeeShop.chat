@@ -54,6 +54,9 @@ on load for anyone who has not said yes (they may date from before we asked). Th
 `preconnect` or `dns-prefetch` to Google for the same reason. Expect far lower numbers than before:
 only people who agree are counted. Pinned by `tests/unit/analyticsConsent.test.ts`.
 
+The question is not shown while a chat is open (`useHoldAnalyticsQuestion` in `ChatWindow.tsx`),
+where it would cover the message field.
+
 The mobile app has no Google Analytics and so no prompt.
 
 ---

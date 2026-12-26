@@ -3,7 +3,7 @@
  * choice is "yes" nothing is loaded from Google and no analytics cookie is set
  * (the loader in client/index.html reads the same key).
  */
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 export type AnalyticsChoice = 'yes' | 'no' | null;
 
@@ -78,4 +78,34 @@ function subscribe(listener: () => void): () => void {
 export function useAnalyticsConsent(): { choice: AnalyticsChoice; offered: boolean } {
   const choice = useSyncExternalStore(subscribe, analyticsChoice, () => null);
   return { choice, offered: typeof window !== 'undefined' && typeof window.startAnalytics === 'function' };
+}
+
+let openChats = 0;
+const chatListeners = new Set<() => void>();
+
+/** Marks a chat as open until the returned function is called. */
+export function holdAnalyticsQuestion(): () => void {
+  openChats += 1;
+  chatListeners.forEach((l) => l());
+  return () => {
+    openChats -= 1;
+    chatListeners.forEach((l) => l());
+  };
+}
+
+export function analyticsQuestionHeld(): boolean {
+  return openChats > 0;
+}
+
+/** For the chat screen: the question waits until the person leaves it. */
+export function useHoldAnalyticsQuestion(): void {
+  useEffect(holdAnalyticsQuestion, []);
+}
+
+export function useChatOpen(): boolean {
+  return useSyncExternalStore(
+    (l) => { chatListeners.add(l); return () => { chatListeners.delete(l); }; },
+    analyticsQuestionHeld,
+    () => false,
+  );
 }
