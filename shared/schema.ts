@@ -4,10 +4,35 @@ import {
   AGE_RANGES, GENDERS, LOCATIONS, COUNTRIES, BANGLADESH_DISTRICTS,
 } from './constants';
 import type { Country, City } from './constants';
-import { check, serial, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
+import { check, serial, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey, foreignKey } from "drizzle-orm/pg-core";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+
+// What keeps the deploy's schema step (`drizzle-kit push`) from dropping and
+// re-adding things on every run. Both were found on 2026-12-26; a failure
+// between the drop and the add would have left the thing missing.
+//
+//   1. Foreign keys. drizzle names one `<table>_<column>_<other table>_<other
+//      column>_fk`. Postgres keeps only the first 63 bytes of a name, so for a
+//      longer one the name in the database never equals the name in the code,
+//      and every run drops the key and adds it again. A key whose generated
+//      name is longer than 63 bytes is therefore declared with foreignKey() and
+//      a name written out here. These three are the cut-off names existing
+//      databases already hold, so nothing has to be renamed anywhere.
+//   2. Indexes that put a plain column next to an expression. drizzle-kit reads
+//      such an index back with every column marked as an expression and can
+//      never match it to the code. Write every column of such an index as SQL
+//      (sql`incident_id`, not table.incidentId). The price: drizzle-kit then
+//      compares nothing but the name, so a changed index needs a new name.
+//
+// tests/unit/schemaGuard.test.ts fails on a new case of either;
+// tests/integration/guardedDbPush.test.ts proves a repeat run remakes nothing.
+export const LONG_FOREIGN_KEY_NAMES = {
+  moderationCorrectionsReview: "moderation_corrections_review_id_moderation_quality_reviews_id_",
+  incidentReviewCoverageReview: "incident_review_coverage_review_id_incident_follow_up_reviews_i",
+  adminLockdownAlertsIncident: "admin_lockdown_alerts_incident_id_admin_lockdown_incidents_id_f",
+} as const;
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -631,7 +656,7 @@ export const moderationQualityReviews = pgTable("moderation_quality_reviews", {
 // One immutable approval clock per correction. Reassignment never restarts it.
 export const moderationCorrections = pgTable("moderation_corrections", {
   id: uuid("id").primaryKey().defaultRandom(),
-  reviewId: uuid("review_id").notNull().references(()=>moderationQualityReviews.id,{onDelete:"cascade"}),
+  reviewId: uuid("review_id").notNull(),
   kind: text("kind"),
   targetId: uuid("target_id"),
   ownerId: uuid("owner_id").references(()=>admins.userId,{onDelete:"set null"}),
@@ -651,6 +676,8 @@ export const moderationCorrections = pgTable("moderation_corrections", {
   uniqueIndex("correction_open_review").on(table.reviewId).where(sql`verified_at IS NULL AND withdrawn_at IS NULL`),
   uniqueIndex("correction_open_target").on(table.targetId).where(sql`verified_at IS NULL AND withdrawn_at IS NULL AND kind <> 'addendum'`),
   index("correction_deadline").on(table.approvedAt).where(sql`verified_at IS NULL AND withdrawn_at IS NULL`),
+  // Named by hand: see the note on LONG_FOREIGN_KEY_NAMES.
+  foreignKey({ name: LONG_FOREIGN_KEY_NAMES.moderationCorrectionsReview, columns: [table.reviewId], foreignColumns: [moderationQualityReviews.id] }).onDelete("cascade"),
 ]);
 
 // Only a short-lived digest of the existing signup budget cookie. Never a user field.
@@ -687,7 +714,9 @@ export const moderationApprovals = pgTable("moderation_approvals", {
 },table=>[
   check("approval_target_count",sql`cardinality(${table.targets}) BETWEEN 1 AND 200`),
   check("approval_distinct_reviewer",sql`${table.reviewedBy} IS DISTINCT FROM ${table.requestedBy} OR ${table.reviewedBy} IS NULL`),
-  index("emergency_active_idx").on(sql`(${table.targets}[1])`,table.expiresAt).where(sql`kind='emergency'`),
+  // Every column written as SQL: see the note on LONG_FOREIGN_KEY_NAMES. To
+  // change this index, give it a new name.
+  index("emergency_active_idx").on(sql`(targets[1])`,sql`expires_at`).where(sql`kind='emergency'`),
   index("approvals_queue_idx").on(table.status,table.createdAt),
   uniqueIndex("emergency_once").on(table.reportId).where(sql`kind='emergency'`),
 ]);
@@ -751,7 +780,9 @@ export const incidentFollowUps = pgTable("incident_follow_ups", {
 }, table => [
   index("incident_follow_ups_incident_idx").on(table.incidentId),
   index("incident_follow_ups_due_idx").on(table.dueAt,table.id).where(sql`completed_at IS NULL`),
-  uniqueIndex("incident_follow_ups_action_idx").on(table.incidentId,sql`lower(${table.action})`).where(sql`completed_at IS NULL`),
+  // Every column written as SQL: see the note on LONG_FOREIGN_KEY_NAMES. To
+  // change this index, give it a new name.
+  uniqueIndex("incident_follow_ups_action_idx").on(sql`incident_id`,sql`lower(action)`).where(sql`completed_at IS NULL`),
 ]);
 
 export const incidentFollowUpReviews = pgTable("incident_follow_up_reviews", {
@@ -826,11 +857,13 @@ export const reviewerShortageEvents = pgTable("reviewer_shortage_events", {
 
 export const incidentReviewCoverage = pgTable("incident_review_coverage", {
   id: uuid("id").primaryKey().defaultRandom(),
-  reviewId: uuid("review_id").notNull().references(() => incidentFollowUpReviews.id, { onDelete: "cascade" }),
+  reviewId: uuid("review_id").notNull(),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
   endedAt: timestamp("ended_at", { withTimezone: true }),
   covered: boolean("covered").notNull(),
 }, table => [
+  // Named by hand: see the note on LONG_FOREIGN_KEY_NAMES.
+  foreignKey({ name: LONG_FOREIGN_KEY_NAMES.incidentReviewCoverageReview, columns: [table.reviewId], foreignColumns: [incidentFollowUpReviews.id] }).onDelete("cascade"),
   uniqueIndex("incident_coverage_open_idx").on(table.reviewId).where(sql`ended_at IS NULL`),
   index("incident_coverage_history_idx").on(table.reviewId, table.startedAt),
   check("incident_coverage_dates", sql`ended_at >= started_at`),
@@ -838,7 +871,7 @@ export const incidentReviewCoverage = pgTable("incident_review_coverage", {
 
 export const adminLockdownAlerts = pgTable("admin_lockdown_alerts", {
   id: uuid("id").primaryKey().defaultRandom(),
-  incidentId: uuid("incident_id").notNull().references(() => adminLockdownIncidents.id, { onDelete: "cascade" }),
+  incidentId: uuid("incident_id").notNull(),
   kind: text("kind").notNull(),
   occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
   deadline: timestamp("deadline", { withTimezone: true }),
@@ -846,6 +879,8 @@ export const adminLockdownAlerts = pgTable("admin_lockdown_alerts", {
   acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
   acknowledgedBy: uuid("acknowledged_by").references(() => users.id, { onDelete: "set null" }),
 }, table => [
+  // Named by hand: see the note on LONG_FOREIGN_KEY_NAMES.
+  foreignKey({ name: LONG_FOREIGN_KEY_NAMES.adminLockdownAlertsIncident, columns: [table.incidentId], foreignColumns: [adminLockdownIncidents.id] }).onDelete("cascade"),
   index("admin_lockdown_pending_idx").on(table.ackDueAt, table.id)
     .where(sql`ack_due_at IS NOT NULL AND acknowledged_at IS NULL`),
   index("admin_lockdown_alert_time_idx").on(table.occurredAt, table.id),

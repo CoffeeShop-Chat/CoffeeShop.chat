@@ -59,7 +59,7 @@ function SectionHead({ eyebrow, title, meta }: { eyebrow: string; title: string;
 
 
 export function ProfileTab() {
-  const { user, setUser, logout, locationStatus, setLocationStatus } = useUser();
+  const { user, setUser, logout, forgetSession, locationStatus, setLocationStatus } = useUser();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -175,7 +175,9 @@ export function ProfileTab() {
       await apiRequest('DELETE', '/api/users/me');
       setDeleteDialogOpen(false);
       toast({ title: 'Account deleted', description: 'Your profile and your content have been removed.' });
-      await logout();
+      // The server ended the session and cleared the cookie with the account, so
+      // a sign-out request now would only come back 401.
+      forgetSession();
     } catch {
       toast({ title: "Couldn't delete your account", description: 'Nothing was deleted. Please try again.', variant: 'destructive' });
     } finally {

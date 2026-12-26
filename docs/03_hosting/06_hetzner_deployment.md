@@ -375,8 +375,10 @@ writes. Check with `df -h /` and `docker system df`.
 `server/schemaGuard.ts`). A bare `drizzle-kit push --force` has two traps, both reproduced
 on 2026-12-26: it drops every table and column the code does not declare, and it exits 0
 even when the database refuses a statement, with the statements before the failed one left
-applied. Every run also drops and re-adds a few unique rules and foreign keys, so a failure
-in between used to leave them missing without a sign. `migrate` therefore:
+applied. Until 2026-12-26 every run also dropped and re-added a few unique rules, foreign
+keys and indexes, so a failure in between could leave them missing without a sign; the
+schema no longer declares anything that causes it (`shared/schema.ts`, note on
+`LONG_FOREIGN_KEY_NAMES`). `migrate` therefore:
 
 - **stops before changing anything** when the database has a table or column this code
   does not declare, and prints their names. That is how older code looks to a newer
