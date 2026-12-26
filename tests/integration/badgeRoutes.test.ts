@@ -69,7 +69,7 @@ describe("GET /api/me/badges", () => {
 });
 
 describe("discovery + profile + friends badge surfaces", () => {
-  it("/api/users/active: badge holders sort first and carry badge fields", async () => {
+  it("/api/users/active: people carry badge fields (their effect on the order: discoveryOrder.test.ts)", async () => {
     const me = await createAuthedUser({ city: "Dhaka", country: "Bangladesh" });
     const plain = await createAuthedUser({ city: "Dhaka", country: "Bangladesh" });
     const holder = await createAuthedUser({ city: "Dhaka", country: "Bangladesh" });
@@ -81,7 +81,7 @@ describe("discovery + profile + friends badge surfaces", () => {
     const holderIdx = list.findIndex((u: any) => u.id === holder.id);
     const plainIdx = list.findIndex((u: any) => u.id === plain.id);
     expect(holderIdx).toBeGreaterThanOrEqual(0);
-    expect(holderIdx).toBeLessThan(plainIdx);
+    expect(plainIdx).toBeGreaterThanOrEqual(0);
     expect(list[holderIdx].primaryBadge).toBe("Science");
     expect(list[holderIdx].badgeCount).toBe(1);
     expect(list[plainIdx].primaryBadge).toBeNull();
@@ -102,11 +102,7 @@ describe("discovery + profile + friends badge surfaces", () => {
     expect(list[0].id).toBe(triviaBotId);
     expect(list[1].id).toBe(supportBotId);
 
-    const nonBotIds = list.slice(2).map((u: any) => u.id);
-    const holderIdx = nonBotIds.indexOf(holder.id);
-    const plainIdx = nonBotIds.indexOf(plain.id);
-    expect(holderIdx).toBe(0); // first non-bot entry is the badge holder
-    expect(holderIdx).toBeLessThan(plainIdx);
+    expect(list.slice(2).map((u: any) => u.id).sort()).toEqual([holder.id, plain.id].sort());
   });
 
   it("GET /api/users/:id includes the full badges array", async () => {

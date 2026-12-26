@@ -23,6 +23,32 @@ export const EMPTY_IDENTITY: ServerIdentity = { name: null, operatorName: null, 
 
 const LINKS = { terms: "/TOS.md", privacy: "/PRIVACY.md", childSafety: "/CHILD-SAFETY.md" } as const;
 
+/** Where this project's own source is published. */
+export const OFFICIAL_SOURCE_URL = "https://github.com/CoffeeShop-Chat/CoffeeShop.chat";
+
+/**
+ * Where THIS server's source can be read, from the SOURCE_CODE_URL setting.
+ *
+ * The code is AGPL: people who use a server over the network are to be offered
+ * its source. Unset means the official repository, which is right for an
+ * unmodified server; a modified server must set its own address. `none` means
+ * the operator publishes no link, and the apps say so. Anything that is not a
+ * plain https address is treated as no link: it is shown to visitors and opened
+ * in their browser, so a wrong value must never become a guess.
+ */
+export function sourceCodeUrl(raw: string | undefined = process.env.SOURCE_CODE_URL): string | null {
+  const value = (raw ?? "").trim();
+  if (!value) return OFFICIAL_SOURCE_URL;
+  if (value.toLowerCase() === "none" || value.length > 200) return null;
+  try {
+    const url = new URL(value);
+    const usable = url.protocol === "https:" && !url.username && !url.password && url.hostname.includes(".");
+    return usable ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Stored identity; all-null when no row exists or the row cannot be read. It is
  *  display text only, so an unreadable row falls back instead of failing. */
 export async function getServerIdentity(): Promise<ServerIdentity> {
@@ -62,6 +88,7 @@ export function buildServerInfo(input: {
   pushProjectId: string | null;
   beanEarning: boolean;
   voiceNotes: boolean;
+  sourceUrl: string | null;
 }): ServerInfo {
   return {
     software: "coffeeshop",
@@ -74,7 +101,7 @@ export function buildServerInfo(input: {
       beanEarning: input.beanEarning,
       voiceNotes: input.voiceNotes,
     },
-    links: { ...LINKS },
+    links: { ...LINKS, source: input.sourceUrl },
   };
 }
 
@@ -92,6 +119,7 @@ export function registerServerInfoRoutes(app: Express): void {
           pushProjectId: getPushProjectId(),
           beanEarning: isAttestationConfigured(),
           voiceNotes: VOICE_NOTES_AVAILABLE,
+          sourceUrl: sourceCodeUrl(),
         }),
       );
     } catch (error) {

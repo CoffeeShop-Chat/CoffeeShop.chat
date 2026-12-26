@@ -1,8 +1,10 @@
 import React from 'react';
 import {View, StyleSheet, TouchableOpacity} from 'react-native';
-import {Avatar, Text} from 'react-native-paper';
+import {Text} from 'react-native-paper';
 import type {User} from '@shared/schema';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import AvatarTile from './AvatarTile';
+import {isBot} from '@utils/botUtils';
 
 // Comment interface (extend if backend has different structure)
 export interface Comment {
@@ -55,10 +57,12 @@ export function CommentBubble({comment, onAuthorPress, onLongPress, canDelete}: 
       {/* Avatar (stamp-framed) */}
       <TouchableOpacity onPress={onAuthorPress} activeOpacity={0.7}>
         <View style={[styles.avatarFrame, {borderColor: theme.colors.outline}]}>
-          <Avatar.Image
+          <AvatarTile
+            name={comment.author?.username ?? ''}
+            avatarUrl={comment.author?.avatarUrl}
             size={32}
-            style={styles.avatarImage}
-            source={{uri: comment.author?.avatarUrl || ''}}
+            radius={10}
+            isBot={isBot(comment.author?.username)}
           />
         </View>
       </TouchableOpacity>
@@ -104,9 +108,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  avatarImage: {
-    borderRadius: 10,
   },
   bubble: {
     flex: 1,

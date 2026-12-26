@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { Link } from 'wouter';
 import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SourceCodeLink } from './SourceCodeLink';
 
 // Café Quotidien editorial marketing shell (handoff screen-marketing.jsx `MktPage`):
 // top nav (mark + About/Privacy/Terms + "Open the app"), an em-dash eyebrow,
@@ -79,8 +80,9 @@ export function MktPage({
       {/* Footer */}
       <footer className="flex flex-wrap items-center gap-3 border-t border-border bg-card px-5 py-5 md:px-10">
         <span className="font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
-          © 2026 Coffeeshop · all rights reserved
+          © 2026 CoffeeShop.chat and contributors · Code under AGPL-3.0 · Name and logo reserved
         </span>
+        <SourceCodeLink />
         <span className="flex-1" />
         <span className="inline-flex items-center gap-2">
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />

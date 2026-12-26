@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {View, StyleSheet, ScrollView, Alert} from 'react-native';
 import {Button, Text, Surface} from 'react-native-paper';
 import {useNavigation, useRoute, type ParamListBase, type RouteProp} from '@react-navigation/native';
@@ -10,8 +10,27 @@ import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {joinApi} from '@services/joinApi';
 import {isJoinRefused, joinRefusalAlert} from '@utils/joinPolicy';
+import {DEFAULT_RETRY_SECONDS, locationChoiceLabel, refusalKind, type RefusalKind} from '@utils/signupHold';
+import {SignupHoldPanel} from '@components/SignupHoldPanel';
+import {TablesFullNotice} from '@components/TablesFullNotice';
+import {useAppActive} from '@/hooks/useAppActive';
 
 type LocationRouteParams = {Location: {userData?: AnonymousSignupData}};
+
+/**
+ * The last sign-up was refused because every place is taken or the person's
+ * network address is at its hourly limit. Their answers are still in this
+ * screen's state, so a retry needs nothing chosen again.
+ */
+type SignupHold = {
+  kind: RefusalKind;
+  /** Attempts refused so far. */
+  tries: number;
+  secondsLeft: number;
+  totalSeconds: number;
+  /** A retry has been sent and not answered yet. */
+  sending: boolean;
+};
 
 /**
  * Final signup step (mirrors web's location step): choose GPS / a city /
@@ -27,12 +46,22 @@ export function LocationScreen() {
 
   const [location, setLocation] = useState<LocationData | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [hold, setHold] = useState<SignupHold | null>(null);
+  const appActive = useAppActive();
+  // One sign-up request at a time, whoever asks: the button, the countdown or "Try now".
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => {
+    mounted.current = false;
+  }, []);
 
   const handleCreate = async () => {
-    if (!userData || submitting) {
+    if (!userData || inFlight.current) {
       return;
     }
+    inFlight.current = true;
     setSubmitting(true);
+    setHold(current => (current ? {...current, sending: true} : current));
     try {
       const loc = location && location.type !== 'none' ? location : undefined;
       const user = await authApi.createAnonymousUser({
@@ -42,9 +71,30 @@ export function LocationScreen() {
         country: loc?.country,
         city: loc?.city,
       });
+      inFlight.current = false;
       setUser(user);
       // No manual navigation — AppNavigator re-renders on user state.
     } catch (error: any) {
+      inFlight.current = false;
+      if (!mounted.current) {
+        return;
+      }
+      // Full, or the network address at its limit: neither is the person's
+      // fault and both pass. Keep their answers and show the hold panel.
+      const kind = refusalKind(error);
+      if (kind) {
+        const wait = kind === 'full' ? error.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS : 0;
+        setHold(previous => ({
+          kind,
+          tries: (previous?.tries ?? 0) + 1,
+          secondsLeft: wait,
+          totalSeconds: wait,
+          sending: false,
+        }));
+        setSubmitting(false);
+        return;
+      }
+      setHold(null);
       const message: string = error?.message || 'Failed to create your account';
       if (message.includes('409') || message.toLowerCase().includes('already taken')) {
         Alert.alert(
@@ -88,6 +138,32 @@ export function LocationScreen() {
     }
   };
 
+  // Count down to the next automatic try, only in the foreground: a
+  // backgrounded app does not keep asking the server.
+  const waitingForSeat = hold?.kind === 'full' && !hold.sending;
+  useEffect(() => {
+    if (!waitingForSeat || !appActive) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setHold(current =>
+        current && current.kind === 'full' && current.secondsLeft > 0
+          ? {...current, secondsLeft: current.secondsLeft - 1}
+          : current,
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [waitingForSeat, appActive]);
+
+  const countdownOver = waitingForSeat && hold?.secondsLeft === 0;
+  useEffect(() => {
+    if (countdownOver && appActive) {
+      handleCreate();
+    }
+    // Keyed on the moment the countdown ends (or the app returns at zero).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdownOver, appActive]);
+
   if (!userData) {
     // Only reachable from Terms with userData; recover defensively.
     navigation.goBack();
@@ -109,18 +185,35 @@ export function LocationScreen() {
             anywhere on earth — you can change this later in your profile.
           </Text>
 
-          <LocationSelector value={location} onChange={setLocation} />
+          {hold ? (
+            <SignupHoldPanel
+              kind={hold.kind}
+              tries={hold.tries}
+              secondsLeft={hold.secondsLeft}
+              totalSeconds={hold.totalSeconds}
+              trying={hold.sending}
+              choice={locationChoiceLabel(location)}
+              onRetry={handleCreate}
+              onHaveAccount={() => navigation.navigate('Login')}
+            />
+          ) : (
+            <>
+              <TablesFullNotice style={styles.notice} />
 
-          <Button
-            mode="contained"
-            onPress={handleCreate}
-            loading={submitting}
-            disabled={submitting}
-            style={styles.ctaButton}
-            contentStyle={styles.ctaContent}
-            testID="button-create-account">
-            Start brewing
-          </Button>
+              <LocationSelector value={location} onChange={setLocation} />
+
+              <Button
+                mode="contained"
+                onPress={handleCreate}
+                loading={submitting}
+                disabled={submitting}
+                style={styles.ctaButton}
+                contentStyle={styles.ctaContent}
+                testID="button-create-account">
+                Start brewing
+              </Button>
+            </>
+          )}
         </Surface>
       </ScrollView>
     </View>
@@ -133,6 +226,7 @@ const styles = StyleSheet.create({
   surface: {borderRadius: 18, padding: 24},
   title: {marginBottom: 8},
   subtitle: {marginBottom: 20},
+  notice: {marginBottom: 16},
   ctaButton: {marginTop: 20, borderRadius: 14, minHeight: 48},
   ctaContent: {height: 48},
 });

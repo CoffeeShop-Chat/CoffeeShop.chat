@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="notification_color">#6F4E37</color>
+    <!-- The crema accent (light theme primary), shown on the notification's icon badge and app name. -->
+    <color name="notification_color">#C8623B</color>
 </resources>

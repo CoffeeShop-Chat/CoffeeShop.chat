@@ -4,7 +4,6 @@ import {
   ScrollView,
   StyleSheet,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
 } from 'react-native';
 import {
@@ -17,11 +16,13 @@ import {
   Chip,
 } from 'react-native-paper';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {generateUsername} from '@utils/usernameGenerator';
 import {INTERESTS, AGE_RANGES, GENDERS} from '@shared/schema';
-import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useAppTheme, wordmarkStyle} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
+import {CupGlyph} from '@components/CupGlyph';
+import {TablesFullNotice} from '@components/TablesFullNotice';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 interface LandingScreenProps {
   onStartBrewing: (userData: {
@@ -78,7 +79,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       <ScrollView
         contentContainerStyle={[styles.scrollContent, {paddingTop: insets.top + 8}]}
         keyboardShouldPersistTaps="handled">
@@ -94,10 +95,14 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
 
           <View
             style={[styles.iconContainer, {backgroundColor: theme.colors.primaryContainer}]}>
-            <Icon name="coffee" size={40} color={theme.colors.cremaText} />
+            <CupGlyph size={40} color={theme.colors.cremaText} testID="landing-cup" />
           </View>
           <Text variant="headlineMedium" style={styles.title}>
-            Welcome to Coffeeshop!
+            Welcome to{' '}
+            <Text testID="landing-wordmark" style={wordmarkStyle}>
+              Coffeeshop
+            </Text>
+            !
           </Text>
           <Text
             variant="bodyMedium"
@@ -270,6 +275,8 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
           </View>
         </View>
 
+        <TablesFullNotice style={styles.fullNotice} />
+
         {/* Age attestation */}
         <Pressable
           onPress={() => setAgeAttested(!ageAttested)}
@@ -279,7 +286,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
           accessibilityState={{checked: ageAttested}}
           android_ripple={{color: theme.colors.outline}}>
           <View pointerEvents="none" style={styles.checkboxRow}>
-            <Checkbox status={ageAttested ? 'checked' : 'unchecked'} />
+            <Checkbox.Android status={ageAttested ? 'checked' : 'unchecked'} />
             <Text
               variant="bodyLarge"
               style={[styles.checkboxLabel, {color: theme.colors.onSurface}]}>
@@ -312,6 +319,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
 }
 
 const styles = StyleSheet.create({
+  fullNotice: {marginBottom: 12},
   container: {
     flex: 1,
   },

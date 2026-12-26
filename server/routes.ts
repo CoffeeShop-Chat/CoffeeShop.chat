@@ -4,11 +4,16 @@ import { CityCapacity, cityKey } from "./cityCapacity";
 import { registerCitySettings } from "./citySettings";
 import type { Express, Response, RequestHandler } from "express";
 import { getAgeCheck, startAgeCheck, refreshAgeCheck, expireAgeSessions } from "./ageVerification";
+import { DISCOVERY_MIN_PEOPLE, kmBetween, loadAround, stepOf, widen } from "./aroundDiscovery";
+import { FIRST_PAGE_PEOPLE, dailySeed, isNewcomer, mixFirstPage, orderPeople } from "./discoveryOrder";
+import { visibleLastActive } from "./lastActive";
+import { bandDistance, distanceBand } from "./locationPrivacy";
 import { contactPaused, getSessionAccess, hasSafetyHold, heldResponse, checkBeforePublish } from "./safetyReview";
 import { assessAge, requiresHold } from "./ageAssessment";
 import { normalizeForScan } from "./contentFlagger";
 import type { FlaggedKind } from "./contentFlagReports";
 import { dmRefusal, getDmPrivacy, setDmPrivacy, recipientMessages, dismissPrompt } from "./chatSafety";
+import { resolveReplyTarget, withReplyPreviews } from "./messageReplies";
 import { requestAlertCheck } from "./moderationAlerts";
 import { unlessPaused } from "./incident";
 import { sessionCache } from "./sessionCache";
@@ -28,6 +33,7 @@ import { userCredentials, users, ruleUsesCode } from "@shared/schema";
 import { hashWebSocketIp, hashIpAddress as hashIpShared } from "./ipPseudonymization";
 import { TriviaGameEngine } from "./triviaGameEngine";
 import { isLateAnswerToExpiredRound, expiredRoundReply } from "./triviaBotSession";
+import { setAppActive, wantsPush } from "./pushPresence";
 import { runtimeOrigins } from "./app";
 import {
   insertUserSchema,
@@ -49,18 +55,22 @@ import { generateAvatarFromUser } from "@shared/avatarUtils";
 import { z } from "zod";
 import { randomUUID, randomInt } from "crypto";
 import { scoreAndRankMatches, interestMatchFor } from "./matchService";
+import { cardDistanceKm, uniqueInterests } from "./personCard";
 import { queueContentFlag, queueMessageFlag } from "./contentFlagReports";
 import {
   isNewAccount,
   containsLink,
   isLocationChange,
+  maxNewContactsPerDay,
   newAccountMaxNewContactsPerDay,
   LINKS_NOT_YET_MESSAGE,
   NEW_ACCOUNT_POSTS_PER_15_MIN,
   LOCATION_CHANGES_PER_HOUR,
 } from "./newAccount";
+import { messageFingerprints, repeatMessageMaxPeople } from "./repeatMessages";
 import {
   apiLimiter,
+  signupStatusLimiter,
   landingLimiter,
   loginBurstLimiter,
   verificationBurstLimiter,
@@ -147,6 +157,23 @@ export function isUserOnline(userId: string): boolean {
   return !!ws && ws.readyState === WebSocket.OPEN;
 }
 
+/**
+ * Tell a sender, live, that `readerId` has just read their messages, so the open
+ * chat can show it at once. Sent only when something was newly read, and only
+ * to the sender: the reader's own apps learn it from their own request.
+ */
+function notifyRead(senderId: string, readerId: string): void {
+  const ws = wsConnections.get(senderId);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'messagesRead', readerId }));
+  }
+}
+
+/** Should a new message for this user also go out as a push? See pushPresence.ts. */
+export function receiverWantsPush(userId: string): boolean {
+  return wantsPush(wsConnections.get(userId), WebSocket.OPEN);
+}
+
 /** Force-close a user's live WebSocket (used on ban — spec §4.2). */
 export function disconnectUser(userId: string): void {
   const ws = wsConnections.get(userId);
@@ -177,38 +204,70 @@ const CONVERSATION_LIMIT_MESSAGE = "You're sending messages too quickly to this 
 /** Shown for every refused sign-up that must not say why (e.g. a network ban). */
 const SIGNUP_REFUSED_MESSAGE = "We can't create an account right now. Please try again later.";
 
+const REPEATED_MESSAGE = "You've already sent this message to several people. Please write something different.";
+const OUTREACH_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 /**
- * First-day rules for direct messages (server/newAccount.ts): a new account
- * may start at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY conversations with
- * people it has never talked to, and may not put a link in them. Messages in
- * a conversation that already exists (either side wrote before) are never
- * limited here. Returns the refusal, or null to go ahead. Callers run it after
- * the bot branch, so bots are exempt.
+ * Limits on writing to people who have not written back:
+ *  - no links in any message during an account's first day;
+ *  - the same text, link, number or handle to at most REPEAT_MESSAGE_MAX_PEOPLE
+ *    of them a day (server/repeatMessages.ts), and moderators get a flag;
+ *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY (first day) or
+ *    MAX_NEW_CONTACTS_PER_DAY (later) new conversations a day.
+ * Accepted friends and anyone who ever wrote to the sender are exempt from the
+ * last two. The counts live in `rate_limits`, not in the messages themselves:
+ * a sender can delete a conversation, which used to hand back the allowance.
+ * Returns the refusal, or null to go ahead. Callers run it last, after the bot
+ * branch, because it uses up the allowance.
  */
-async function checkNewAccountDm(
+async function checkOutreach(
   sender: User,
   receiverId: string,
   content: string | null | undefined,
 ): Promise<{ status: number; message: string } | null> {
-  if (!isNewAccount(sender)) return null;
+  const isNew = isNewAccount(sender);
   // No links in ANY message during the first day (founder decision
   // 2026-12-22): checking only the first message to a stranger let a new
   // account say "hi" and then send an off-platform link.
-  if (containsLink(content)) {
+  if (isNew && containsLink(content)) {
     return { status: 400, message: LINKS_NOT_YET_MESSAGE };
   }
-  const known = await storage.hasEverMessaged(sender.id, receiverId)
-    || await storage.hasEverMessaged(receiverId, sender.id);
-  if (known) return null;
-  const max = newAccountMaxNewContactsPerDay();
-  const started = await storage.countNewContactsSince(sender.id, new Date(Date.now() - 24 * 60 * 60 * 1000));
-  if (started >= max) {
-    return {
-      status: 429,
-      message: `New accounts can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
-    };
+  if (await storage.hasEverMessaged(receiverId, sender.id)) return null;
+  if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return null;
+
+  if (content && await isRepeatedToMany(sender.id, receiverId, content)) {
+    return { status: 429, message: REPEATED_MESSAGE };
   }
-  return null;
+
+  if (await storage.hasEverMessaged(sender.id, receiverId)) return null;
+  const max = isNew ? newAccountMaxNewContactsPerDay() : maxNewContactsPerDay();
+  if (await storage.checkRateLimit(`newcontact:${sender.id}`, max, OUTREACH_WINDOW_MS)) return null;
+  return {
+    status: 429,
+    message: `${isNew ? "New accounts" : "You"} can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
+  };
+}
+
+/** Counts this text for the sender; true when it has already gone to too many people. */
+async function isRepeatedToMany(senderId: string, receiverId: string, content: string): Promise<boolean> {
+  const prints = messageFingerprints(content);
+  if (prints.length === 0) return false;
+  // Repeating yourself to the same person is one person, not several.
+  const already = new Set(
+    (await storage.recentTextsTo(senderId, receiverId, new Date(Date.now() - OUTREACH_WINDOW_MS))).flatMap(messageFingerprints),
+  );
+  const max = repeatMessageMaxPeople();
+  let repeated = false;
+  for (const print of prints) {
+    if (already.has(print)) continue;
+    if (await storage.checkRateLimit(`repeat:${senderId}:${print}`, max, OUTREACH_WINDOW_MS)) continue;
+    repeated = true;
+  }
+  // One flag a day per sender: the refused text itself was never saved.
+  if (repeated && await storage.checkRateLimit(`repeatflag:${senderId}`, 1, OUTREACH_WINDOW_MS)) {
+    queueContentFlag({ userId: senderId, kind: "text", itemId: randomUUID(), text: sanitizeText(content, 5000), categories: ["repeated_message"] });
+  }
+  return repeated;
 }
 
 const LOCATION_LIMIT_MESSAGE = `You can change your location ${LOCATION_CHANGES_PER_HOUR} times per hour.`;
@@ -309,7 +368,7 @@ function sanitizeUserData(user: ProfileSummary): Partial<User> & { isPro: boolea
     bio: user.bio,
     city: user.city,
     country: user.country,
-    lastActive: user.showOnlineStatus ? user.lastActive : null,
+    lastActive: visibleLastActive(user),
     createdAt: user.createdAt,
     averageRating: user.averageRating,
     ratingCount: user.ratingCount,
@@ -499,7 +558,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Public yes/no for the sign-up screens: no count, no reason. The proxy's
   // manual pause is not visible here; a sign-up it refuses still answers
   // SIGNUP_BUSY, so the client behaves the same.
-  app.get('/api/signup/status', apiLimiter, (_req, res) => {
+  app.get('/api/signup/status', signupStatusLimiter, (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ full: admission.snapshot().full });
   });
 
@@ -685,6 +744,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return;
         }
 
+        // "… is typing": pass it on to the other person. It is a presence signal,
+        // so it goes only to someone the sender already has a conversation with
+        // and never across an ignore, and a refusal is silent.
+        if (message.type === 'typing') {
+          const receiverId = message.receiverId;
+          if (typeof receiverId !== 'string' || receiverId === authenticatedUser.id) return;
+          const receiverWs = wsConnections.get(receiverId);
+          if (!receiverWs || receiverWs.readyState !== WebSocket.OPEN) return;
+          if (!(await storage.hasConversation(authenticatedUser.id, receiverId))) return;
+          if ((await getHiddenUserIds(authenticatedUser.id)).has(receiverId)) return;
+          if (receiverWs.readyState === WebSocket.OPEN) {
+            receiverWs.send(JSON.stringify({
+              type: 'typing', senderId: authenticatedUser.id, active: message.active !== false,
+            }));
+          }
+          return;
+        }
+
+        // The app says whether it is on screen, so a message that arrives while
+        // it is not can also go out as a push. Anything but a yes or no is ignored.
+        if (message.type === 'appState') {
+          if (typeof message.active === 'boolean') setAppActive(ws, message.active);
+          return;
+        }
+
         if (message.type && String(message.type).startsWith("duel")) {
           // Rate-limited once at the top of the handler (audit B2).
           const handled = await handleDuelWsMessage(
@@ -832,10 +916,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
             return;
           }
 
-          // First-day rules: new-conversation cap and no links to strangers.
-          const newAccountRefusal = await checkNewAccountDm(user, receiverId, isAudioMessage ? null : content);
-          if (newAccountRefusal) {
-            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: newAccountRefusal.message }));
+          // Last check before saving: it uses up the sender's daily allowance.
+          const outreachRefusal = await checkOutreach(user, receiverId, isAudioMessage ? null : content);
+          if (outreachRefusal) {
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: outreachRefusal.message }));
             return;
           }
 
@@ -847,11 +931,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
             messageType?: string;
             audioData?: string;
             audioDuration?: number;
+            replyToId?: string | null;
           } = {
             senderId: user.id,
             receiverId,
             content: isAudioMessage ? '[Voice Message]' : sanitizeText(content, 5000),
             messageType: isAudioMessage ? 'audio' : 'text',
+            // Kept only when it names a message between these two people.
+            replyToId: await resolveReplyTarget(user.id, receiverId, message.replyToId),
           };
 
           // Add audio data for voice messages
@@ -861,6 +948,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           const newMessage = await storage.createMessage(messageData);
+          const [quotedMessage] = await withReplyPreviews([newMessage]);
           if (!isAudioMessage) {
             queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
           }
@@ -876,7 +964,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             receiverWs.send(JSON.stringify({
               type: 'newMessage',
               message: {
-                ...(await recipientMessages([newMessage], receiverId, user.id))[0],
+                ...(await recipientMessages([quotedMessage], receiverId, user.id))[0],
                 // A long-lived socket may predate a change to the sender’s privacy settings.
                 sender: {...sanitizeUserData(user), lastActive: null}
               }
@@ -884,8 +972,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (process.env.NODE_ENV === 'development') {
               console.log(`Message sent to receiver ${receiverId}`);
             }
-          } else {
-            // Receiver is offline - send push notification
+          }
+          if (receiverWantsPush(receiverId)) {
+            // No open connection, or the app is not on screen: push as well.
             try {
               const { sendMessageNotification } = await import('./notificationService');
               const notificationContent = isAudioMessage ? '🎤 Voice message' : messageData.content;
@@ -904,7 +993,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Confirm to sender
           ws.send(JSON.stringify({
             type: 'messageSent',
-            message: newMessage
+            message: quotedMessage
           }));
         }
       } catch (error) {
@@ -1538,10 +1627,23 @@ I'm always learning! Your feedback helps me improve.`;
 
   initModerationNotices({ send: sendToUser });
 
-  registerDuelRoutes(app, { authenticateSession, csrfProtection, sendToUser, isUserOnline });
+  registerDuelRoutes(app, { authenticateSession, csrfProtection, sendToUser, isUserOnline, wantsPush: receiverWantsPush });
 
   const { registerFriendRoutes } = await import("./friendRoutes");
-  registerFriendRoutes(app, { authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter });
+  registerFriendRoutes(app, {
+    authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter,
+    notifyFriendRequest: (addresseeId, fromUsername) => {
+      sendToUser(addresseeId, { type: 'friendRequest', from: fromUsername });
+      if (!receiverWantsPush(addresseeId)) return;
+      void import('./notificationService')
+        .then(({ sendNotificationToUser }) => sendNotificationToUser(addresseeId, {
+          title: 'New friend request',
+          body: `${fromUsername} wants to be friends.`,
+          data: { type: 'friend_request' },
+        }, { type: 'message', priority: 'normal' }))
+        .catch((error) => console.error('Friend request push failed:', error?.message ?? error));
+    },
+  });
 
   registerBadgeRoutes(app, { authenticateSession, apiLimiter });
 
@@ -2056,7 +2158,9 @@ I'm always learning! Your feedback helps me improve.`;
           return res.status(400).json({ message: 'Maximum 10 interests allowed.' });
         }
 
-        await storage.setUserInterests(user.id, validInterests);
+        // Replace, never append: setUserInterests only inserts, so every profile
+        // save used to store each interest once more (found 2026-12-25).
+        await storage.updateUserInterests(user.id, validInterests);
       }
 
       const userInterests = await storage.getUserInterests(user.id);
@@ -2906,32 +3010,47 @@ I'm always learning! Your feedback helps me improve.`;
       const hidden = await getHiddenUserIds(user.id);
       const mine = new Set(await storage.getUserInterests(user.id));
       const wanted = typeof interests === 'string' && interests ? new Set(interests.split(',')) : null;
-      const ranked = candidates
-        .filter(u => u.id !== user.id && !hidden.has(u.id) && (!wanted || u.interests.some(i => wanted.has(i))))
-        .map(u => ({ ...u, matchPercentage: interestMatchFor(mine, u.interests) }));
+      const pinned = await storage.getDiscoveryBots();
+      const botIds = new Set(pinned.map(entry => entry.bot.id));
+      const allowed = (u: { id: string; interests: string[] }) =>
+        u.id !== user.id && !hidden.has(u.id) && !botIds.has(u.id) && (!wanted || u.interests.some(i => wanted.has(i)));
+      const near = candidates.filter(allowed).map(u => ({ ...u, step: 1 }));
+
+      // Few people nearby: go on with people further away, or here earlier today.
+      const nearIds = new Set(near.map(u => u.id));
+      const wider = near.length >= DISCOVERY_MIN_PEOPLE ? [] : widen(near.length,
+        (await loadAround()).filter(row => allowed(row) && !nearIds.has(row.id)).map(row => {
+          const distance = kmBetween(user, row);
+          return {
+            id: row.id, isRegistered: !!row.is_registered, interests: row.interests,
+            isNewcomer: isNewcomer(row.created_ms), distance, step: stepOf(row, user, distance),
+          };
+        }));
 
       // Only registered profiles can display badges. Keep badge lookup
       // fail-soft and apply it before pagination, just as on the profile API.
-      const badgeMap = await getBadgesForUsers(ranked.filter(u => u.isRegistered).map(u => u.id));
-      ranked.sort((a, b) =>
-        Number(badgeMap.has(b.id)) - Number(badgeMap.has(a.id)) ||
-        b.matchPercentage - a.matchPercentage ||
-        a.distance - b.distance ||
-        a.id.localeCompare(b.id)
-      );
+      const badgeMap = await getBadgesForUsers([...near, ...wider.flat()].filter(u => u.isRegistered).map(u => u.id));
+      const seed = dailySeed(user.id);
+      const ordered = <T extends { id: string; interests: string[]; isNewcomer: boolean }>(people: T[]) =>
+        orderPeople(people.map(u => ({
+          ...u, matchPercentage: interestMatchFor(mine, u.interests), hasBadge: badgeMap.has(u.id),
+        })), seed);
+      const ranked = [
+        ...mixFirstPage(ordered(near), seed),
+        // A widened list is one page at most: never a directory of everyone.
+        ...wider.flatMap(ordered).slice(0, Math.max(0, FIRST_PAGE_PEOPLE - near.length)),
+      ];
 
       // Keep the two pinned bots even when an interest filter is active.
       const bots = new Map<string, User>();
-      const pinned = await storage.getDiscoveryBots();
       for (const [position, type] of ['triviabot', 'supportbot'].entries()) {
         const entry = pinned.find(b => b.type === type);
         if (!entry) continue;
         const { bot, interests: botInterests } = entry;
         bots.set(bot.id, bot);
-        const index = ranked.findIndex(u => u.id === bot.id);
-        if (index >= 0) ranked.splice(index, 1);
         ranked.splice(position, 0, {
-          id: bot.id, interests: botInterests, isRegistered: !!bot.isRegistered, distance: 0,
+          id: bot.id, interests: botInterests, isRegistered: !!bot.isRegistered, distance: null,
+          isNewcomer: false, hasBadge: false, step: 1,
           matchPercentage: !botInterests.length && !mine.size
             ? 100 : interestMatchFor(mine, botInterests),
         });
@@ -2948,10 +3067,17 @@ I'm always learning! Your feedback helps me improve.`;
         const profile = bots.get(u.id) ?? byId.get(u.id);
         if (!profile) return []; // Deleted or went into ghost mode during this request.
         const badges = badgeMap.get(u.id);
+        const band = distanceBand(u.distance);
+        const around = u.step > 1;
+        const shown = sanitizeUserData(profile);
         return [{
-          ...sanitizeUserData(profile),
+          ...shown,
+          // Being listed here must not tell when someone was last in the app.
+          lastActive: around ? null : shown.lastActive,
+          section: around ? 'around' : 'nearby',
           matchPercentage: u.matchPercentage,
-          distance: u.distance,
+          distanceBand: band,
+          distance: bandDistance(band),
           interests: u.interests,
           primaryBadge: badges?.primaryBadge ?? null,
           badgeCount: badges?.badgeCount ?? 0,
@@ -3015,7 +3141,8 @@ I'm always learning! Your feedback helps me improve.`;
       // Sanitize user data in matches
       const sanitizedMatches = matches.map((match: any) => ({
         ...sanitizeUserData(match),
-        distance: match.distance,
+        distanceBand: distanceBand(match.distance),
+        distance: bandDistance(distanceBand(match.distance)),
         interests: match.interests,
         matchScore: match.matchScore,
         matchPercentage: match.matchPercentage
@@ -3090,6 +3217,44 @@ I'm always learning! Your feedback helps me improve.`;
     } catch (error) {
       console.error('Get user interests error:', error);
       res.status(500).json({ message: 'Failed to get user interests' });
+    }
+  });
+
+  // The person card for the app's chat window: what the Discover card shows
+  // about this person, for this viewer. Nothing Discover would not show.
+  app.get('/api/users/:id/card', authenticateSession, apiLimiter, async (req, res) => {
+    try {
+      const viewer = (req as any).user;
+      const { id } = req.params;
+      const notFound = () => res.status(404).json({ message: 'User not found' });
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return notFound();
+      const person = await storage.getUser(id);
+      // Ignored in either direction: as invisible here as everywhere else.
+      if (!person || (await getHiddenUserIds(viewer.id)).has(id)) return notFound();
+
+      const [theirs, mine, badgeMap] = await Promise.all([
+        storage.getUserInterests(id),
+        storage.getUserInterests(viewer.id),
+        person.isRegistered ? getBadgesForUsers([id]) : Promise.resolve(new Map()),
+      ]);
+      const interests = uniqueInterests(theirs);
+      const badges = badgeMap.get(id);
+      const band = distanceBand(cardDistanceKm(viewer, person));
+      res.set('Cache-Control', 'private, no-store');
+      res.json({
+        ...sanitizeUserData(person),
+        interests,
+        // The ones this viewer has too, so the app can say "you both like …".
+        sharedInterests: interests.filter(interest => mine.includes(interest)),
+        matchPercentage: interestMatchFor(new Set(mine), interests),
+        distanceBand: band,
+        distance: bandDistance(band),
+        primaryBadge: badges?.primaryBadge ?? null,
+        badgeCount: badges?.badgeCount ?? 0,
+      });
+    } catch (error) {
+      console.error('Get person card error:', describeDbError(error));
+      res.status(500).json({ message: 'Failed to get user' });
     }
   });
 
@@ -3573,9 +3738,9 @@ I'm always learning! Your feedback helps me improve.`;
       const messages = await storage.getConversation(currentUser.id, userId);
       
       // Mark messages as read
-      await storage.markMessagesAsRead(userId, currentUser.id);
+      if (await storage.markMessagesAsRead(userId, currentUser.id) > 0) notifyRead(userId, currentUser.id);
       
-      res.set('Cache-Control', 'no-store').json(await recipientMessages(messages, currentUser.id, userId));
+      res.set('Cache-Control', 'no-store').json(await recipientMessages(await withReplyPreviews(messages), currentUser.id, userId));
     } catch (error) {
       console.error('Get conversation error:', error);
       res.status(500).json({ message: 'Failed to get conversation' });
@@ -3585,7 +3750,7 @@ I'm always learning! Your feedback helps me improve.`;
   // Send a message (REST API for mobile app - mirrors WebSocket sendMessage functionality)
   app.post('/api/messages', authenticateSession, csrfProtection, messageLimiter, async (req, res) => {
     try {
-      const { receiverId, content } = req.body;
+      const { receiverId, content, replyToId } = req.body;
       const user = (req as any).user;
 
       // Explicit authorization validation
@@ -3668,10 +3833,10 @@ I'm always learning! Your feedback helps me improve.`;
       const refusal = await dmRefusal(user.id, receiverId);
       if (refusal) return res.status(refusal.status).json({ message: refusal.message });
 
-      // First-day rules: new-conversation cap and no links to strangers.
-      const newAccountRefusal = await checkNewAccountDm(user, receiverId, content);
-      if (newAccountRefusal) {
-        return res.status(newAccountRefusal.status).json({ message: newAccountRefusal.message });
+      // Last check before saving: it uses up the sender's daily allowance.
+      const outreachRefusal = await checkOutreach(user, receiverId, content);
+      if (outreachRefusal) {
+        return res.status(outreachRefusal.status).json({ message: outreachRefusal.message });
       }
 
       const sanitizedContent = checkedContent;
@@ -3680,8 +3845,11 @@ I'm always learning! Your feedback helps me improve.`;
       const newMessage = await storage.createMessage({
         senderId: user.id,
         receiverId,
-        content: sanitizedContent
+        content: sanitizedContent,
+        // Kept only when it names a message between these two people.
+        replyToId: await resolveReplyTarget(user.id, receiverId, replyToId),
       });
+      const [quotedMessage] = await withReplyPreviews([newMessage]);
       queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
 
       // Send to receiver via WebSocket if online
@@ -3690,12 +3858,13 @@ I'm always learning! Your feedback helps me improve.`;
         receiverWs.send(JSON.stringify({
           type: 'newMessage',
           message: {
-            ...(await recipientMessages([newMessage], receiverId, user.id))[0],
+            ...(await recipientMessages([quotedMessage], receiverId, user.id))[0],
             sender: sanitizeUserData(user)
           }
         }));
-      } else {
-        // Receiver is offline - send push notification
+      }
+      if (receiverWantsPush(receiverId)) {
+        // No open connection, or the app is not on screen: push as well.
         try {
           const { sendMessageNotification } = await import('./notificationService');
           await sendMessageNotification(
@@ -3711,7 +3880,7 @@ I'm always learning! Your feedback helps me improve.`;
       }
 
       // Return the created message
-      res.json(newMessage);
+      res.json(quotedMessage);
     } catch (error) {
       console.error('Send message error:', error);
       res.status(500).json({ message: 'Failed to send message' });
@@ -3729,7 +3898,7 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
 
-      await storage.markMessagesAsRead(userId, currentUser.id);
+      if (await storage.markMessagesAsRead(userId, currentUser.id) > 0) notifyRead(userId, currentUser.id);
       
       res.json({ success: true });
     } catch (error) {
@@ -3749,7 +3918,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
 
-      await storage.markMessageAsRead(messageId, currentUser.id);
+      const senderId = await storage.markMessageAsRead(messageId, currentUser.id);
+      if (senderId) notifyRead(senderId, currentUser.id);
       
       res.json({ success: true });
     } catch (error) {
@@ -4070,7 +4240,7 @@ I'm always learning! Your feedback helps me improve.`;
         event: SecurityEvent.USER_RATED,
         userId: user.id,
         targetUserId: validatedRating.ratedUserId,
-        ipAddress: clientIp,
+        ipAddress: hashedIp,
         additionalData: { rating: validatedRating.rating }
       });
       

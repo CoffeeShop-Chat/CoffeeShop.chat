@@ -90,10 +90,13 @@ After `npm run build`, Vite outputs the SPA to `dist/public/`. Express serves it
 
 | Asset type | Cache-Control |
 |-----------|---------------|
-| Hashed JS/CSS | `public, max-age=31536000, immutable` |
+| Script, style or font that the build emitted directly under `/assets` with a content hash in its name (`index-R-cpQYK6.js`) | `public, max-age=31536000, immutable` |
 | Images | `public, max-age=2592000` (30 days) |
-| Fonts | `public, max-age=31536000, immutable` |
 | HTML | `no-cache, no-store, must-revalidate` |
+| Everything else (the policy `.md` files, the service worker, `robots.txt`) | Express's default, `public, max-age=0`: checked with the server on every visit |
+| A file under `/assets` that does not exist | `404` with `no-store` |
+
+The rule is `cacheControlFor()` in `server/staticServing.ts`, applied only to a file that is being served. `client/public/assets` is copied into `/assets` as it is and holds pictures only, so a script, style or font there always comes from the build. Until 2026-12-26 the rule sat in `server/index.ts` in front of the file handler and looked for a hexadecimal hash; Vite's hashes use the base64url alphabet, so the main script and style went out with no `Cache-Control` and were requested again on every visit, and a missing font would have been answered with a `404` marked as cacheable for a year.
 
 The `index.html` catch-all also injects per-request CSP nonces into inline `<script>` and `<style>` tags using `node-html-parser`.
 

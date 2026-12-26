@@ -16,8 +16,8 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. A signup pause returns `503`, code `SIGNUP_BUSY` and `Retry-After: 60`. The per-address hourly limit returns `429` with JSON `{ code: "SIGNUP_NETWORK_LIMIT", message }` (plain text before 2026-12-23); the per-browser allowance keeps its plain-text `429`. The web app keeps the visitor's answers on both and retries (see `client/src/pages/home.tsx`). |
-| `GET` | `/api/signup/status` | Public, no session. Returns `{ full: boolean }` with `Cache-Control: no-store`: `true` at the active-account limit or while an automatic pause holds. Never a count or a reason. Polled every 30 s by the web sign-up steps for the early notice. Does not reflect the proxy's manual pause file. |
+| `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. A signup pause returns `503`, code `SIGNUP_BUSY` and `Retry-After: 60`. The per-address hourly limit returns `429` with JSON `{ code: "SIGNUP_NETWORK_LIMIT", message }` (plain text before 2026-12-23); the per-browser allowance keeps its plain-text `429`. The web app (`client/src/pages/home.tsx`) and the Android app (`mobile/src/screens/onboarding/LocationScreen.tsx`) keep the person's answers on both and retry. |
+| `GET` | `/api/signup/status` | Public, no session. Returns `{ full: boolean }` with `Cache-Control: no-store`: `true` at the active-account limit or while an automatic pause holds. Never a count or a reason. Polled every 30 s by the web and Android sign-up steps for the early notice. Does not reflect the proxy's manual pause file. |
 | `GET` | `/api/users/me` | Get the current authenticated user (with interests). |
 | `PATCH` | `/api/users/me` | Update own profile fields (username, location, age, gender, bio). CSRF required. Also the profile **location switcher** — the three-state (GPS / City / Anywhere) payload table is documented in [Feed / Posts](#feed--posts--comments) below. |
 | `PUT` | `/api/users/profile` | Full profile update including interests. CSRF required. `ageRange`/`gender` are enum-validated against `AGE_RANGES`/`GENDERS` (non-enum → `400`, mirroring `PATCH /api/users/me`); an explicit empty/null still clears the field. |
@@ -122,7 +122,8 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/users/active` | Get active nearby users. Priority: city → district → GPS (50 km radius) → global. Sorted **active trivia-badge holders first**, then by interest match %, then distance (see [Trivia Badges](#trivia-badges)). TriviaBot and SupportBot are injected at positions 0 and 1 (after sorting). Supports `?page`, `?limit`, `?interests`. Each row includes `primaryBadge`/`badgeCount`. |
+| `GET` | `/api/users/active` | The people list: near the viewer (city → district → GPS 50 km → people with no location; active in the last hour), widened when fewer than 20 people are there. TriviaBot and SupportBot are at positions 0 and 1. Supports `?page`, `?limit`, `?interests`. See [People list](#people-list). |
+| `GET` | `/api/users/:id/card` | The person card for the app's chat window (2026-12-25): what the Discover card shows about this person, for this viewer. Returns the sanitized profile plus `interests` (each once), `sharedInterests` (those the viewer has too), `matchPercentage`, `distanceBand` and `distance` (a broad range as in [People list](#people-list), never the distance; only between two GPS positions inside the 50 km discovery radius, never for someone in ghost mode), `primaryBadge`, `badgeCount`. `lastActive` is `null` unless the person is online now and shows their status. `404` for an unknown or malformed id and for anyone ignored in either direction. `Cache-Control: private, no-store`. `averageRating` is the stored number (the average times 100, as in every profile payload); `GET /api/users/:id/rating` is the one that answers in stars. |
 | `GET` | `/api/matches` | Get smart-ranked matches within 50 km radius using `matchService.ts` interest scoring. Requires GPS location. |
 | `GET` | `/api/users/ignored` | Get list of ignored user IDs. CSRF required. |
 | `POST` | `/api/users/ignore` | Ignore a user by `userId` in body. CSRF required. |
@@ -133,6 +134,14 @@ A stored rule that fails validation is treated as `code` (fails closed). A refus
 | `GET` | `/api/users/:id/reported-users` | Get IDs of users this user has reported (own data only). |
 
 **`matchPercentage` (on `GET /api/users/active` rows, TriviaBot/SupportBot included) is computed by `server/matchService.ts#calculateInterestMatchPercentage`** — Set-based intersection-over-union of the two users' interests, always bounded 0–100. It used to compute the shared-interest count with `Array.filter` over the raw (possibly duplicated) `interests` array while the denominator was a Set-based union size; a duplicate entry on either side (e.g. from stale `user_interests` rows predating the write-path de-dup above) could push the count over the union size and the percentage past 100 (observed in production as `match_percentage: 150`). The client's `client/src/lib/interestMatcher.ts#calculateInterestMatch` uses the same Set-based formula — keep both in sync if it ever changes.
+
+#### People list
+
+`GET /api/users/active` rows carry `section`, `distanceBand`, `distance`, `matchPercentage`, `interests` (never repeated), `primaryBadge` and `badgeCount`.
+
+- **Order** (`server/discoveryOrder.ts`): match groups (30% or more, 1-29%, none), shuffled inside each group once per UTC day and differently per viewer. A badge moves a person up inside their group only. In a busy area the first 48 people are 30 best matches, 10 newcomers (accounts 1 to 7 days old) and 8 random people. Exact distance never affects the order, because the order would reveal it.
+- **Widening** (`server/aroundDiscovery.ts`): below 20 people, the list goes on with people active in the last 24 hours, in steps: 50 km or the same city, 100 km, 300 km, anywhere. It stops at the step that reaches 20 and holds at most 48 people in total. These rows have `section: "around"` and always `lastActive: null`. Bots, banned accounts and accounts on a safety hold are left out.
+- **`distanceBand`**: `under10`, `under50`, `under100`, `over100`, or `null` when there is nothing to measure. The exact distance never leaves the server. `distance` remains for installed apps only and holds the band's upper edge (10, 50, 100) or `null`. `GET /api/matches` and `GET /api/users/:id/card` do the same.
 
 ### Feed / Posts / Comments
 
@@ -184,10 +193,10 @@ Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 like
 | `GET` | `/api/conversations` | Get all conversation threads with latest message and unread count. Built from one latest-message-per-partner query and one grouped unread count (`storage.getConversations`), not the whole history. `lastMessage.audioData` is always `null` here (the list never shows audio). |
 | `POST` | `/api/conversations` | Verify a conversation can be started (checks ignore status). |
 | `DELETE` | `/api/conversations/:userId` | Delete all messages in a conversation. CSRF required. |
-| `GET` | `/api/messages/:userId` | Get conversation history with a user, oldest first; marks messages as read. Returns at most the **latest 500** messages (`CONVERSATION_HISTORY_LIMIT`, `server/storage.ts`): neither client pages, so the cap keeps a very long chat from becoming one huge read. Older messages stay stored and count toward the conversation, but are not returned. |
-| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery and FCM push if receiver is offline. For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). |
-| `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. |
-| `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. |
+| `GET` | `/api/messages/:userId` | Get conversation history with a user, oldest first; marks messages as read. Returns at most the **latest 500** messages (`CONVERSATION_HISTORY_LIMIT`, `server/storage.ts`): neither client pages, so the cap keeps a very long chat from becoming one huge read. Older messages stay stored and count toward the conversation, but are not returned. Each message carries `replyTo` (see `POST /api/messages`). |
+| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery, and an FCM push when the receiver has no open connection or their app is not on screen (see `appState` below). For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). **Replies (2026-12-25):** an optional `replyToId` names the message being answered. The server keeps it only when that message belongs to the conversation between these two people (anything else is dropped silently and the message is sent as an ordinary one). Every message a client receives carries `replyToId` and `replyTo` (`{ id, senderId, preview, kind: 'text' | 'voice' }` or `null`): the quote is built by the server from the stored original (`server/messageReplies.ts`; one line, at most 140 characters, empty for a voice message), never from anything the client sends. If the original is later erased the reply stays and `replyTo` becomes `null`. Additive: `API_VERSION` is unchanged, and an older app shows a reply as an ordinary message. |
+| `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. When something was newly read, the sender is told live (`messagesRead`, WebSocket section). |
+| `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. Tells the sender live in the same way. |
 | `GET` | `/api/messages/unread/count` | Get total unread message count: `{ count: number }` (a number since 2026-12-16; it used to arrive as text, e.g. `"2"`). |
 
 ### Ratings
@@ -195,7 +204,7 @@ Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 like
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/api/ratings` | Submit a 1–5 star rating. CSRF required. Requires prior conversation. IP-hashed for duplicate detection. |
-| `GET` | `/api/users/:id/rating` | Get average rating and count for a user. |
+| `GET` | `/api/users/:id/rating` | Get average rating and count for a user. The web people list does not call it: each row already carries `averageRating` and `ratingCount`, and the card shows those (`summaryFromStored()` in `client/src/lib/ratingDisplay.ts`). Until 2026-12-26 one visit to the list sent a request per card. |
 | `GET` | `/api/ratings/can-rate/:userId` | Check if the current user is eligible to rate another user. |
 
 ### Friends (mutual-consent social graph)
@@ -215,6 +224,7 @@ A friendship is a **mutual-consent** relationship (request → accept), distinct
 | `GET` | `/api/friends/status/:userId` | Directed friendship status from the caller's perspective. Returns `{ status: 'none' \| 'pending_out' \| 'pending_in' \| 'friends' }`. |
 
 **`POST /api/friends/requests` semantics** (body `{ addresseeId }`):
+A **new** request tells the other person: a live `{ type: 'friendRequest', from }` event on their connection and, when their app is off screen or they have no connection, a push (`data.type = 'friend_request'`). The silent no-op paths (repeat, declined tombstone) notify nobody.
 
 - `400 { message: "addresseeId required" }` — missing/invalid (non-UUID) body.
 - `400 { message: "Cannot friend yourself" }` — `addresseeId === self`.
@@ -282,9 +292,14 @@ Lets an app tell a CoffeeShop server from any other website, and shows a newcome
     beanEarning: boolean,                    // true only when an attestation verifier is configured
     voiceNotes: boolean
   },
-  links: { terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md' }
+  links: {
+    terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md',
+    source: string | null                    // where this server's source code is; an https address, or null
+  }
 }
 ```
+
+- `links.source` is the one link that leaves the server. The code is AGPL, so people using a server are to be offered its source: `server/serverInfo.ts#sourceCodeUrl` reads `SOURCE_CODE_URL` (unset = the official repository; `none` = no link; anything that is not a plain https address = no link). The apps show it with its host (Settings → Source code, the marketing footer on the web) and open it in the browser; they apply the same https-only check themselves, and a server that sends none is shown as "Not provided by this server". Added 2026-12-25; additive, so `apiVersion` did not rise.
 
 - `name`, `operator.name` and `operator.contact` come from the `server_settings` row `identity`, set in the admin panel's Joining tab ("Server" block). With nothing saved, `name` is the request's host name and the operator fields are `null`. All three are public.
 - `features` reports configuration, not a promise: `pushProjectId` is the project `firebase-admin` was initialised with (`server/notificationService.ts#getPushProjectId`); `beanEarning` is `server/attestation.ts#isAttestationConfigured()`; `voiceNotes` is `server/entitlements.ts#VOICE_NOTES_AVAILABLE`.
@@ -297,8 +312,9 @@ All duel endpoints require the session cookie. POST endpoints also require `X-CS
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/duels` | Create a duel. Body: `{ category?, opponentId?, allowBot?, vsBot? }`. With `opponentId` it's a direct challenge; without, matchmaking runs (human-first, async fallback, rating-neutral bot if `allowBot: true`). `vsBot: true` **forces** a practice duel against the DuelBot — it skips matchmaking entirely (no human candidate is ever considered, live or async) and is distinct from `allowBot`, which only *permits* the bot as a last-resort matchmaking fallback; `400` if `vsBot` is combined with `opponentId`. Returns `{ duel }`. An explicit `category` is **strict** — questions come only from that category (no cross-category backfill); `400 { message: "Not enough trivia questions in this category to start a duel" }` if the category pool is below `DUEL_QUESTION_COUNT`. Anti-spam: at most `DUEL_MAX_OPEN_PER_OPPONENT` (default 3) open (non-terminal) duels per challenger→opponent pair; exceeding it returns `429`. Bot/practice duels are exempt. A challenge to someone who has blocked the challenger, or whom the challenger has blocked, answers `404 Opponent not found` — the same as an unknown id, so a block is not revealed — and matchmaking never pairs two people when either has blocked the other. A restricted challenger gets `403` for any human opponent (DuelBot still works). Returns `{ duel, opponentUsername }` (`"DuelBot"` for a bot duel). The web and mobile "Play DuelBot" buttons send `vsBot: true`; "Find a duel" sends `allowBot: true`. |
+| `POST` | `/api/duels` | Create a duel. A human opponent gets a live `duelChallenge` event and, when their app is off screen (`receiverWantsPush`), a push as well (`data.type = 'duel_challenge'`; `duel_turn` when it becomes their turn); before 2026-12-25 the push went out only when nothing could be sent live, so a sleeping phone got no sign. Body: `{ category?, opponentId?, allowBot?, vsBot? }`. With `opponentId` it's a direct challenge; without, matchmaking runs (human-first, async fallback, rating-neutral bot if `allowBot: true`). `vsBot: true` **forces** a practice duel against the DuelBot — it skips matchmaking entirely (no human candidate is ever considered, live or async) and is distinct from `allowBot`, which only *permits* the bot as a last-resort matchmaking fallback; `400` if `vsBot` is combined with `opponentId`. Returns `{ duel }`. An explicit `category` is **strict** — questions come only from that category (no cross-category backfill); `400 { message: "Not enough trivia questions in this category to start a duel" }` if the category pool is below `DUEL_QUESTION_COUNT`. Anti-spam: at most `DUEL_MAX_OPEN_PER_OPPONENT` (default 3) open (non-terminal) duels per challenger→opponent pair; exceeding it returns `429`. Bot/practice duels are exempt. A challenge to someone who has blocked the challenger, or whom the challenger has blocked, answers `404 Opponent not found` — the same as an unknown id, so a block is not revealed — and matchmaking never pairs two people when either has blocked the other. A restricted challenger gets `403` for any human opponent (DuelBot still works). Returns `{ duel, opponentUsername }` (`"DuelBot"` for a bot duel). The web and mobile "Play DuelBot" buttons send `vsBot: true`; "Find a duel" sends `allowBot: true`. |
 | `GET` | `/api/duels` | List the caller's duels (all statuses), enriched for the UI: `{ duels }` where each row has `opponentUsername`, `yourScore`, `opponentScore` (null until the duel is terminal — fairness), `uiStatus` (`your-turn`/`waiting`/`won`/`lost`/`draw`/`expired`), a display `meta` string, and `expiresAt` (the duel's real expiry from `DUEL_TURN_WINDOW_HOURS`; the web Duels screens show the time left from it instead of a hard-coded figure). |
+| | | Each row also carries `youChallenged` (this user started the duel) and `opponentPlayed` (the other side finished their run). `meta` for a duel awaiting this user is `they're waiting` only when `opponentPlayed`; otherwise `your challenge` or `challenged you` (it used to say `they're waiting` to the person who had just sent the challenge). |
 | `GET` | `/api/duels/:id/next` | Reveal the caller's next question (server-timestamped; correct answer excluded). Returns `{ question }` (incl. `difficulty` and `interest`) or `{ question: null }` when the run is complete. |
 | `POST` | `/api/duels/:id/answer` | Submit an answer. Body: `{ questionId, selectedAnswer }`. Server-authoritative timing + speed scoring; one answer per question enforced. Returns `{ accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` — `pointsAwarded = basePoints + speedBonus` (the split + `secondsLeft` on the timer drive the "{base} base + {bonus} speed bonus · {n}s left" feedback line; all zero on a wrong/timeout/rejected submit); `correctAnswer` is the just-answered question's answer (safe to reveal; the answer is now locked), or `""` when the submit is rejected. CSRF required. |
 | `POST` | `/api/duels/:id/rematch` | Re-challenge the same opponent with a new duel. CSRF required. Caller must be a participant. Same block (`404`), restriction (`403`) and open-duel cap (`429`) rules as `POST /api/duels`. |
@@ -318,7 +334,7 @@ The API always carries the `interest` key (e.g. `Technology`), never the display
 
 **Public badge fields**: `primaryBadge` (string \| null — the highest-ranked active badge's interest key) and `badgeCount` (integer) appear on `GET /api/users/active` rows and friend payloads; `GET /api/users/:id` additionally includes the full `badges` array (all active interest keys, primary first). All three are computed by the fail-soft `getBadgesForUsers` batch lookup — on any DB error it logs and returns an empty map so discovery/profile/friends requests degrade gracefully instead of 500ing.
 
-**Discovery sort**: `GET /api/users/active` sorts active badge-holders before non-holders, then by interest match %, then by distance (TriviaBot/SupportBot are still injected at fixed positions 0/1 after this sort).
+**Discovery order**: an active badge moves a person up inside their match group. It no longer puts them above everyone (since 2026-12-25). See [People list](#people-list).
 
 ### Pro Tier / Ghost Mode / Beans
 
@@ -527,7 +543,9 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 | `type` | Payload | Description |
 |--------|---------|-------------|
 | `ping` | `{ timestamp }` | Heartbeat ping |
-| `sendMessage` | `{ receiverId: string, content: string }` | Send a chat message (max 5 000 chars). Rate-limited. Delivers to receiver if online; triggers FCM push if offline. Also handles TriviaBot and SupportBot commands. |
+| `appState` | `{ active: boolean }` | The app says whether it is on screen. While a connection has said `active: false`, a new message for its owner is sent over the connection **and** as an FCM push; `active: true` stops the extra push. A connection that never sends it counts as on screen (older apps, the web), and every new connection starts that way. A frame whose `active` is not a boolean is ignored. No reply. `server/pushPresence.ts`. |
+| `typing` | `{ receiverId: string, active?: boolean }` | "… is typing". Passed on to `receiverId` as the server→client `typing` frame, only when the two already have a conversation, neither ignores the other and the receiver is connected. `active` defaults to `true`; `false` means the person stopped. A refusal is silent (no error frame), so the sender learns nothing from it. Counts against the per-user frame limit (30/min); the mobile app sends at most one every 5 s while typing. |
+| `sendMessage` | `{ receiverId: string, content: string, replyToId?: string }` | Send a chat message (max 5 000 chars). Rate-limited. Delivers to receiver if online; also triggers an FCM push if the receiver is offline or their app is not on screen. Also handles TriviaBot and SupportBot commands. `replyToId` answers one particular message, with the same rule as `POST /api/messages`; the `newMessage` and `messageSent` frames carry the `replyTo` quote. |
 | `duelGetQuestion` | `{ duelId: string }` | Request the caller's next unanswered duel question (mirrors `GET /api/duels/:id/next`). **Participant-only** — a non-participant gets `{ type: "error", message: "Not your duel" }` (parity with the REST 403). |
 | `duelAnswer` | `{ duelId: string, questionId: string, selectedAnswer: string }` | Submit a duel answer over WebSocket (mirrors `POST /api/duels/:id/answer`). **Participant-only** (same error as above). Both duel WS messages are throttled by the per-user WebSocket rate limiter (30/min), matching the REST `duelLimiter`. |
 | `voiceNoteOffer` | `{ toUserId, offerId, durationSec, sdp }` | Initiate a P2P voice-note call. The server relays the SDP offer to the recipient if they are online; replies `voiceNoteUnavailable` otherwise. **No audio ever passes through the server.** **Phase 1 note:** voice is disabled server-side (see below). |
@@ -545,6 +563,8 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 | `pong` | `{ timestamp }` | Heartbeat response |
 | `newMessage` | `{ message: Message & { sender: User } }` | Incoming chat message (real-time delivery to recipient) |
 | `messageSent` | `{ message: Message }` | Confirmation to the sender that their message was persisted |
+| `typing` | `{ senderId: string, active: boolean }` | The person `senderId` is typing in their conversation with this user, or has stopped. The mobile chat shows its typing indicator for that person and hides it on `active: false`, when their message arrives, or by itself after 8 s without a further signal. The web client does not send or show it yet. |
+| `messagesRead` | `{ readerId: string }` | Sent to a **sender** when `readerId` has just read their messages, so an open chat shows "read" at once. Sent only when something was newly read (opening the conversation, `POST /api/messages/:userId/read` or `PUT /api/messages/:messageId/read`), only to the sender, and only while they are connected. It carries nothing the sender could not already see by reloading the chat. The mobile and web chats mark their own messages to `readerId` as read when it arrives. |
 | `error` | `{ message: string }` | Error response (rate limit, invalid content, auth failure, etc.) |
 | `duelQuestion` | `{ duelId, question }` | Response to `duelGetQuestion` — the next question with server-set reveal timestamp. |
 | `duelAnswerResult` | `{ duelId, accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` | Response to `duelAnswer` (same shape as the REST `POST /api/duels/:id/answer`). |
@@ -575,7 +595,7 @@ When the server receives a `sendMessage` event:
 5. Sanitises and persists the message via `storage.createMessage`.
 6. Looks up the receiver in the in-memory `wsConnections` map:
    - **Online**: sends `{ type: "newMessage", message }` directly.
-   - **Offline**: calls `sendMessageNotification` (FCM push notification).
+   - **Offline, or online with the app off screen** (`receiverWantsPush`, fed by the `appState` frame): calls `sendMessageNotification` (FCM push notification). A phone keeps its connection for a while after the app leaves the screen, so "no connection" alone left a backgrounded app with no notification.
 7. Sends `{ type: "messageSent", message }` back to the sender.
 
 ### When the socket is down (web)

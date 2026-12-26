@@ -13,6 +13,7 @@ import {
 } from "@/lib/duelApi";
 import { StampAvatar } from "@/components/duels/StampAvatar";
 import { duelRowSummary } from "@/lib/duelRow";
+import { foldFinished, splitDuels } from "@/lib/duelSections";
 import { expiresInLabel } from "@/lib/duelExpiry";
 import { CountdownRing } from "@/components/duels/CountdownRing";
 import { VersusBlock } from "@/components/duels/VersusBlock";
@@ -208,8 +209,10 @@ export default function Duels() {
   const [phase, setPhase] = useState<Phase>("hub");
   const [stats, setStats] = useState<MyStats | null>(null);
   const [duels, setDuels] = useState<EnrichedDuel[]>([]);
+  // "Finished" shows its five newest until asked for the rest.
+  const [showAllFinished, setShowAllFinished] = useState(false);
   // Pending incoming challenge being previewed before the recipient accepts.
-  const [challenge, setChallenge] = useState<{ opponentScore: number | null; yourRating: number | null; oppRating: number | null } | null>(null);
+  const [challenge, setChallenge] = useState<{ opponentScore: number | null; yourRating: number | null; oppRating: number | null; youChallenged?: boolean } | null>(null);
   const [duelId, setDuelId] = useState<string | null>(null);
   // The duel's real expiry (server window DUEL_TURN_WINDOW_HOURS), for "expires in …".
   const [duelExpiresAt, setDuelExpiresAt] = useState<string | null>(null);
@@ -292,11 +295,11 @@ export default function Duels() {
     setDuelExpiresAt(d.expiresAt);
     setIsBotOpponent(false);
     setOppName(d.opponentUsername ?? "Opponent");
-    setChallenge({ opponentScore: d.opponentScore, yourRating: null, oppRating: null });
+    setChallenge({ opponentScore: d.opponentScore, yourRating: null, oppRating: null, youChallenged: d.youChallenged });
     setPhase("challenge");
     try {
       const { detail } = await duelApi.detail(d.id);
-      setChallenge({ opponentScore: d.opponentScore, yourRating: detail.you.rating, oppRating: detail.opponent?.rating ?? null });
+      setChallenge({ opponentScore: d.opponentScore, yourRating: detail.you.rating, oppRating: detail.opponent?.rating ?? null, youChallenged: d.youChallenged });
     } catch { /* ratings are best-effort decoration */ }
   }
 
@@ -408,6 +411,9 @@ export default function Duels() {
 
   // ── HUB ────────────────────────────────────────────────────────────────────
   function Hub() {
+    const { inPlay, finished } = splitDuels(duels);
+    const finishedShown = foldFinished(finished, showAllFinished);
+    const playRow = (d: EnrichedDuel) => d.isBotOpponent ? resumeDuel(d.id, true, d.opponentUsername) : openChallenge(d);
     return (
       <>
         <div className="flex items-center justify-end mb-5">
@@ -462,10 +468,13 @@ export default function Duels() {
           <span className="ml-auto font-mono text-[11px] tracking-[0.1em] opacity-85">Casual →</span>
         </PrimaryButton>
 
-        <SectionHead
-          label="active duels"
-          trailing={<span className="font-mono text-[11px] text-muted-foreground">{duels.length}</span>}
-        />
+        {/* Practice stays within reach once the list has duels: the only
+            "Play DuelBot" button used to be inside the empty state below. */}
+        {duels.length > 0 && (
+          <GhostButton data-testid="duels-play-bot" className="w-full -mt-2 mb-5" onClick={() => startDuel({ vsBot: true })}>
+            Play DuelBot
+          </GhostButton>
+        )}
 
         {duels.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border px-5 py-9 text-center">
@@ -476,18 +485,44 @@ export default function Duels() {
             <p className="text-sm text-muted-foreground max-w-[260px] mx-auto mb-4">
               Take on DuelBot for practice, or challenge someone from the Active tab.
             </p>
-            <GhostButton onClick={() => startDuel({ vsBot: true })}>Play DuelBot</GhostButton>
+            <GhostButton data-testid="duels-play-bot" onClick={() => startDuel({ vsBot: true })}>Play DuelBot</GhostButton>
           </div>
         ) : (
-          <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
-            {duels.map(d => (
-              <DuelRow
-                key={d.id}
-                d={d}
-                onPlay={(d) => d.isBotOpponent ? resumeDuel(d.id, true, d.opponentUsername) : openChallenge(d)}
-              />
-            ))}
-          </div>
+          <>
+            {/* An empty section is left out, heading and all. */}
+            {inPlay.length > 0 && (
+              <section data-testid="duels-in-play" className="mb-[22px]">
+                <SectionHead
+                  label="in play"
+                  trailing={<span className="font-mono text-[11px] text-muted-foreground">{inPlay.length}</span>}
+                />
+                <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
+                  {inPlay.map(d => <DuelRow key={d.id} d={d} onPlay={playRow} />)}
+                </div>
+              </section>
+            )}
+            {finished.length > 0 && (
+              <section data-testid="duels-finished">
+                <SectionHead
+                  label="finished"
+                  trailing={<span className="font-mono text-[11px] text-muted-foreground">{finished.length}</span>}
+                />
+                <div className="rounded-xl border border-border bg-card overflow-hidden divide-y divide-border">
+                  {finishedShown.rows.map(d => <DuelRow key={d.id} d={d} onPlay={playRow} />)}
+                  {finishedShown.hiddenTotal !== null && (
+                    <button
+                      type="button"
+                      data-testid="duels-show-all"
+                      onClick={() => setShowAllFinished(true)}
+                      className="block w-full min-h-[48px] font-mono text-[11px] uppercase tracking-cap text-crema-text hover:bg-accent hover:text-accent-foreground"
+                    >
+                      Show all {finishedShown.hiddenTotal}
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
         )}
       </>
     );
@@ -703,9 +738,11 @@ export default function Duels() {
     );
   }
 
-  // ── CHALLENGE RECEIVED ───────────────────────────────────────────────────────
+  // ── A HUMAN DUEL THAT AWAITS THIS PLAYER ─────────────────────────────────────
+  // Either a challenge received, or one this player sent and has not played yet.
   function Challenge() {
     const beat = challenge?.opponentScore;
+    const mine = challenge?.youChallenged === true;
     return (
       <div className="flex flex-col items-center text-center pt-10">
         <span className="mb-4 rounded-stamp border border-primary px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-cap text-crema-text">
@@ -716,7 +753,7 @@ export default function Duels() {
           <Eyebrow>your turn</Eyebrow>
         </div>
         <h1 className="font-display text-[32px] leading-[1.05] mt-2 mb-3 text-foreground">
-          {oppName} challenged you.
+          {mine ? `You challenged ${oppName}.` : `${oppName} challenged you.`}
         </h1>
         <p className="text-[15px] leading-relaxed text-muted-foreground max-w-[320px] mb-6">
           {beat != null ? (
@@ -739,11 +776,11 @@ export default function Duels() {
         <div className="flex gap-2.5">
           <GhostButton onClick={() => { setPhase("hub"); refreshList(); }}>Maybe later</GhostButton>
           <PrimaryButton onClick={() => { if (duelId) resumeDuel(duelId, false, oppName); }}>
-            Accept &amp; play <ArrowRight size={14} />
+            {mine ? "Play your turn" : "Accept & play"} <ArrowRight size={14} />
           </PrimaryButton>
         </div>
         <div className="mt-6 font-mono text-[10px] uppercase tracking-cap text-muted-foreground">
-          {[expiresInLabel(duelExpiresAt), "declining costs no rating"].filter(Boolean).join(" · ")}
+          {[expiresInLabel(duelExpiresAt), mine ? null : "declining costs no rating"].filter(Boolean).join(" · ")}
         </div>
       </div>
     );

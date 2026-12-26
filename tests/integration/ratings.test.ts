@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 import { createApp } from "../../server/app";
 import { resetDb, db } from "../helpers/testDb";
 import { users, messages, userRatings } from "@shared/schema";
 import { storage } from "../../server/storage";
+import { securityLogger } from "../../server/logger";
 import { randomUUID } from "crypto";
 import { eq } from "drizzle-orm";
 
@@ -78,4 +79,23 @@ describe("POST /api/ratings authz", () => {
     const rows = await db.select().from(userRatings).where(eq(userRatings.ratedUserId, b.user.id));
     expect(rows).toHaveLength(1);
   });
+});
+
+// Found on production 2026-12-26: this route alone logged the address itself.
+it("logs a rating with the hashed address, never a readable one", async () => {
+  const a = await seedUser("ratings_log_a");
+  const b = await seedUser("ratings_log_b");
+  await db.insert(messages).values({ senderId: b.user.id, receiverId: a.user.id, content: "hi" });
+  const log = vi.spyOn(securityLogger, "info");
+  await request(app)
+    .post("/api/ratings")
+    .set("Cookie", `sessionToken=${a.sessionToken}`)
+    .set("x-csrf-token", await csrf(a.sessionToken))
+    .send({ ratedUserId: b.user.id, conversationPartnerId: b.user.id, rating: 4 })
+    .expect(200);
+  const entry = log.mock.calls.find(([event]) => (event as unknown) === "USER_RATED")?.[1] as { ipAddress: string };
+  log.mockRestore();
+  expect(entry.ipAddress).toMatch(/^[0-9a-f]{64}$/);
+  const [row] = await db.select().from(userRatings).where(eq(userRatings.ratedUserId, b.user.id));
+  expect(entry.ipAddress).toBe(row.ipAddress);
 });

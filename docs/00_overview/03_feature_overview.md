@@ -30,7 +30,7 @@ See: [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md)
 
 ## Active Users and Interest Matching
 
-`GET /api/users/active` returns a list of users who have been seen within the last 5 minutes (`lastActive` timestamp on `users`). When the requesting user has GPS coordinates, PostGIS `ST_DWithin` filters results to a configured radius; otherwise city-level matching is used. Each result is decorated with a `matchPercentage` computed by `scoreAndRankMatches()` in `server/matchService.ts`, which compares `userInterests` rows against the 15-category `INTERESTS` constant in `shared/schema.ts`.
+`GET /api/users/active` returns people near the viewer who were active in the last hour. The order changes daily, and a quiet area is widened with people from further away ("Also around"). Distances are shown as broad ranges. See [People list](../01_development/06_api_and_websocket.md#people-list).
 
 See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 
@@ -39,6 +39,10 @@ See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 ## Real-Time Private Chat
 
 Direct messages are delivered over a persistent WebSocket connection at path `/ws`, established in `server/routes.ts` using the `ws@8` library. When a message is sent, it is written to the `messages` table first (sender/receiver UUIDs, content, `isRead`, `createdAt`) and then fanned out to the recipient's live socket if they are connected. The web client stores the connection in a TanStack Query cache and updates unread counts reactively. Conversations are organized in the `ChatTab` component (`client/src/components/chat/ChatTab.tsx`).
+
+**Who you are talking to (2026-12-25).** In the app, the chat window's header shows the other person's avatar, name, online dot and one line of facts (age range, gender, match). A new conversation opens with their whole card, and a tap on the header opens the card as a sheet with the usual actions. It shows exactly what the Discover card shows, and still works when the person is no longer listed there. Bots show their stamp and what they do.
+
+**Replying to one message (2026-12-25).** In a chat with a person, a message can answer one particular earlier message: swipe a bubble to the right or press and hold it in the app, or use the reply button beside it on the website. The reply shows one line of the original at its top, and a tap on that quote goes to the original. The quote is built by the server from the stored message, so nobody can attribute words to someone who did not write them. Not offered in bot chats or paused conversations.
 
 See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 
@@ -60,6 +64,8 @@ See: [API and WebSocket](../01_development/06_api_and_websocket.md)
 ## Star Ratings
 
 After chatting with another user, either party may rate the experience on a 1–5 star scale. Ratings are stored in `userRatings` with two uniqueness constraints — one on `(ipAddress, ratedUserId)` and one on `(conversationPartnerId, raterId, ratedUserId)` — preventing duplicate submissions from the same IP or from the same conversation. Rolling averages are maintained in `users.averageRating` and `users.ratingCount` for display in profile cards. The interactive rating control lives in `client/src/components/clickable-star-rating.tsx`.
+
+In the app, "Rate" in a person's sheet (from Discover or from the chat header) opens one rating dialog on Android and iPhone alike; someone you have not chatted with yet is told so instead of being offered stars.
 
 See: [Moderation Workflow](../07_business_process/01_moderation_workflow.md)
 
@@ -169,7 +175,7 @@ A subscription tier (`tier` column on `users`, values `'free'` | `'pro'`) is bei
 - **Entitlement model** — `users.tier`, `users.proExpiresAt`, and `users.ghostMode` columns added to the schema. `server/entitlements.ts#isPro()` is the single gate: `tier === 'pro'` AND `proExpiresAt` is in the future (or null). `getUserBySessionToken` lazily resets a lapsed Pro back to `'free'` on load.
 - **Admin grant/revoke** — `POST /api/admin/users/:id/pro` (grant, body `{ days }`) and `DELETE /api/admin/users/:id/pro` (revoke) serve as the Phase-1 billing stand-in for testing before a payment flow exists.
 - **Ghost Mode** — Pro users can toggle `POST /api/users/me/ghost-mode` to hide themselves from discovery. See [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md) for the consent model and anti-stalking invariants.
-- **Location distance grid-snapping** — `server/locationPrivacy.ts#snapCoord()` quantizes returned discovery distances to a ~1.1 km grid, defeating trilateration. See [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md).
+- **Location distance grid-snapping** — `server/locationPrivacy.ts#snapCoord()` quantizes returned discovery distances to a ~1.1 km grid, defeating trilateration. See [Privacy and GDPR](../08_security/04_privacy_and_gdpr.md). Clients get only a broad range (`distanceBand()`).
 
 The Beans economy that funds Pro is **earn-only**: Beans come from attested human duels in the mobile apps and are never sold (the project takes no revenue; the purchase flow was removed 2026-11-29). Pro costs 10 / 300 / 3,600 Beans for a day / month / year. See [Roadmap](./04_roadmap.md).
 

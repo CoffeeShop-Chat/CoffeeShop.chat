@@ -19,9 +19,13 @@ jest.mock('@react-native-cookies/cookies', () => ({
 }));
 
 let mockAppStateListener: ((s: string) => void) | null = null;
+let mockAppStateCurrent = 'active';
 const mockAppStateRemove = jest.fn();
 jest.mock('react-native', () => ({
   AppState: {
+    get currentState() {
+      return mockAppStateCurrent;
+    },
     addEventListener: (_type: string, handler: (s: string) => void) => {
       mockAppStateListener = handler;
       return {remove: mockAppStateRemove};
@@ -129,6 +133,7 @@ beforeEach(() => {
   mockLogout.mockClear();
   mockAppStateRemove.mockClear();
   mockAppStateListener = null;
+  mockAppStateCurrent = 'active';
   mockCookieGet.mockReset().mockResolvedValue({sessionToken: {value: 'tok'}});
   mockServer = 'https://coffeeshop.chat';
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -396,3 +401,166 @@ describe('WebSocketContext lifecycle', () => {
     expect(ctx?.connectionStatus).toBe('disconnected');
   });
 });
+
+// The server pushes a new message only when it believes the app is not on
+// screen. A phone keeps its connection after the app leaves the screen, so the
+// app has to say so (server/pushPresence.ts).
+describe('WebSocketContext tells the server whether the app is on screen', () => {
+  const appStateFrames = (ws: FakeWS) =>
+    ws.send.mock.calls
+      .map(([frame]) => JSON.parse(frame as string))
+      .filter((frame: {type: string}) => frame.type === 'appState');
+  const appStateChange = async (state: string) => {
+    mockAppStateCurrent = state;
+    await act(async () => {
+      mockAppStateListener?.(state);
+    });
+  };
+
+  it('says nothing while the app stays on screen', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([]);
+  });
+
+  it('reports leaving the screen and coming back', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+
+    await appStateChange('background');
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+
+    await appStateChange('active');
+    expect(appStateFrames(last())).toEqual([
+      {type: 'appState', active: false},
+      {type: 'appState', active: true},
+    ]);
+  });
+
+  it('counts the in-between "inactive" state as off screen, and does not repeat itself', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+
+    await appStateChange('inactive');
+    await appStateChange('background');
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+
+  it('tells a connection made while the app is off screen, once the server has let it in', async () => {
+    mockAppStateCurrent = 'background';
+    await mount();
+    await driveOpenLast();
+    // Before "authenticated" the server is not listening yet.
+    expect(appStateFrames(last())).toEqual([]);
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+
+  it('waits for the server to let it in before reporting a change', async () => {
+    await mount();
+    await driveOpenLast();
+    await appStateChange('background');
+    expect(appStateFrames(last())).toEqual([]);
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+
+  it('tells a new connection again after the old one dropped while off screen', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await appStateChange('background');
+
+    await driveCloseLast();
+    await advance(2000);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(2);
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    expect(appStateFrames(last())).toEqual([{type: 'appState', active: false}]);
+  });
+});
+
+describe('WebSocketContext passes on a live read notice', () => {
+  it('hands the reader to every listener, and stops after unsubscribing', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: string[] = [];
+    const unsubscribe = ctx!.onMessagesRead(readerId => seen.push(readerId));
+
+    await driveMessageLast({type: 'messagesRead', readerId: 'u2'});
+    expect(seen).toEqual(['u2']);
+
+    unsubscribe();
+    await driveMessageLast({type: 'messagesRead', readerId: 'u3'});
+    expect(seen).toEqual(['u2']);
+  });
+
+  it('ignores a notice that does not name a reader', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: unknown[] = [];
+    ctx!.onMessagesRead(readerId => seen.push(readerId));
+
+    await driveMessageLast({type: 'messagesRead'});
+    await driveMessageLast({type: 'messagesRead', readerId: 42});
+    await driveMessageLast({type: 'messagesRead', readerId: ''});
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('WebSocketContext carries "is typing" both ways', () => {
+  const typingFrames = (ws: FakeWS) =>
+    ws.send.mock.calls
+      .map(([frame]) => JSON.parse(frame as string))
+      .filter((frame: {type: string}) => frame.type === 'typing');
+
+  it('sends it once the server has let the connection in', async () => {
+    await mount();
+    await driveOpenLast();
+    act(() => ctx!.sendTyping('u2', true));
+    expect(typingFrames(last())).toEqual([]);
+
+    await driveMessageLast({type: 'authenticated'});
+    act(() => ctx!.sendTyping('u2', true));
+    act(() => ctx!.sendTyping('u2', false));
+    expect(typingFrames(last())).toEqual([
+      {type: 'typing', receiverId: 'u2', active: true},
+      {type: 'typing', receiverId: 'u2', active: false},
+    ]);
+  });
+
+  it('hands an incoming signal to listeners, and stops after unsubscribing', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: string[] = [];
+    const unsubscribe = ctx!.onTyping((senderId, active) => seen.push(`${senderId}:${active}`));
+
+    await driveMessageLast({type: 'typing', senderId: 'u2', active: true});
+    await driveMessageLast({type: 'typing', senderId: 'u2', active: false});
+    expect(seen).toEqual(['u2:true', 'u2:false']);
+
+    unsubscribe();
+    await driveMessageLast({type: 'typing', senderId: 'u2', active: true});
+    expect(seen).toHaveLength(2);
+  });
+
+  it('ignores a signal that does not name a sender', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: unknown[] = [];
+    ctx!.onTyping(senderId => seen.push(senderId));
+
+    await driveMessageLast({type: 'typing'});
+    await driveMessageLast({type: 'typing', senderId: 7, active: true});
+    expect(seen).toEqual([]);
+  });
+});
+

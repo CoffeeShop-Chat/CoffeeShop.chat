@@ -420,7 +420,9 @@ export interface EnrichedDuel {
   yourScore: number;
   opponentScore: number | null;   // null unless terminal (fairness)
   uiStatus: "your-turn" | "waiting" | "won" | "lost" | "draw" | "expired";
-  meta: string;                    // e.g. "rated · +18", "practice", "your run is in", "they played"
+  meta: string;                    // e.g. "rated · +18", "practice", "your run is in", "they're waiting"
+  youChallenged: boolean;          // true when this user started the duel
+  opponentPlayed: boolean;         // the other side has finished their run
   createdAt: Date | null;
   expiresAt: Date | null;          // the server's window (DUEL_TURN_WINDOW_HOURS); clients show the time left
 }
@@ -473,7 +475,12 @@ export async function listDuelsForUserEnriched(userId: string): Promise<Enriched
         meta = d.status === "completed" && d.scoringRules && you.earnAttested && opp?.earnAttested ? "rated" : "casual";
       }
     } else if (uiStatus === "waiting") meta = "your run is in";
-    else if (uiStatus === "your-turn") meta = "they're waiting";
+    // "they're waiting" only when the other side really has played. It used to be
+    // said of every duel awaiting this user, so the person who had just sent a
+    // challenge was told the opponent "has played" (launch test, 2026-12-25).
+    else if (uiStatus === "your-turn") {
+      meta = opp?.finishedAt ? "they're waiting" : d.challengerId === userId ? "your challenge" : "challenged you";
+    }
 
     out.push({
       id: d.id,
@@ -484,6 +491,8 @@ export async function listDuelsForUserEnriched(userId: string): Promise<Enriched
       opponentScore: terminal ? (opp?.score ?? 0) : null,
       uiStatus,
       meta,
+      youChallenged: d.challengerId === userId,
+      opponentPlayed: !!opp?.finishedAt,
       createdAt: d.createdAt ?? null,
       expiresAt: d.expiresAt ?? null,
     });

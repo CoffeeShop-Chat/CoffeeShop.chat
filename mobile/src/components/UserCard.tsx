@@ -11,6 +11,7 @@ import {AddFriend} from './AddFriend';
 import {BadgeChip} from './BadgeChip';
 import AvatarTile from './AvatarTile';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {distanceLabel, saidFacts} from '@utils/personFacts';
 
 interface UserCardProps {
   user: UserWithInterests;
@@ -29,13 +30,7 @@ export function UserCard({
   const {user: currentUser} = useUser();
   const theme = useAppTheme();
 
-  // Format distance
-  const formatDistance = (distance?: number) => {
-    if (!distance) return 'Location not set';
-    if (distance < 1) return `${Math.round(distance * 1000)}m away`;
-    if (distance < 10) return `${distance.toFixed(1)}km away`;
-    return `${Math.round(distance)}km away`;
-  };
+  const distanceText = distanceLabel(user);
 
   // Calculate if user is online (active in last 5 minutes)
   const isOnline = user.lastActive
@@ -44,10 +39,8 @@ export function UserCard({
 
   // Get demographic info
   const getDemographics = () => {
-    const parts = [];
-    if (user.ageRange) parts.push(user.ageRange);
-    if (user.gender) parts.push(user.gender);
-    return parts.join(', ') || 'No demographics';
+    // Only what the person chose to say; nothing at all when they said neither.
+    return saidFacts(user).join(', ');
   };
 
   return (
@@ -69,16 +62,19 @@ export function UserCard({
             {/* User Info */}
             <View style={styles.userInfo}>
               <View style={styles.nameRow}>
-                <Text
-                  variant="headlineMedium"
-                  style={[styles.username, {color: theme.colors.onSurface}]}>
-                  {user.username}
-                </Text>
-                {isOnline && (
-                  <View
-                    style={[styles.onlineDot, {backgroundColor: theme.colors.success}]}
-                  />
-                )}
+                <View style={styles.nameAndDot}>
+                  <Text
+                    variant="headlineMedium"
+                    numberOfLines={1}
+                    style={[styles.username, {color: theme.colors.onSurface}]}>
+                    {user.username}
+                  </Text>
+                  {isOnline && (
+                    <View
+                      style={[styles.onlineDot, {backgroundColor: theme.colors.success}]}
+                    />
+                  )}
+                </View>
                 {!isBot(user.username) && (
                   <BadgeChip
                     interest={user.primaryBadge}
@@ -86,14 +82,15 @@ export function UserCard({
                   />
                 )}
               </View>
-              {!isBot(user.username) && (
+              {!isBot(user.username) && !!getDemographics() && (
                 <Text
                   variant="bodySmall"
+                  testID="user-card-demographics"
                   style={[styles.demographics, {color: theme.colors.onSurfaceVariant}]}>
                   {getDemographics()}
                 </Text>
               )}
-              {!isBot(user.username) && (
+              {!isBot(user.username) && distanceText && (
                 <View style={styles.distanceRow}>
                   <Icon
                     name="map-marker-outline"
@@ -103,7 +100,7 @@ export function UserCard({
                   <Text
                     variant="labelSmall"
                     style={[styles.distance, {color: theme.colors.onSurfaceVariant}]}>
-                    {formatDistance(user.distance)}
+                    {distanceText}
                   </Text>
                 </View>
               )}
@@ -141,7 +138,9 @@ export function UserCard({
           {/* Interests — defensively de-duplicated: server data should already be
               unique, but this guards against stale rows and avoids a React
               duplicate-key warning (and a doubled-looking chip list) either way. */}
-          {user.interests && user.interests.length > 0 && (() => {
+          {/* Not for the two bots: they are given every interest so that they
+              match everyone, so the list says nothing about them. */}
+          {!isBot(user.username) && user.interests && user.interests.length > 0 && (() => {
             const uniqueInterests = Array.from(new Set(user.interests));
             return (
               <View style={styles.interests}>
@@ -203,12 +202,22 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 4,
   },
+  // A badge that does not fit beside the name goes below it.
   nameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    columnGap: 8,
+    rowGap: 4,
+  },
+  nameAndDot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
     gap: 8,
   },
   username: {
+    flexShrink: 1,
     fontSize: 17,
     lineHeight: 22,
   },

@@ -8,11 +8,12 @@ import {useNotifications} from '@contexts/NotificationContext';
 import {useThemeContext} from '@contexts/ThemeContext';
 import {useServer} from '@contexts/ServerContext';
 import {serverHost} from '@utils/serverAddress';
-import {PUSH_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
+import {PUSH_UNAVAILABLE_MESSAGE, sourceCodeRow} from '@utils/serverCopy';
 import {SettingsOption} from '@components/SettingsOption';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import apiClient from '@services/apiClient';
+import {useServerInfo} from '@/hooks/useServerInfo';
 
 interface EmailCredentialStatus {
   hasEmail: boolean;
@@ -84,6 +85,9 @@ export function SettingsScreen() {
       setSavingOnline(false);
     }
   };
+  // Where this server says its source code is (the code is AGPL).
+  const sourceRow = sourceCodeRow(useServerInfo());
+
   const openDocument = async (path: '/TOS.md' | '/PRIVACY.md') => {
     try {
       await Linking.openURL(server + path);
@@ -572,6 +576,25 @@ export function SettingsScreen() {
             title="Privacy Policy"
             onPress={() => openDocument('/PRIVACY.md')}
           />
+          {sourceRow && (
+            <>
+              {rule}
+              <SettingsOption
+                icon="code-tags"
+                title="Source code"
+                subtitle={sourceRow.subtitle}
+                subtitleTone={sourceRow.url ? 'default' : 'warn'}
+                trailingIcon="open-in-new"
+                onPress={
+                  sourceRow.url
+                    ? () => {
+                        Linking.openURL(sourceRow.url as string).catch(() => {});
+                      }
+                    : undefined
+                }
+              />
+            </>
+          )}
         </Surface>
 
         {/* Danger Zone */}

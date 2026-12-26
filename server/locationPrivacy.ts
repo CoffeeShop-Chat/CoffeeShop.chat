@@ -8,6 +8,32 @@ export function snapCoord(coord: number, cell: number = GRID_CELL_DEG): number {
   return Math.round(coord / cell) * cell;
 }
 
+/** Great-circle distance in km. */
+export function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const rad = (degrees: number) => degrees * (Math.PI / 180);
+  const dLat = rad(lat2 - lat1);
+  const dLng = rad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// Clients get one of four broad ranges, never the number: with the number,
+// someone who fakes their position from several places could still work out a
+// person's neighbourhood.
+export type DistanceBand = "under10" | "under50" | "under100" | "over100";
+
+export function distanceBand(km: number | null | undefined): DistanceBand | null {
+  if (km == null) return null;
+  if (km <= 10) return "under10";
+  if (km <= 50) return "under50";
+  return km <= 100 ? "under100" : "over100";
+}
+
+/** The `distance` field for installed apps that do not know the bands. */
+export function bandDistance(band: DistanceBand | null): number | null {
+  return band === "under10" ? 10 : band === "under50" ? 50 : band === "under100" ? 100 : null;
+}
+
 // Most discovery candidates loaded per request (most recently active first).
 // Without a cap the query grew with the number of people online, on every poll.
 export const DISCOVERY_CANDIDATE_CAP = 500;
@@ -21,7 +47,7 @@ export interface BoundingBox {
   maxLng: number | null;
 }
 
-const EARTH_RADIUS_KM = 6371; // same as storage.calculateDistance
+const EARTH_RADIUS_KM = 6371;
 // Both ends of the distance are snapped (each by up to half a cell per axis),
 // so a true coordinate can sit up to one cell outside a box drawn around the
 // snapped circle. Two cells of margin keeps the pre-filter a strict superset.

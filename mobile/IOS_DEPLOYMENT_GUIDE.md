@@ -71,7 +71,7 @@ cp .env.example .env
 ### Step 1.3: Firebase iOS Setup (for Push Notifications)
 
 1. Go to Firebase Console → Project Settings → Add iOS App
-2. Bundle ID: `com.coffeeshopmobile` (or your custom bundle ID)
+2. Bundle ID: `chat.coffeeshop.app` (or your custom bundle ID)
 3. Download `GoogleService-Info.plist`
 4. Add to `mobile/ios/CoffeeShopMobile/`
 
@@ -91,7 +91,7 @@ open CoffeeShopMobile.xcworkspace  # Use .xcworkspace, NOT .xcodeproj
 1. Select `CoffeeShopMobile` target in Xcode
 2. Go to **Signing & Capabilities** tab
 3. Select your **Team** (Apple Developer account)
-4. Check the **Bundle Identifier**: the project is set to `com.coffeeshopmobile`. If you change it,
+4. Check the **Bundle Identifier**: the project is set to `chat.coffeeshop.app`. If you change it,
    the Firebase iOS app and `GoogleService-Info.plist` must be registered for the new ID.
 5. Enable **Automatically manage signing**
 
@@ -271,7 +271,7 @@ npx react-native run-ios
 - [ ] Accept all agreements in App Store Connect
 - [ ] Open Xcode, sign in with Apple ID (Preferences → Accounts)
 - [ ] Configure code signing (select your team)
-- [ ] Check the Bundle ID (the project is set to `com.coffeeshopmobile`)
+- [ ] Check the Bundle ID (the project is set to `chat.coffeeshop.app`)
 - [ ] Create App in App Store Connect with matching Bundle ID
 
 ### Firebase Setup (for Push Notifications)

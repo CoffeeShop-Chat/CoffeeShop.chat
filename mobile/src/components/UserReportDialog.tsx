@@ -115,6 +115,7 @@ export function UserReportDialog({
             </Text>
             {reasons.map(reason => (
               <Checkbox.Item
+                mode="android"
                 key={reason}
                 label={reason}
                 disabled={pending}
@@ -142,6 +143,7 @@ export function UserReportDialog({
               onChangeText={setDetails}
             />
             <Checkbox.Item
+              mode="android"
               label="Also block this person"
               status={blockUser ? 'checked' : 'unchecked'}
               disabled={pending}

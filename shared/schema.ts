@@ -5,6 +5,7 @@ import {
 } from './constants';
 import type { Country, City } from './constants';
 import { check, serial, pgTable, text, varchar, boolean, timestamp, uuid, real, integer, jsonb, index, unique, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -159,9 +160,14 @@ export const messages = pgTable("messages", {
   messageType: varchar("message_type", { length: 10 }).default("text").notNull(), // 'text' | 'audio'
   audioData: text("audio_data"), // Base64 encoded audio for voice messages
   audioDuration: integer("audio_duration"), // Duration in seconds for voice messages
+  // The message this one answers (same conversation; checked by the server on
+  // send). If that message is erased the reply stays and simply loses its quote.
+  replyToId: uuid("reply_to_id").references((): AnyPgColumn => messages.id, { onDelete: "set null" }),
   isRead: boolean("is_read").default(false),
   createdAt: timestamp("created_at").defaultNow(),
 }, (table) => [
+  // ON DELETE SET NULL looks up the replies to every deleted message.
+  index("messages_reply_to_idx").on(table.replyToId),
   index("messages_sender_receiver_idx").on(table.senderId, table.receiverId),
   index("messages_receiver_read_idx").on(table.receiverId, table.isRead),
   index("messages_created_at_idx").on(table.createdAt),
@@ -261,16 +267,25 @@ export const userRatings = pgTable("user_ratings", {
 }, (table) => ({
   // Explicit short, stable names — the auto-generated names exceed Postgres's
   // 63-char identifier limit and get truncated in the DB, so these are clearer
-  // and deterministic. NOTE: `drizzle-kit push` still re-emits these composite
-  // unique constraints on every run (a known drizzle-kit limitation diffing
-  // multi-column `unique().on(...)` — same for `bean_tx_idem_uq` and array
-  // defaults); the drop+add nets to the same state and is harmless.
+  // and deterministic.
+  //
+  // COLUMN ORDER MATTERS: list a multi-column unique rule's columns in the order
+  // the table declares them. drizzle-kit reads the rule back from the database
+  // in table-column order, so any other order looks like a change on every push
+  // and the rule is dropped and added again. Adding a unique rule to a table
+  // that has rows makes drizzle-kit ask "truncate the table?", which `--force`
+  // does not answer: without a terminal the whole push gives up and exits 0.
+  // This rule was declared (conversation_partner_id, rater_id, rated_user_id)
+  // until 2026-12-26, and the first saved rating silently switched production's
+  // schema step off. A database made before then keeps the rule in its old
+  // column order, which enforces the same thing. Pinned for every table by
+  // tests/unit/schemaGuard.test.ts.
   // There is deliberately NO unique (ip, rated user) constraint any more: in a
   // café everyone shares one IP, and it silently discarded every rating after
   // the first (dropped 2026-12-16). One rating per rater and rated user is the
   // rule (submitRating updates instead of inserting; the conversation-partner
   // constraint below backs it). `ipAddress` (hashed) stays as an abuse signal.
-  uniqueConversationRating: unique("user_ratings_convo_uq").on(table.conversationPartnerId, table.raterId, table.ratedUserId),
+  uniqueConversationRating: unique("user_ratings_convo_uq").on(table.raterId, table.ratedUserId, table.conversationPartnerId),
 }));
 
 // These moderation timestamps store UTC without an offset. Supply the same
@@ -1160,7 +1175,8 @@ export const beanTransactions = pgTable("bean_transactions", {
 }, (t) => [
   index("bean_tx_user_idx").on(t.userId),
   index("bean_tx_user_reason_created_idx").on(t.userId, t.reason, t.createdAt),
-  unique("bean_tx_idem_uq").on(t.refType, t.refId, t.reason, t.userId),
+  // In the table's column order (see the note on user_ratings_convo_uq).
+  unique("bean_tx_idem_uq").on(t.userId, t.reason, t.refType, t.refId),
 ]);
 
 // Apple App Attest registered device keys (Phase 2c). One row per attested key;
@@ -1513,6 +1529,14 @@ export type PostLike = typeof postLikes.$inferSelect;
 export type PostComment = typeof postComments.$inferSelect;
 export type InsertPostComment = z.infer<typeof insertPostCommentSchema>;
 export type Message = typeof messages.$inferSelect;
+/** What a reply shows of the message it answers. Built by the server from the stored original. */
+export type MessageReplyPreview = {
+  id: string;
+  senderId: string;
+  /** One line of the original, cut short; empty for a voice message. */
+  preview: string;
+  kind: 'text' | 'voice';
+};
 export type InsertMessage = z.infer<typeof insertMessageSchema>;
 export type AnonymousSession = typeof anonymousSessions.$inferSelect;
 export type InsertAnonymousSession = z.infer<typeof insertAnonymousSessionSchema>;
@@ -1674,7 +1698,11 @@ export type UserWithInterests = User & {
   locationVersion?: string;
   newAccountPostLimit?: number;
   interests: string[];
-  distance?: number;
+  /** For installed apps only; new code shows `distanceBand`. */
+  distance?: number | null;
+  distanceBand?: "under10" | "under50" | "under100" | "over100" | null;
+  /** People list only: near the viewer, or added because few people are. */
+  section?: "nearby" | "around";
   matchPercentage?: number;
   primaryBadge?: string | null;
   badgeCount?: number;
@@ -1767,7 +1795,8 @@ export type ServerInfo = {
   operator: { name: string | null; contact: string | null };
   join: PublicJoinPolicy;
   features: { pushProjectId: string | null; beanEarning: boolean; voiceNotes: boolean };
-  links: { terms: string; privacy: string; childSafety: string };
+  /** `source`: where this server's source code can be read (an https address), or null. */
+  links: { terms: string; privacy: string; childSafety: string; source: string | null };
 };
 
 export const ADMIN_ACTIONS = [

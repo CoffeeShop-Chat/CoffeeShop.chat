@@ -4,11 +4,11 @@ import {
   StyleSheet,
   FlatList,
   KeyboardAvoidingView,
-  Platform,
   Alert,
 } from 'react-native';
 import {Appbar, ActivityIndicator, Button, Text} from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
 import type {Message} from '../../types/schema';
@@ -19,7 +19,15 @@ import {useUser} from '@contexts/UserContext';
 import {MessageBubble} from '@components/MessageBubble';
 import {MessageInput} from '@components/MessageInput';
 import {TypingIndicator} from '@components/TypingIndicator';
-import {ClickableStarRating} from '@components/ClickableStarRating';
+import {RateUserDialog} from '@components/RateUserDialog';
+import {ChatPersonHeader} from '@components/ChatPersonHeader';
+import {ChatIntroCard} from '@components/ChatIntroCard';
+import {UserActionsMenu} from '@components/UserActionsMenu';
+import {AddFriend} from '@components/AddFriend';
+import {MatchPercentage} from '@components/MatchPercentage';
+import {personCardApi} from '@services/personCardApi';
+import {duelApi} from '@services/duelApi';
+import {ratingText} from '@utils/chatPerson';
 import {TriviaTicket} from '@components/TriviaTicket';
 import {isBot, isTriviaBot} from '@utils/botUtils';
 import {parseTriviaQuestion} from '@utils/triviaTicket';
@@ -29,6 +37,18 @@ import {
   trackChatSessionStart,
   trackChatMessage,
 } from '@services/analytics';
+import {TypingWatch, createTypingSender} from '@utils/typingSignal';
+import {SwipeToReply} from '@components/SwipeToReply';
+import {ReplyBar} from '@components/ReplyBar';
+import {
+  HIGHLIGHT_MS,
+  canReplyTo,
+  localReplyPreview,
+  quoteAccessibilityLabel,
+  quoteName,
+  quoteText,
+  replyBarLabel,
+} from '@utils/messageReply';
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -106,15 +126,83 @@ export function ChatScreen() {
   const [quietAfter, setQuietAfter] = useState(0);
   const [acting, setActing] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const {onMessage} = useWebSocket();
+  const [personOpen, setPersonOpen] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
+  const {onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
   useEffect(() => setQuietAfter(0), [userId]);
+
+  // Who this is: the facts of the Discover card, so nobody has to leave the
+  // chat to remember. A failed load leaves the name alone. A bot has no card,
+  // but its picture comes from the same answer: without it the header showed
+  // a letter tile where the chat list shows the bot's picture.
+  const card = useQuery({
+    queryKey: ['person-card', userId, user?.id],
+    queryFn: () => personCardApi.get(userId),
+    enabled: !!userId,
+    staleTime: 60 * 1000,
+    retry: false,
+  }).data ?? null;
+  const person = isBot(username) ? null : card;
+
+  const challengeToDuel = async () => {
+    try {
+      const {duel} = await duelApi.create({opponentId: userId, allowBot: false});
+      // Cross-tab navigation into the Duels stack, as Discover does it.
+      // @ts-ignore - navigation types
+      navigation.navigate('Duels', {screen: 'Duel', params: {duelId: duel.id}});
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to start a duel. Please try again.');
+    }
+  };
+
+  const ignorePerson = () => {
+    Alert.alert(
+      'Ignore User',
+      `Are you sure you want to ignore ${username}? You will no longer see each other.`,
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Ignore',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await apiClient.post(`/api/users/${userId}/ignore`);
+              for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
+                queryClient.invalidateQueries({queryKey: [key]});
+              }
+              navigation.goBack();
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to ignore user');
+            }
+          },
+        },
+      ],
+    );
+  };
   const flatListRef = useRef<FlatList>(null);
 
-  const [isOtherUserTyping, _setIsOtherUserTyping] = useState(false);
+  const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
+  const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
   const [, setIsTyping] = useState(false);
+
+  // Replying to one particular message: the message being answered, and the
+  // original that is ringed for a moment after a tap on its quote.
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setReplyingTo(null);
+    setHighlightedId(null);
+  }, [userId]);
+  useEffect(
+    () => () => {
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    },
+    [],
+  );
 
   // Audio player hook
   const {
@@ -159,16 +247,18 @@ export function ChatScreen() {
   const sendMessageMutation = useMutation<
     Message,
     Error,
-    string,
+    {content: string; replyTo: Message | null},
     {tempId: string}
   >({
-    mutationFn: async (content: string) => {
+    mutationFn: async ({content, replyTo}) => {
+      // Only the id travels; the server builds the quote from its own copy.
       return await apiClient.post<Message>('/api/messages', {
         receiverId: userId,
         content,
+        ...(replyTo ? {replyToId: replyTo.id} : {}),
       });
     },
-    onMutate: content => {
+    onMutate: ({content, replyTo}) => {
       // Optimistic echo: show the user's own message immediately, in order.
       // Waiting for the HTTP response (as this used to) let the bot's WebSocket
       // reply — pushed by the server before that response returns — render first.
@@ -185,6 +275,8 @@ export function ChatScreen() {
         audioDuration: null,
         isRead: false,
         createdAt: new Date().toISOString(),
+        replyToId: replyTo?.id ?? null,
+        replyTo: replyTo ? localReplyPreview(replyTo) : null,
       };
       queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
         old ? [...old, optimisticMessage] : [optimisticMessage],
@@ -197,7 +289,7 @@ export function ChatScreen() {
 
       return {tempId};
     },
-    onSuccess: (newMessage, _content, context) => {
+    onSuccess: (newMessage, _sent, context) => {
       // Reconcile: swap the temp echo for the server copy in place (never both).
       queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
         mergeMessage(old, newMessage, context?.tempId),
@@ -211,7 +303,7 @@ export function ChatScreen() {
       // Note: REST endpoint handles WebSocket delivery to online receivers
       // and push notifications for offline receivers - no need to call wsSendMessage
     },
-    onError: (error, _content, context) => {
+    onError: (error, _sent, context) => {
       void contact.refetch();
       Alert.alert('Message not sent', error.message.replace(/^\d+: /, ''));
       if (context?.tempId) {
@@ -268,6 +360,8 @@ export function ChatScreen() {
     onSuccess: () => {
       // Invalidate conversations query to update unread count
       queryClient.invalidateQueries({queryKey: ['conversations']});
+      // ...and the Chats tab's dot.
+      queryClient.invalidateQueries({queryKey: ['unread-count']});
     },
   });
 
@@ -309,13 +403,54 @@ export function ChatScreen() {
 
         // Mark as read if received
         if (message.senderId === userId) {
+          typingWatch.signal(false);
           markAsReadMutation.mutate();
         }
       }
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage]);
+  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage, typingWatch]);
+
+  // WebSocket: the person in this chat has just read my messages. Without this
+  // the ticks changed only after leaving the chat and coming back.
+  useEffect(() => {
+    return onMessagesRead(readerId => {
+      if (readerId !== userId || !user?.id) return;
+      queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
+        old?.map(message =>
+          message.senderId === user.id && !message.isRead
+            ? {...message, isRead: true}
+            : message,
+        ),
+      );
+    });
+  }, [userId, user?.id, queryClient, onMessagesRead]);
+
+  // "… is typing", outgoing: thinned to one signal when typing starts, one
+  // every few seconds while it goes on and one when it stops.
+  // Through a ref, so a new function identity from the context cannot recreate
+  // the sender (which would report a false "stopped" in mid-message).
+  const sendTypingRef = useRef(sendTyping);
+  sendTypingRef.current = sendTyping;
+  const typingSender = useMemo(
+    () => createTypingSender(active => sendTypingRef.current(userId, active)),
+    [userId],
+  );
+  // Leaving the chat in the middle of a message counts as stopping.
+  useEffect(() => () => typingSender.typing(false), [typingSender]);
+
+  // "… is typing", incoming: only for the person in this chat. It hides when
+  // they stop, when their message arrives, or by itself after a few seconds.
+  useEffect(() => {
+    const unsubscribe = onTyping((senderId, active) => {
+      if (senderId === userId) typingWatch.signal(active);
+    });
+    return () => {
+      unsubscribe();
+      typingWatch.clear();
+    };
+  }, [userId, onTyping, typingWatch]);
 
   // Mark messages as read when entering chat
   useEffect(() => {
@@ -368,7 +503,25 @@ export function ChatScreen() {
       message_length: content.length,
       recipient_id: userId,
     });
-    sendMessageMutation.mutate(content);
+    sendMessageMutation.mutate({content, replyTo: replyingTo});
+    setReplyingTo(null);
+  };
+
+  const replyAllowed = {botChat: isBot(username), paused: !!contact.data?.paused};
+
+  // A tap on a quote: bring the original into view and ring it for a moment.
+  // An original further back than the loaded history is simply not there.
+  const showOriginal = (messageId: string) => {
+    const index = messages.findIndex(m => m.id === messageId);
+    if (index < 0) return;
+    try {
+      flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
+    } catch {
+      // Not laid out yet; onScrollToIndexFailed tries again.
+    }
+    setHighlightedId(messageId);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedId(null), HIGHLIGHT_MS);
   };
 
   // Handle send audio message
@@ -386,9 +539,7 @@ export function ChatScreen() {
   // Handle typing status
   const handleTyping = (typing: boolean) => {
     setIsTyping(typing);
-
-    // TODO: Emit typing status via WebSocket when supported
-    // For now, typing indicators are only shown locally
+    typingSender.typing(typing);
   };
 
   // Handle audio play/pause for a specific message
@@ -447,20 +598,49 @@ export function ChatScreen() {
       );
     }
 
+    const onReply = canReplyTo(item, replyAllowed)
+      ? () => setReplyingTo(item)
+      : undefined;
+    const quoted = item.replyTo ?? null;
+
     return (
-      <MessageBubble
-        message={item}
-        isOwnMessage={isOwnMessage}
-        isPlaying={isThisPlaying}
-        currentPosition={isThisPlaying ? audioCurrentPosition : 0}
-        onPlayPause={() => handleAudioPlayPause(item)}
-      />
+      <SwipeToReply onReply={onReply}>
+        <MessageBubble
+          message={item}
+          isOwnMessage={isOwnMessage}
+          isPlaying={isThisPlaying}
+          currentPosition={isThisPlaying ? audioCurrentPosition : 0}
+          onPlayPause={() => handleAudioPlayPause(item)}
+          quote={
+            quoted
+              ? {
+                  name: quoteName(quoted, user?.id, username),
+                  text: quoteText(quoted),
+                  voice: quoted.kind === 'voice',
+                  label: quoteAccessibilityLabel(quoted, user?.id, username),
+                }
+              : null
+          }
+          onPressQuote={quoted ? () => showOriginal(quoted.id) : undefined}
+          highlighted={highlightedId === item.id}
+          onReply={onReply}
+        />
+      </SwipeToReply>
     );
   };
 
   // Render empty state
   const renderEmptyState = () => {
     if (isLoading) return null;
+
+    // A new conversation opens with the person's whole card.
+    if (person) {
+      return (
+        <View style={styles.introState}>
+          <ChatIntroCard person={person} />
+        </View>
+      );
+    }
 
     return (
       <View style={styles.emptyState}>
@@ -504,25 +684,17 @@ export function ChatScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={KEYBOARD_BEHAVIOR}
       keyboardVerticalOffset={0}>
       {/* Header */}
       <Appbar.Header
         style={[styles.header, {borderBottomColor: theme.colors.outline}]}>
         <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content
-          title={username}
-          subtitle={
-            !isBot(username) ? (
-              <ClickableStarRating
-                userId={userId}
-                conversationPartnerId={userId}
-                currentUserId={user?.id || ''}
-                showCount={true}
-                size="small"
-              />
-            ) : undefined
-          }
+        <ChatPersonHeader
+          username={username}
+          avatarUrl={card?.avatarUrl ?? null}
+          person={person}
+          onPress={() => setPersonOpen(true)}
         />
         {!isBot(username) && (
           <Appbar.Action icon="flag" accessibilityLabel="Report user" onPress={() => setReportOpen(true)} />
@@ -544,6 +716,42 @@ export function ChatScreen() {
           onSubmitted={blocked => {
             if (blocked) navigation.goBack();
           }}
+        />
+      )}
+      {/* The person's card, from a tap on the header */}
+      {person && (
+        <UserActionsMenu
+          inChat
+          visible={personOpen}
+          user={{...person, distance: person.distance ?? undefined} as any}
+          onDismiss={() => setPersonOpen(false)}
+          onMessage={() => undefined}
+          onChallenge={challengeToDuel}
+          onRate={() => setRateOpen(true)}
+          onReport={() => setReportOpen(true)}
+          onIgnore={ignorePerson}>
+          <View style={styles.personMore} testID="chat-person-more">
+            <Text variant="bodySmall" testID="chat-person-rating" style={{color: theme.colors.onSurfaceVariant}}>
+              {ratingText(person)}
+            </Text>
+            {typeof person.matchPercentage === 'number' && (
+              <MatchPercentage percentage={person.matchPercentage} size="small" />
+            )}
+            {!!person.bio && (
+              <Text variant="bodyMedium" style={{color: theme.colors.onSurface}}>
+                {person.bio}
+              </Text>
+            )}
+            <AddFriend userId={userId} />
+          </View>
+        </UserActionsMenu>
+      )}
+      {!isBot(username) && (
+        <RateUserDialog
+          visible={rateOpen}
+          userId={userId}
+          username={username}
+          onDismiss={() => setRateOpen(false)}
         />
       )}
       {/* Messages List */}
@@ -572,6 +780,24 @@ export function ChatScreen() {
               onLayout={() =>
                 flatListRef.current?.scrollToEnd({animated: false})
               }
+              onScrollToIndexFailed={info => {
+                // The row has not been measured yet: go near it, then to it.
+                flatListRef.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: false,
+                });
+                setTimeout(() => {
+                  try {
+                    flatListRef.current?.scrollToIndex({
+                      index: info.index,
+                      viewPosition: 0.5,
+                      animated: true,
+                    });
+                  } catch {
+                    // Still not there; the ring alone will have to do.
+                  }
+                }, 80);
+              }}
             />
 
             {/* Typing Indicator */}
@@ -602,11 +828,20 @@ export function ChatScreen() {
           </View>
         </View>
       )}
+      {replyingTo && !contact.data?.paused && (
+        <ReplyBar
+          label={replyBarLabel(replyingTo, user?.id, username)}
+          text={quoteText(localReplyPreview(replyingTo))}
+          voice={replyingTo.messageType === 'audio'}
+          onCancel={() => setReplyingTo(null)}
+        />
+      )}
       {/* Message Input */}
       <MessageInput
         onSend={handleSendMessage}
         onSendAudio={handleSendAudio}
         onTyping={handleTyping}
+        focusKey={replyingTo?.id ?? null}
         disabled={
           !!contact.data?.paused ||
           isLoading ||
@@ -646,6 +881,15 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     marginTop: 16,
+  },
+  introState: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingVertical: 24,
+  },
+  personMore: {
+    gap: 10,
+    marginBottom: 12,
   },
   emptyState: {
     flex: 1,

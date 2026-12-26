@@ -1,4 +1,5 @@
 import { CaseControls, canDecide, useCaseWork } from "./CaseControls";
+import { starsFromStored } from "@/lib/ratingDisplay";
 import { ReportGuidance } from "./ReportGuidance";
 import type { CaseWork } from "@shared/moderation";
 import { RiskTimeline } from "./RiskTimeline";
@@ -250,7 +251,7 @@ export default function PostReportsQueue({ reportId, onResolved, onWorkChanged }
                           {report.post.author.username}
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
-                          ⭐ {report.post.author.averageRating ? report.post.author.averageRating.toFixed(1) : '—'}
+                          ⭐ {report.post.author.averageRating ? starsFromStored(report.post.author.averageRating).toFixed(1) : '—'}
                         </span>
                       </div>
                       <p className="flex items-center gap-1.5 font-mono text-[11px] tracking-cap text-muted-foreground">

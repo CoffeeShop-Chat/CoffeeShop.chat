@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { starsFromStored } from "@/lib/ratingDisplay";
 import { Button } from '../ui/button';
 import { useToast } from '../ui/use-toast';
 import { Trash2, ChevronLeft, ChevronRight, FileText, Star, MapPin } from 'lucide-react';
@@ -137,7 +138,7 @@ export default function PostModeration() {
                       </span>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-cap text-foreground">
                         <Star className="h-3 w-3 text-primary" />
-                        {post.author.averageRating || 0}
+                        {starsFromStored(post.author.averageRating).toFixed(1)}
                       </span>
                       <span className="font-mono text-[10.5px] uppercase tracking-cap text-muted-foreground">
                         {getTimeSince(post.createdAt)}

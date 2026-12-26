@@ -6,12 +6,18 @@ import type { EnrichedDuel } from "@/lib/duelApi";
  * Replaces the terse "768 · — · your run is in" (walkthrough, 2026-12-17).
  */
 export function duelRowSummary(
-  d: Pick<EnrichedDuel, "isBotOpponent" | "opponentUsername" | "yourScore" | "opponentScore" | "uiStatus" | "meta">,
+  d: Pick<EnrichedDuel, "isBotOpponent" | "opponentUsername" | "yourScore" | "opponentScore" | "uiStatus" | "meta">
+    & Partial<Pick<EnrichedDuel, "youChallenged" | "opponentPlayed">>,
 ): string {
   const them = d.isBotOpponent ? "DuelBot" : d.opponentUsername ?? "your opponent";
   switch (d.uiStatus) {
     case "your-turn":
-      return d.meta === "they're waiting" ? `Your turn · ${them} has played` : "Your turn";
+      // Say who is waiting on whom. "has played" only when they have: it used to
+      // be shown to the person who had just sent the challenge.
+      if (d.opponentPlayed ?? d.meta === "they're waiting") return `Your turn · ${them} has played`;
+      if (d.youChallenged) return `Your turn · you challenged ${them}`;
+      if (d.youChallenged === false) return `Your turn · ${them} challenged you`;
+      return "Your turn";
     case "waiting":
       return `You scored ${d.yourScore} · waiting for ${them}`;
     case "expired":

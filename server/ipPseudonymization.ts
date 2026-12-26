@@ -1,6 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { IncomingMessage } from 'http';
-import * as ipaddr from 'ipaddr.js';
+// Default import on purpose. The built server is an ES module with packages left
+// external, and Node gives `import * as x` of a CommonJS package only `default`:
+// `ipaddr.parse` was then undefined in production (and only there), the TypeError
+// was caught below as "invalid address", and every hash came out undefined.
+// Pinned by tests/unit/ipHashProductionBuild.test.ts.
+import ipaddr from 'ipaddr.js';
 import crypto from 'crypto';
 
 // Pepper for keyed IP hashing. In production set IP_HASH_SECRET (kept out of the DB).
@@ -97,6 +102,15 @@ export function hashIpAddress(rawIp: string | undefined): string | undefined {
 }
 
 /**
+ * Whether an ordinary address can be hashed at all. False means the address
+ * parser is unreachable in this build (see the import note at the top), in
+ * which case every hash is undefined and nothing that relies on one works.
+ */
+export function ipHashingWorks(): boolean {
+  return hashIpAddress('203.0.113.1') !== undefined; // TEST-NET-3, a documentation address
+}
+
+/**
  * Middleware to extract, normalize, and hash client IP addresses for GDPR compliance
  * 
  * Attaches `req.hashedIp` for use in security logging.
@@ -131,4 +145,14 @@ export function ipPseudonymizationMiddleware(
 export function hashWebSocketIp(req: IncomingMessage): string | undefined {
   const clientIp = req.socket?.remoteAddress;
   return hashIpAddress(clientIp);
+}
+
+// Said once at startup, because the failure is otherwise silent: requests keep
+// working and only the hash is missing.
+if (!ipHashingWorks()) {
+  console.error(
+    '[SECURITY] Network addresses cannot be hashed in this build. Sign-ups store no ' +
+    'network hash, network bans match nobody and audit rows carry no network field. ' +
+    'Check the ipaddr.js import in server/ipPseudonymization.ts.'
+  );
 }

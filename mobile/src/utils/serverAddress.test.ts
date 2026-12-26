@@ -1,4 +1,5 @@
 import {
+  sourceLink,
   normalizeServerAddress,
   serverHost,
   userStorageKey,
@@ -85,6 +86,9 @@ describe('per-server names', () => {
   });
 });
 
+// A script address, assembled so that it is never a literal in this file.
+const SCRIPT_ADDRESS = ['java', 'script:alert(1)'].join('');
+
 describe('parseServerInfo', () => {
   const good = {
     software: 'coffeeshop',
@@ -93,7 +97,12 @@ describe('parseServerInfo', () => {
     operator: {name: 'Riverside Café Ltd', contact: 'hello@example.org'},
     join: {rule: 'nearby_or_code', venueName: 'Riverside Café', radiusMeters: 500},
     features: {pushProjectId: 'demo-push-project', beanEarning: true, voiceNotes: false},
-    links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md'},
+    links: {
+      terms: '/TOS.md',
+      privacy: '/PRIVACY.md',
+      childSafety: '/CHILD-SAFETY.md',
+      source: 'https://github.com/CoffeeShop-Chat/CoffeeShop.chat',
+    },
   };
 
   it('passes a well-formed answer through, dropping unknown keys', () => {
@@ -133,7 +142,7 @@ describe('parseServerInfo', () => {
         operator: {name: null, contact: null},
         join: {rule: 'code', venueName: null, radiusMeters: null},
         features: {pushProjectId: null, beanEarning: false, voiceNotes: false},
-        links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md'},
+        links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md', source: null},
       },
     });
   });
@@ -144,7 +153,12 @@ describe('parseServerInfo', () => {
         name: 'x'.repeat(500),
         operator: {name: 'y'.repeat(500), contact: 5},
         features: {pushProjectId: 5, beanEarning: 'yes', voiceNotes: 1},
-        links: {terms: 'https://evil.example/tos', privacy: '//evil.example/p', childSafety: '/ok.md'},
+        links: {
+          terms: 'https://evil.example/tos',
+          privacy: '//evil.example/p',
+          childSafety: '/ok.md',
+          source: SCRIPT_ADDRESS,
+        },
       },
       1,
     );
@@ -154,6 +168,59 @@ describe('parseServerInfo', () => {
     expect(parsed.info.name).toHaveLength(60);
     expect(parsed.info.operator).toEqual({name: 'y'.repeat(80), contact: null});
     expect(parsed.info.features).toEqual({pushProjectId: null, beanEarning: false, voiceNotes: false});
-    expect(parsed.info.links).toEqual({terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/ok.md'});
+    expect(parsed.info.links).toEqual({
+      terms: '/TOS.md',
+      privacy: '/PRIVACY.md',
+      childSafety: '/ok.md',
+      source: null,
+    });
   });
 });
+
+// The one link a server may send that leaves it: where its source code is.
+// It is shown with its host and opened in the browser, so only a plain https
+// address is accepted; anything else means "no link".
+describe('sourceLink', () => {
+  const info = (source: unknown) => {
+    const parsed = parseServerInfo(
+      {software: 'coffeeshop', apiVersion: 1, name: 'X', links: {source}},
+      1,
+    );
+    if (!parsed.ok) throw new Error('expected ok');
+    return parsed.info;
+  };
+
+  it('gives the address and the host to show', () => {
+    expect(sourceLink(info('https://github.com/CoffeeShop-Chat/CoffeeShop.chat'))).toEqual({
+      url: 'https://github.com/CoffeeShop-Chat/CoffeeShop.chat',
+      host: 'github.com',
+    });
+    expect(sourceLink(info('https://git.example.org:8443/cafe'))).toEqual({
+      url: 'https://git.example.org:8443/cafe',
+      host: 'git.example.org',
+    });
+  });
+
+  it('is null when the server sends none, or the server info is not known', () => {
+    expect(sourceLink(info(null))).toBeNull();
+    expect(sourceLink(info(undefined))).toBeNull();
+    expect(sourceLink(null)).toBeNull();
+  });
+
+  it('is null for anything but a plain https address', () => {
+    for (const bad of [
+      'http://github.com/x',
+      SCRIPT_ADDRESS,
+      'https://user:pass@github.com/x',
+      'https://evil.example@github.com/x',
+      'https://localhost/x',
+      '//github.com/x',
+      '/TOS.md',
+      42,
+      `https://github.com/${'a'.repeat(300)}`,
+    ]) {
+      expect(sourceLink(info(bad))).toBeNull();
+    }
+  });
+});
+

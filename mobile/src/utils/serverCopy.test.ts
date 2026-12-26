@@ -10,6 +10,8 @@ import {
   pushAllowed,
   attestationAllowed,
   serverFeatureLines,
+  OPEN_SOURCE_LINE,
+  sourceCodeRow,
 } from './serverCopy';
 
 const info = (features: {pushProjectId?: string | null; beanEarning?: boolean} = {}) => ({
@@ -19,7 +21,7 @@ const info = (features: {pushProjectId?: string | null; beanEarning?: boolean} =
   operator: {name: null, contact: null},
   join: {rule: 'open' as const, venueName: null, radiusMeters: null},
   features: {pushProjectId: null, beanEarning: false, voiceNotes: false, ...features},
-  links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md'},
+  links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md', source: null},
 });
 
 // Wording follows the design canvas "Choose a server — mobile screens" (artboards 2–4).
@@ -107,3 +109,34 @@ describe('serverFeatureLines', () => {
     expect(serverFeatureLines(true, null, 'app-project').every(l => l.works)).toBe(true);
   });
 });
+
+// Settings shows where the server's source code is. The row is never hidden
+// for a server that gives no link: that is the case a visitor should see.
+describe('sourceCodeRow', () => {
+  const withSource = (source: string | null) =>
+    ({links: {terms: '/TOS.md', privacy: '/PRIVACY.md', childSafety: '/CHILD-SAFETY.md', source}}) as any;
+
+  it('names the licence and the host, and gives the address to open', () => {
+    expect(sourceCodeRow(withSource('https://github.com/CoffeeShop-Chat/CoffeeShop.chat'))).toEqual({
+      subtitle: 'AGPL-3.0 · github.com',
+      url: 'https://github.com/CoffeeShop-Chat/CoffeeShop.chat',
+    });
+  });
+
+  it('says so when the server gives no link, with nothing to open', () => {
+    expect(sourceCodeRow(withSource(null))).toEqual({subtitle: 'Not provided by this server', url: null});
+    expect(sourceCodeRow(withSource('http://insecure.example/x'))).toEqual({
+      subtitle: 'Not provided by this server',
+      url: null,
+    });
+  });
+
+  it('is nothing at all while the server has not been asked or could not be reached', () => {
+    expect(sourceCodeRow(null)).toBeNull();
+  });
+
+  it('keeps the welcome line to a plain statement', () => {
+    expect(OPEN_SOURCE_LINE).toBe('open source · AGPL-3.0');
+  });
+});
+

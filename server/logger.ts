@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import winston from 'winston';
 import path from 'path';
 
@@ -103,6 +104,11 @@ export function sanitizeSecurityMetadata(metadata: Record<string, any>): Record<
   // prefix for correlation only.
   if (typeof sanitized.sessionId === 'string' && sanitized.sessionId.length > 8) {
     sanitized.sessionId = sanitized.sessionId.slice(0, 8) + '…';
+  }
+  // Callers pass a hash. POST /api/ratings passed the address itself until
+  // 2026-12-26, so a readable address is dropped here whatever the caller does.
+  if (typeof sanitized.ipAddress === 'string' && isIP(sanitized.ipAddress.trim().split('%')[0])) {
+    sanitized.ipAddress = '[address removed: not hashed]';
   }
   return sanitized;
 }

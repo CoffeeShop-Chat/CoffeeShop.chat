@@ -1,5 +1,5 @@
 import React, {useState, useEffect} from 'react';
-import {View, StyleSheet, KeyboardAvoidingView, Platform, Alert} from 'react-native';
+import {View, StyleSheet, KeyboardAvoidingView, Alert} from 'react-native';
 import {
   Appbar,
   TextInput,
@@ -15,6 +15,7 @@ import type {Post, UserWithInterests} from '@shared/schema';
 import {useUser} from '@contexts/UserContext';
 import {trackScreenView, trackFeedPostCreated} from '@services/analytics';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 
 export function CreatePostScreen() {
   const theme = useAppTheme();
@@ -97,7 +98,7 @@ export function CreatePostScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.container, {backgroundColor: theme.colors.background}]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior={KEYBOARD_BEHAVIOR}>
       {/* Header */}
       <Appbar.Header>
         <Appbar.BackAction onPress={() => navigation.goBack()} />

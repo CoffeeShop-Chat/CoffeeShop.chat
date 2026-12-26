@@ -169,8 +169,9 @@ Firebase credentials not configured. Push notifications will not work.
 | Log message | Meaning | Action |
 |---|---|---|
 | `Sent notification to user <id>: N success, 0 failure` | Healthy delivery | None |
-| `Sent notification to user <id>: 0 success, N failure` | All tokens failed | Check token validity |
-| `Failed to send to token <token>: <error>` | Individual token failed | Token is auto-deactivated |
+| `Sent notification to user <id>: 0 success, N failure` | Every send was refused | Read the `Push refused` line that follows |
+| `Push refused for user <id>: device no longer registered (<code>)` | Firebase says that device's push address is gone (app removed, address replaced) | None: the device is switched off and comes back when the app next registers |
+| `Push refused for user <id>, device kept: <code>: <message>` | The refusal is not about the device: the server's Firebase permission (`messaging/mismatched-credential`, "Permission 'cloudmessaging.messages.create' denied" → give the service account the **Firebase Cloud Messaging API Admin** role), Apple's push key (`messaging/third-party-auth-error`), an outage, or a bad payload | Fix the cause; **no push reaches anyone until it is fixed**. Devices stay registered |
 | `Deactivated N invalid device tokens` | Cleanup ran | Normal — unless N is unexpectedly large |
 | `No active device tokens found for user <id>` | User has no registered devices | User may have uninstalled / not granted permission |
 

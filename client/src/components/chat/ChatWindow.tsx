@@ -21,12 +21,14 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
+import { markOwnMessagesRead } from '@/lib/readReceipts';
 import { useUser } from '@/contexts/UserContext';
 import { useWebSocket } from '@/contexts/WebSocketContext';
 import { botAvatar } from '@/lib/avatar';
 import { UserReportDialog } from '@/components/user-report-dialog';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
 import { trackChatSessionStart, trackChatMessage } from '@/lib/analytics';
+import { useHoldAnalyticsQuestion } from '@/lib/analyticsConsent';
 import { isBot } from '@/lib/botUtils';
 import { readChatHistory } from '@/lib/chatHistory';
 import { chatSendRoute } from '@/lib/chatSendRoute';
@@ -37,6 +39,12 @@ import { VoiceNoteMarker } from '@/components/chat/voiceNote/VoiceNoteMarker';
 import { VoiceNoteComposerButton } from '@/components/chat/voiceNote/VoiceNoteComposerButton';
 import { isVoiceNotesEnabled } from '@/lib/voiceNote/voiceFeature';
 import { VOICE_NOTE_MESSAGE_TYPE } from '@shared/voiceNote';
+import { Reply } from 'lucide-react';
+import { MessageQuote } from '@/components/chat/MessageQuote';
+import { ReplyBar } from '@/components/chat/ReplyBar';
+import {
+  HIGHLIGHT_MS, canReplyTo, localReplyPreview, quoteLabel, quoteName, quoteText, replyBarLabel, replyOf,
+} from '@/lib/messageReply';
 import type { Message as StoredMessage, User, UserWithInterests } from '@shared/schema';
 
 type Message = StoredMessage & { safetyPrompt?: 'language' | 'threat' | 'boundary' };
@@ -84,9 +92,23 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [notice, setNotice] = useState('');
   const [quietAfter, setQuietAfter] = useState(0);
   const [acting, setActing] = useState(false);
-  const { sendMessage, onMessage, onMessageSent, onSignal, isConnected, connectionStatus } = useWebSocket();
+  const { sendMessage, onMessage, onMessageSent, onMessagesRead, onSignal, isConnected, connectionStatus } = useWebSocket();
   const queryClient = useQueryClient();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  // Replying to one particular message: the message being answered, and the
+  // original that is ringed for a moment after a click on its quote.
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  useHoldAnalyticsQuestion();
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setReplyingTo(null);
+    setHighlightedId(null);
+  }, [userId]);
+  useEffect(() => () => {
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+  }, []);
 
   // Fetch conversation messages
   const { data: conversationMessages = [] } = useQuery({
@@ -243,6 +265,19 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     return cleanup;
   }, [onMessageSent, user, queryClient]);
 
+  // The person in this chat has just read my messages: show "read" at once.
+  // Messages live in two places here (the loaded history and the ones sent
+  // since), so both are updated.
+  useEffect(() => {
+    if (!onMessagesRead || !user) return;
+    return onMessagesRead((readerId) => {
+      if (readerId !== userId) return;
+      queryClient.setQueryData<Message[]>(['/api/messages', userId], (old) =>
+        old ? markOwnMessagesRead(old, user.id) : old);
+      setNewMessages((prev) => markOwnMessagesRead(prev, user.id));
+    });
+  }, [onMessagesRead, user, userId, queryClient]);
+
   // Reset new messages when switching conversations and reload messages
   useEffect(() => {
     setNewMessages([]);
@@ -259,7 +294,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
   // Core send: optimistic add + WebSocket send. Shared by the composer and the
   // TriviaBot ticket (tapping an answer key sends its number as a message).
-  const sendContent = (content: string) => {
+  const sendContent = (content: string, replyTo: Message | null = null) => {
     if (!content || !canSend) return;
     setNotice('');
     const tempId = `temp-${Date.now()}`;
@@ -272,9 +307,12 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
       messageType: 'text',
       audioData: null,
       audioDuration: null,
+      replyToId: replyTo?.id ?? null,
       isRead: false,
       createdAt: new Date(),
-      sender: user!
+      sender: user!,
+      // Shown until the server's copy, with the quote it built, replaces this one.
+      ...(replyTo ? { replyTo: localReplyPreview(replyTo) } : {}),
     };
 
     setNewMessages(prev => [...prev, optimisticMessage]);
@@ -285,11 +323,11 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     });
 
     if (sendRoute === 'socket') {
-      sendMessage(userId, content, tempId);
+      sendMessage(userId, content, tempId, replyTo?.id);
       return;
     }
     // Socket down, chat with a person: send through the API instead.
-    apiRequest('POST', '/api/messages', { receiverId: userId, content })
+    apiRequest('POST', '/api/messages', { receiverId: userId, content, ...(replyTo ? { replyToId: replyTo.id } : {}) })
       .then(res => res.json() as Promise<Message>)
       .then(saved => {
         setNewMessages(prev => prev.map(m => (m.id === tempId ? { ...saved, sender: user! } : m)));
@@ -306,7 +344,24 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     const content = messageInput.trim();
     if (!content || !canSend) return;
     setMessageInput('');
-    sendContent(content);
+    sendContent(content, replyingTo);
+    setReplyingTo(null);
+  };
+
+  const startReply = (message: Message) => {
+    setReplyingTo(message);
+    inputRef.current?.focus();
+  };
+
+  // A click on a quote: bring the original into view and ring it for a moment.
+  // An original further back than the loaded history is simply not there.
+  const showOriginal = (messageId: string) => {
+    const row = document.getElementById(`chat-message-${messageId}`);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedId(messageId);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedId(null), HIGHLIGHT_MS);
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
@@ -587,13 +642,29 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
             const trivia = !isSent && otherUser?.username === "TriviaBot" ? parseTriviaQuestion(message.content) : null;
             const prevMsg = idx > 0 ? messages[idx - 1] : null;
             const showDay = message.createdAt != null && (!prevMsg?.createdAt || !sameDay(prevMsg.createdAt, message.createdAt));
+            const quoted = replyOf(message);
+            const replyable = !trivia && canReplyTo(message, { botChat: otherIsBot, paused: !!contact.data?.paused });
+            const ring = highlightedId === message.id ? ' ring-2 ring-primary ring-offset-2 ring-offset-background' : '';
+            const replyButton = replyable && (
+              <button
+                type="button"
+                onClick={() => startReply(message)}
+                aria-label="Reply"
+                data-testid="button-reply"
+                className={`mb-5 grid h-8 w-8 flex-none place-items-center self-center rounded-full border border-border bg-card text-crema-text opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100`}
+              >
+                <Reply className="h-4 w-4" aria-hidden="true" />
+              </button>
+            );
 
             return (
               <Fragment key={message.id}>
               {showDay && <DayDivider label={dayLabel(message.createdAt!)} />}
               <div
-                className={`flex items-end gap-2 ${isSent ? 'justify-end' : 'items-end'}`}
+                id={`chat-message-${message.id}`}
+                className={`group flex items-end gap-2 ${isSent ? 'justify-end' : 'items-end'}`}
               >
+                {isSent && replyButton}
                 {!isSent && (
                   <StampAvatar
                     seed={sender.username}
@@ -623,8 +694,18 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
                       isSent
                         ? 'rounded-tr-sm bg-primary text-primary-foreground'
                         : 'rounded-tl-sm border border-border bg-card text-card-foreground'
-                    }`}
+                    }${ring}`}
                   >
+                    {quoted && (
+                      <MessageQuote
+                        name={quoteName(quoted, user.id, otherUser?.username ?? '')}
+                        text={quoteText(quoted)}
+                        voice={quoted.kind === 'voice'}
+                        sent={isSent}
+                        label={quoteLabel(quoted, user.id, otherUser?.username ?? '')}
+                        onClick={() => showOriginal(quoted.id)}
+                      />
+                    )}
                     <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">
                       {message.content || '[Message failed to load]'}
                     </p>
@@ -640,6 +721,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
                     {formatTime(message.createdAt!)}
                   </p>
                 </div>
+                {!isSent && replyButton}
               </div>
               </Fragment>
             );
@@ -671,15 +753,27 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           </div>
         </div>
       )}
+      {replyingTo && !contact.data?.paused && (
+        <ReplyBar
+          label={replyBarLabel(replyingTo, user.id, otherUser?.username ?? '')}
+          text={quoteText(localReplyPreview(replyingTo))}
+          voice={replyingTo.messageType === 'audio'}
+          onCancel={() => setReplyingTo(null)}
+        />
+      )}
       {/* Message Input */}
       <div className="border-t border-border bg-background p-4">
         <div className="flex items-center gap-2">
           <div className="flex-1">
             <Input
+              ref={inputRef}
               disabled={!!contact.data?.paused}
               value={messageInput}
               onChange={(e) => setMessageInput(e.target.value)}
               onKeyPress={handleKeyPress}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && replyingTo) setReplyingTo(null);
+              }}
               placeholder="Type a message…"
               className="rounded-full border-border bg-card"
             />

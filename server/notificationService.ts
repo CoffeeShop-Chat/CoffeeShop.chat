@@ -143,19 +143,28 @@ export async function sendNotificationToUser(
       `Sent notification to user ${userId}: ${response.successCount} success, ${response.failureCount} failure`
     );
 
-    // Handle failed tokens (expired or invalid)
+    // A refused send switches a device off only when the refusal is about that
+    // device. Any other refusal (the server's own Firebase permission, Apple's
+    // key, an outage, a bad payload) says nothing about the device: switching
+    // it off there let one fault in the server's setup empty the whole list
+    // (production, 2026-12-24). The token itself is never logged.
     if (response.failureCount > 0) {
-      const failedTokens: string[] = [];
+      const deadTokens: string[] = [];
       response.responses.forEach((resp, idx) => {
-        if (!resp.success) {
-          failedTokens.push(fcmTokens[idx]);
-          logger.warn(`Failed to send to token ${fcmTokens[idx]}:`, resp.error);
+        if (resp.success) return;
+        const code = resp.error?.code;
+        if (isDeadTokenError(code)) {
+          deadTokens.push(fcmTokens[idx]);
+          logger.warn(`Push refused for user ${userId}: device no longer registered (${code})`);
+        } else {
+          logger.error(
+            `Push refused for user ${userId}, device kept: ${code ?? 'no error code'}: ${resp.error?.message ?? ''}`
+          );
         }
       });
 
-      // Deactivate failed tokens
-      if (failedTokens.length > 0) {
-        await deactivateTokens(failedTokens);
+      if (deadTokens.length > 0) {
+        await deactivateTokens(deadTokens);
       }
     }
 
@@ -283,6 +292,19 @@ export async function sendRatingNotification(
       priority: 'normal',
     }
   );
+}
+
+/**
+ * The two Firebase answers that mean "this device's push address is gone or
+ * was never valid". Every other code is about something else.
+ */
+const DEAD_TOKEN_ERRORS = new Set([
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+]);
+
+export function isDeadTokenError(code: string | undefined): boolean {
+  return code !== undefined && DEAD_TOKEN_ERRORS.has(code);
 }
 
 /**

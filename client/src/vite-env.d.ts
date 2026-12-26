@@ -14,6 +14,8 @@ interface Window {
   gtag: GtagCommands;
   dataLayer: any[];
   GA4_MEASUREMENT_ID?: string;
+  /** Set by index.html only where Google Analytics may run at all. */
+  startAnalytics?: () => void;
 }
 
 // Vite Environment Variables

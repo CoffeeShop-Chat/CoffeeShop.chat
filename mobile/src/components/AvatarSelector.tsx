@@ -3,6 +3,7 @@ import {View, StyleSheet} from 'react-native';
 import {Text, Avatar} from 'react-native-paper';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {generateAvatarFromUser} from '@shared/avatarUtils';
+import {resolveAvatarUrl} from '@/utils/avatarUrl';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 
 interface AvatarSelectorProps {
@@ -44,7 +45,7 @@ export function AvatarSelector({
           <Avatar.Image
             size={150}
             style={styles.avatarImage}
-            source={{uri: autoAvatarUrl}}
+            source={{uri: resolveAvatarUrl(autoAvatarUrl) ?? undefined}}
           />
         </View>
       </View>

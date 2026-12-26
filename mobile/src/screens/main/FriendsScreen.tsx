@@ -1,19 +1,14 @@
 import React, {useState} from 'react';
 import {View, StyleSheet, FlatList, RefreshControl} from 'react-native';
-import {
-  Appbar,
-  Text,
-  Card,
-  Avatar,
-  Chip,
-  Button,
-  ActivityIndicator,
-} from 'react-native-paper';
+import {Appbar, Text, Card, Chip, Button, ActivityIndicator} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigation} from '@react-navigation/native';
 import {friendsApi, type FriendUser} from '@services/friendsApi';
 import {BadgeChip} from '@components/BadgeChip';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {chatInChatsTab} from '@navigation/chatRoute';
+import AvatarTile from '@components/AvatarTile';
+import {starsFromStored} from '@utils/ratingDisplay';
 
 const FRIENDS_CAP = 500;
 
@@ -27,13 +22,14 @@ function RatingSummary({user}: {user: FriendUser}) {
       </Text>
     );
   }
-  const rounded = Math.round(user.averageRating);
+  const average = starsFromStored(user.averageRating);
+  const rounded = Math.round(average);
   const stars =
     '★'.repeat(Math.max(0, Math.min(5, rounded))) +
     '☆'.repeat(Math.max(0, 5 - Math.min(5, rounded)));
   return (
     <Text variant="bodySmall" style={{color: theme.colors.warn}}>
-      {stars} {user.averageRating.toFixed(1)} ({user.ratingCount})
+      {stars} {average.toFixed(1)} ({user.ratingCount})
     </Text>
   );
 }
@@ -60,7 +56,7 @@ function FriendRowBase({
       <Card.Content style={styles.content}>
         <View style={styles.header}>
           <View style={[styles.avatarFrame, {borderColor: theme.colors.outline}]}>
-            <Avatar.Image size={56} style={styles.avatarImage} source={{uri: user.avatarUrl || ''}} />
+            <AvatarTile name={user.username} avatarUrl={user.avatarUrl} size={56} radius={16} isBot={false} />
           </View>
           <View style={styles.userInfo}>
             <View style={styles.nameRow}>
@@ -150,10 +146,7 @@ export function FriendsScreen() {
   const handleMessage = (user: FriendUser) => {
     // Cross-tab navigation into the Chats stack, mirroring ActiveUsersScreen.
     // @ts-ignore - navigation types
-    navigation.navigate('Chats', {
-      screen: 'Chat',
-      params: {userId: user.id, username: user.username},
-    });
+    navigation.navigate('Chats', chatInChatsTab(user.id, user.username));
   };
 
   const renderFriend = ({item}: {item: FriendUser}) => (
@@ -357,9 +350,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  avatarImage: {
-    borderRadius: 16,
   },
   userInfo: {
     flex: 1,

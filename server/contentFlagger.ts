@@ -20,6 +20,8 @@ import {
 
 export const FLAG_CATEGORIES = [
   "csae", "direct_threat", "sexual_solicitation", "contact_or_offplatform", "link", "scam", "harassment_slur",
+  // Found by server/repeatMessages.ts, never by scanText.
+  "repeated_message",
 ] as const;
 export type FlagCategory = typeof FLAG_CATEGORIES[number];
 

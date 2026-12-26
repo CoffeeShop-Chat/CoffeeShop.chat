@@ -145,7 +145,8 @@ import { type SQL, eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt,
 import { randomUUID, randomBytes, timingSafeEqual, createHash, createHmac } from "crypto";
 import { hashQuestion } from './triviaDeduplication';
 import { hasProAccess } from './entitlements';
-import { snapCoord, discoveryBoundingBox, DISCOVERY_CANDIDATE_CAP } from './locationPrivacy';
+import { snapCoord, distanceKm, discoveryBoundingBox, DISCOVERY_CANDIDATE_CAP } from './locationPrivacy';
+import { isNewcomer } from './discoveryOrder';
 import { RecentDiscovery, windowCandidates, WINDOW_SIZE, type CandidateRow, type RecentRow } from "./recentDiscovery";
 import { shouldRefreshLastActive } from './lastActive';
 import { applyBeanDelta, PRO_PLAN_COST_CB, PRO_PLAN_DAYS } from "./beanLedger";
@@ -186,7 +187,11 @@ export interface DiscoveryCandidate {
   id: string;
   isRegistered: boolean;
   interests: string[];
-  distance: number;
+  isNewcomer: boolean;
+  /** Kilometres between two GPS positions, or null when there is nothing to measure
+   *  (the viewer or the other person has no GPS position). Server-side only: send
+   *  clients the band (`locationPrivacy.distanceBand`), never this number. */
+  distance: number | null;
 }
 
 export interface IStorage {
@@ -238,7 +243,8 @@ export interface IStorage {
   getConversation(userId1: string, userId2: string): Promise<Message[]>;
   getConversations(userId: string): Promise<Conversation[]>;
   hasConversation(userId1: string, userId2: string): Promise<boolean>;
-  markMessagesAsRead(senderId: string, receiverId: string): Promise<void>;
+  /** Marks them read and says how many were newly read. */
+  markMessagesAsRead(senderId: string, receiverId: string): Promise<number>;
   getUnreadMessageCount(userId: string): Promise<number>;
   
   // Ignore methods
@@ -272,7 +278,7 @@ export interface IStorage {
   getActiveRestriction(userId: string): Promise<ModerationAction | undefined>;
   getModerationHistory(userId: string): Promise<ModerationAction[]>;
   hasEverMessaged(senderId: string, receiverId: string): Promise<boolean>;
-  countNewContactsSince(userId: string, since: Date): Promise<number>;
+  recentTextsTo(senderId: string, receiverId: string, since: Date): Promise<string[]>;
   getActiveIpBan(ipHash: string): Promise<IpBan | undefined>;
   createIpBan(ban: { ipHash: string; reason: string; createdBy: string | null; expiresAt: Date }): Promise<IpBan>;
   deleteIpBan(id: string): Promise<boolean>;
@@ -479,11 +485,12 @@ export class DatabaseStorage implements IStorage {
     const cutoff = new Date(Date.now() - 3600000).toISOString();
     const result = await db.execute<RecentRow>(sql`
       SELECT u.*, ARRAY_TO_JSON(ARRAY(
-        SELECT i.interest FROM ${userInterests} i WHERE i.user_id = u.id
+        SELECT DISTINCT i.interest FROM ${userInterests} i WHERE i.user_id = u.id
       )) AS interests
       FROM (
         SELECT id, latitude, longitude, country, city, is_registered, last_active,
-               EXTRACT(EPOCH FROM last_active)::float8 * 1000 AS active_ms
+               EXTRACT(EPOCH FROM last_active)::float8 * 1000 AS active_ms,
+               EXTRACT(EPOCH FROM created_at)::float8 * 1000 AS created_ms
         FROM ${users}
         WHERE ghost_mode = false AND last_active > ${cutoff}::timestamp
         ORDER BY last_active DESC, id LIMIT ${WINDOW_SIZE}
@@ -664,14 +671,14 @@ export class DatabaseStorage implements IStorage {
     const rows = recent ?? await this.queryCandidates(viewer, radiusKm);
     const candidates: DiscoveryCandidate[] = [];
     for (const row of rows) {
-      let distance = 0;
+      let distance: number | null = null;
       if (row.gps && lat != null && lng != null && row.latitude != null && row.longitude != null) {
         const km = this.calculateDistance(snapCoord(lat), snapCoord(lng),
           snapCoord(row.latitude), snapCoord(row.longitude));
         if (km <= radiusKm) distance = km;
         else if (!row.local) continue;
       }
-      candidates.push({ id: row.id, isRegistered: !!row.is_registered, interests: row.interests, distance });
+      candidates.push({ id: row.id, isRegistered: !!row.is_registered, interests: row.interests, isNewcomer: isNewcomer(row.created_ms), distance });
     }
     return candidates;
   }
@@ -682,7 +689,7 @@ export class DatabaseStorage implements IStorage {
     const sources: SQL[] = [];
     const add = (condition: SQL, gps: boolean, capped = true) => {
       sources.push(sql`(
-        SELECT id, latitude, longitude, is_registered, ${gps}::boolean AS gps
+        SELECT id, latitude, longitude, is_registered, created_at, ${gps}::boolean AS gps
         FROM ${users}
         WHERE ghost_mode = false AND last_active > ${cutoff}::timestamp AND (${condition})
         ORDER BY last_active DESC, id
@@ -710,11 +717,12 @@ export class DatabaseStorage implements IStorage {
       WITH candidates AS (${sql.join(sources, sql` UNION ALL `)}),
       unique_users AS (
         SELECT id, latitude, longitude, is_registered,
+               EXTRACT(EPOCH FROM created_at)::float8 * 1000 AS created_ms,
                bool_or(gps) AS gps, bool_or(NOT gps) AS local
-        FROM candidates GROUP BY id, latitude, longitude, is_registered
+        FROM candidates GROUP BY id, latitude, longitude, is_registered, created_at
       )
       SELECT c.*, ARRAY_TO_JSON(ARRAY(
-        SELECT i.interest FROM ${userInterests} i WHERE i.user_id = c.id
+        SELECT DISTINCT i.interest FROM ${userInterests} i WHERE i.user_id = c.id
       )) AS interests
       FROM unique_users c
     `);
@@ -1111,6 +1119,7 @@ export class DatabaseStorage implements IStorage {
       id: messages.id, senderId: messages.senderId, receiverId: messages.receiverId,
       content: messages.content, messageType: messages.messageType,
       audioData: sql<null>`NULL`, audioDuration: messages.audioDuration,
+      replyToId: messages.replyToId,
       isRead: messages.isRead, createdAt: this.inboxTime,
     },
     unreadCount: sql<number>`latest.unread_count`,
@@ -1143,8 +1152,8 @@ export class DatabaseStorage implements IStorage {
     return this.inbox.execute({ viewer: userId });
   }
 
-  async markMessagesAsRead(senderId: string, receiverId: string): Promise<void> {
-    await db
+  async markMessagesAsRead(senderId: string, receiverId: string): Promise<number> {
+    const rows = await db
       .update(messages)
       .set({ isRead: true })
       .where(
@@ -1155,11 +1164,13 @@ export class DatabaseStorage implements IStorage {
           // rewrote every message in it. (`is_read` is nullable.)
           sql`${messages.isRead} IS NOT TRUE`
         )
-      );
+      )
+      .returning({ id: messages.id });
+    return rows.length;
   }
 
-  async markMessageAsRead(messageId: string, receiverId: string): Promise<void> {
-    await db
+  async markMessageAsRead(messageId: string, receiverId: string): Promise<string | null> {
+    const [row] = await db
       .update(messages)
       .set({ isRead: true })
       .where(
@@ -1168,7 +1179,9 @@ export class DatabaseStorage implements IStorage {
           eq(messages.receiverId, receiverId),
           eq(messages.isRead, false)
         )
-      );
+      )
+      .returning({ senderId: messages.senderId });
+    return row?.senderId ?? null;
   }
 
   // Match the previous one-way exclusion: omit senders who ignored
@@ -1188,19 +1201,7 @@ export class DatabaseStorage implements IStorage {
 
   // Helper function to calculate distance between two points
   private calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-    const R = 6371; // Earth's radius in kilometers
-    const dLat = this.toRadians(lat2 - lat1);
-    const dLon = this.toRadians(lon2 - lon1);
-    const a = 
-      Math.sin(dLat/2) * Math.sin(dLat/2) +
-      Math.cos(this.toRadians(lat1)) * Math.cos(this.toRadians(lat2)) * 
-      Math.sin(dLon/2) * Math.sin(dLon/2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-    return R * c;
-  }
-
-  private toRadians(degrees: number): number {
-    return degrees * (Math.PI/180);
+    return distanceKm(lat1, lon1, lat2, lon2);
   }
 
   // Ignore methods
@@ -1992,29 +1993,13 @@ export class DatabaseStorage implements IStorage {
     return !!row;
   }
 
-  /**
-   * How many conversations `userId` started with someone new since `since`: a
-   * conversation whose first message (either direction) was sent by userId at
-   * or after `since`. Conversations with bots don't count.
-   */
-  async countNewContactsSince(userId: string, since: Date): Promise<number> {
-    const sinceUtc = since.toISOString().replace("Z", "");
-    const result = await db.execute(sql`
-      SELECT count(*)::int AS n FROM (
-        SELECT
-          CASE WHEN m.sender_id = ${userId} THEN m.receiver_id ELSE m.sender_id END AS partner,
-          min(m.created_at) AS first_at,
-          (array_agg(m.sender_id ORDER BY m.created_at, m.id))[1] AS first_sender
-        FROM messages m
-        WHERE m.sender_id = ${userId} OR m.receiver_id = ${userId}
-        GROUP BY 1
-      ) c
-      WHERE c.first_sender = ${userId}
-        AND c.first_at >= ${sinceUtc}::timestamp
-        AND NOT EXISTS (SELECT 1 FROM ${botUsers} b WHERE b.user_id = c.partner)
-    `);
-    const rows = (result as any).rows ?? result;
-    return Number(rows[0]?.n ?? 0);
+  /** The latest texts (at most 50) `senderId` sent this person since `since`. */
+  async recentTextsTo(senderId: string, receiverId: string, since: Date): Promise<string[]> {
+    const rows = await db.select({ content: messages.content }).from(messages)
+      .where(and(eq(messages.senderId, senderId), eq(messages.receiverId, receiverId), gt(messages.createdAt, since)))
+      .orderBy(desc(messages.createdAt))
+      .limit(50);
+    return rows.map((r) => r.content);
   }
 
   async getActiveIpBan(ipHash: string): Promise<IpBan | undefined> {

@@ -34,8 +34,11 @@ export default function About() {
           what if a social app behaved like an actual café?
         </span>{' '}
         You sit down, you don&apos;t have to introduce yourself, you talk to whoever is at
-        the next table, and when you leave there&apos;s no record of the conversation but
-        the warmth of having had it.
+        the next table, and you leave when you like.
+      </p>
+      <p className="mt-4 max-w-[680px] text-[15px] leading-relaxed text-muted-foreground">
+        You stay anonymous, but your words do not vanish: chats and posts are stored so the
+        people you wrote to can read them, and they stay until you delete them or your account.
       </p>
 
       <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

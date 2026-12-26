@@ -13,7 +13,7 @@ GeoWhisper/
 ├── db/                   # Legacy SQL files (not used by drizzle-kit)
 ├── scripts/              # Standalone Node utility + ops shell scripts
 ├── docs/                 # This documentation tree
-├── .github/workflows/    # CI (ci.yml — build-test job)
+├── .github/workflows/    # CI (ci.yml), CodeQL (codeql.yml), iOS Release build (ios-release.yml)
 ├── package.json          # Root — web dependencies + npm scripts
 ├── tailwind.config.ts    # Tailwind v3 config with custom palette tokens
 ├── vite.config.ts        # Vite config (client build + dev server)
@@ -36,10 +36,11 @@ The Vite + React web application.
 client/
 ├── index.html            # Vite entry HTML; CSP nonce injection in production
 ├── public/               # Static assets served as-is (incl. PRIVACY.md, TOS.md)
-│                         #   assets/ — Café Quotidien brand marks: icons/ (logo-cup, saucer, city-globe, local-rings, constellation), logo-cup-light/dark.svg, og-card.svg + og-card.png (1200×630 social card; referenced by index.html og:image)
+│                         #   assets/ — Café Quotidien brand marks: icons/ (logo-cup, saucer, city-globe, local-rings, constellation), logo-cup-light/dark.svg, og-card.svg + og-card.png (1200×630 social card; referenced by index.html og:image). Every cup here, favicon.svg and favicon.png (tab icon + browser-notification icon) are written by scripts/renderBrandAssets.mjs — do not edit them by hand
 └── src/
     ├── App.tsx            # Root component: providers + Wouter routes
     ├── main.tsx           # ReactDOM.createRoot entry point
+    ├── fonts.css          # @font-face rules for our own font copies in assets/fonts/ (OFL; no Google Fonts)
     ├── index.css          # Tailwind directives + CSS custom properties (design tokens)
     ├── contexts/          # React contexts: UserContext, WebSocketContext, ThemeContext
     ├── pages/             # Top-level route components (home, admin, privacy, auth callbacks, …)
@@ -69,7 +70,7 @@ client/
                            #     join pass (code and/or proof coordinates) threads through home.tsx into OnboardingFlow, which then skips its
                            #     own invite step.
                            #   onboarding/JoinGate.tsx + NearbyCard.tsx — which cards a newcomer sees for the joining rule; "I'm here" location check
-                           #   ui/ — shadcn primitives + brand marks: CoffeeMark.tsx (line-art cup + animated steam, on the landing/onboarding brand block), StampAvatar
+                           #   ui/ — shadcn primitives + brand marks: CoffeeMark.tsx (the CoffeeShop mark, a cup that is also a speech bubble: display cut with steam that rises on the landing page, glyph cut in the web app header), StampAvatar
                            #   duels/ — StampAvatar, CountdownRing, VersusBlock (duel-screen primitives)
                            #   friends/ — AddFriend.tsx (4-state inline add-friend affordance, status-driven)
                            #   badges/ — BadgeChip.tsx (inline chip, active-users/chat-header/friend rows),
@@ -125,6 +126,10 @@ server/
 ├── emailService.ts       # Nodemailer / Resend transactional email
 ├── matchService.ts       # Interest-based user scoring algorithm
 ├── notificationService.ts# Firebase Admin SDK — FCM push notifications
+├── pushPresence.ts       # Which live connections said their app is off screen (`appState` frame); wantsPush() decides whether a new message also goes out as a push; pure
+├── messageReplies.ts     # Replying to one message: resolveReplyTarget() (same conversation only) and withReplyPreviews() (the quote every client is given)
+├── messageReplyPreview.ts # Pure: the one-line quote (140 characters; a voice message by kind only) and the id check
+├── personCard.ts          # Pure: the facts the app's chat window shows about the other person (distance only inside the discovery radius, on the privacy grid; interests once). Served by GET /api/users/:id/card; app side: mobile/src/components/ChatPersonHeader.tsx, ChatIntroCard.tsx, utils/chatPerson.ts
 ├── firebaseCredentials.ts # Which Firebase credentials apply (JSON in env, key file, or project id); pure
 ├── passwordUtils.ts      # bcrypt hashing, password strength validation
 ├── ipPseudonymization.ts # GDPR-compliant IP hashing middleware
@@ -147,7 +152,10 @@ server/
 ├── slowHold.ts           # Slowness watcher: pure state machine (2 bad minutes hold, 10 good release)
 ├── reviewHold.ts         # Review watcher: pending/overdue-urgent counts, hold rule, once-a-minute check
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
+├── discoveryOrder.ts        # Order of the people list: match groups, daily shuffle, first-page mix (pure)
+├── aroundDiscovery.ts       # Widening of the people list in quiet areas (24-hour snapshot, steps)
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
+├── repeatMessages.ts       # Keyed fingerprints of a message, to refuse the same text sent to many people
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
 ├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
@@ -174,6 +182,7 @@ server/
 ├── minorContactRules.ts   # Pure child-safety rules: abuse-material requests; advances after an under-18 age statement (flag only)
 ├── contentFlagReports.ts  # Files flagger hits as SupportBot 'auto' reports + evidence (flag only; dedupe + daily cap)
 ├── dbPoolConfig.ts        # Pool size, wait/idle timeouts, per-statement limit from env (pure; used by db.ts)
+├── schemaGuard.ts         # Checks around the deploy's schema step: what a push would drop, what is missing afterwards, ALLOW_SCHEMA_DROPS (used by scripts/guardedDbPush.ts)
 ├── lastActive.ts          # users.last_active write throttle (skip when under a minute old)
 ├── migrations/            # Idempotent, advisory-lock-guarded schema touch-ups run at startup
 │                          #   (self-heal what db:push can't apply cleanly on a populated DB; no-op once applied)
@@ -227,8 +236,9 @@ mobile/
 ├── app.json          # { name: "CoffeeShopMobile", displayName: "CoffeeShopMobile" }
 ├── android/          # Android project files (Gradle, google-services.json goes here)
 ├── ios/              # iOS project files (CocoaPods)
+├── assets/icon/      # app-icon.svg + play-store-icon-512.png, written by ../scripts/renderBrandAssets.mjs
 ├── assets/fonts/     # Bundled OFL font assets (Bricolage Grotesque SemiBold, Geist Regular+Medium,
-│                     #   JetBrains Mono Regular) — sources + licenses in OFL-LICENSES.md; linked via
+│                     #   JetBrains Mono Regular, Young Serif Regular for the name only) — sources + licenses in OFL-LICENSES.md; linked via
 │                     #   react-native.config.js + react-native-asset (Android copy + iOS plist/pbxproj)
 └── src/
     ├── theme/        # cafeQuotidien.ts — app-wide Café Quotidien light+dark MD3 themes (roundness: 3,
@@ -247,7 +257,7 @@ mobile/
                       #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
                       #   onboarding/LocationScreen.tsx — final signup step (GPS/city/anywhere via
                       #     LocationSelector); account creation happens here (web parity)
-                      #   main/DuelsHubScreen.tsx — duel list, create challenge, leaderboard entry
+                      #   main/DuelsHubScreen.tsx — duel list in two sections (In play / Finished, utils/duelSections.ts), create challenge, Play DuelBot
                       #   main/DuelScreen.tsx — in-progress duel question/answer flow
                       #   main/FriendsScreen.tsx — friends list / requests tabs (no location/presence)
                       #   server/ChooseServerScreen.tsx — type or receive a server address, check it
@@ -297,6 +307,7 @@ mobile/
                       #   serverCopy.ts — pure: choose-a-server messages, pushAllowed / attestationAllowed,
                       #     the "On this server" lines
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
+                      #   signupHold.ts / apiError.ts — refused-as-full helpers (refusalKind, countdown text) and the ApiError the client throws
                       #   joinPolicy.ts — pure joining-rule helpers: fail-closed parsing, rule-dependent copy,
                       #     joinRefusalAlert (no native imports, so screens can use it under Jest)
 ```
@@ -327,7 +338,9 @@ Standalone Node/TypeScript utility scripts (run with `tsx`) plus operational she
 
 | File | Purpose |
 |------|---------|
+| `scripts/renderBrandAssets.mjs` | Writes every static copy of the CoffeeShop mark from one 24 x 24 drawing: the SVG sources (tab icon, logo files, share card, app icon) and, through headless Chrome, the PNGs (browser-notification icon, share card, iPhone and Play Store icons, Android 7 launcher icons, the in-app glyph, the iPhone launch mark). `node scripts/renderBrandAssets.mjs`; `CHROME_BIN` overrides the browser. The hand-written copies (`CoffeeMark.tsx`, the Android vector drawables) are pinned to it by `tests/unit/cupMark.test.ts` and `mobile/src/utils/brandAssets.test.ts` |
 | `scripts/ensure-trivia-questions.ts` | Checks minimum trivia question count and seeds if below threshold (`npm run ensure:trivia`) |
+| `scripts/guardedDbPush.ts` | Production's schema step (`npm run db:push:guarded`): refuses a push that would drop a table or column not named in `ALLOW_SCHEMA_DROPS`, runs `drizzle-kit push --force`, then fails unless the database holds everything the code declares. `npm run db:check` is its read-only form |
 | `scripts/backfill-trivia-hash.ts` | Computes `normalized_hash` for all existing questions and NULLs the hash on deactivated duplicates — run before `db:push` on DBs that already have questions (`npm run backfill:trivia:hash`) |
 | `scripts/ensureAvatarsPopulated.ts` | Back-fills missing `avatarUrl` for existing users |
 | `scripts/populateAvatars.ts` | Bulk-generates avatars from DiceBear |
@@ -382,6 +395,7 @@ Coverage spans the anonymous-session lifecycle, CSRF enforcement, authorization/
 | `docker-compose.yml` | App + PostgreSQL services for local/containerised runs |
 | `.dockerignore` | Files excluded from the Docker build context |
 | `.github/workflows/ci.yml` | CI pipeline — `build-test` job (check, lint, build, audit, tests) |
+| `.github/workflows/ios-release.yml` | Unsigned iOS Release build with the JavaScript bundle (not a required check) |
 | `ecosystem.config.js` | PM2 process config for production deployments |
 
 ## Moderation additions

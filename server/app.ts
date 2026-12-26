@@ -184,8 +184,7 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
           // 1. CSS cannot execute arbitrary code (safe by design)
           // 2. React/libraries heavily use inline styles for dynamic theming
           // 3. CSP spec ignores 'unsafe-inline' when nonce is present, so we omit nonce for styles
-          "'unsafe-inline'",
-          "https://fonts.googleapis.com"  // Allow Google Fonts CSS
+          "'unsafe-inline'"
         ],
         imgSrc: ["'self'", "data:", "https:", "https://api.dicebear.com"],
         connectSrc: [
@@ -196,8 +195,7 @@ export async function createApp(): Promise<{ app: Express; server: Server }> {
           "https://*.analytics.google.com",
         ],
         fontSrc: [
-          "'self'",
-          "https://fonts.gstatic.com"  // Allow Google Fonts files
+          "'self'"  // our own copies only (client/src/fonts.css)
         ],
         objectSrc: ["'none'"],
         mediaSrc: ["'self'"],

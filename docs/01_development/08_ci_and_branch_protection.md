@@ -25,6 +25,21 @@ A red check should block merges (see below).
 > blocking, or add `continue-on-error: true` to the audit step. (Dependabot, deferred to Tier 2,
 > will eventually own routine dependency bumps.)
 
+## iOS builds
+Two workflows compile the iOS app on GitHub's macOS runners. Neither signs or launches it, and
+both use an empty placeholder for the gitignored `GoogleService-Info.plist`.
+
+| Workflow | Build | Runs on |
+|---|---|---|
+| `codeql.yml`, job `Analyze (swift)` | Debug, simulator. Also checks the pods against `Podfile.lock` | every PR, pushes to `main`, weekly |
+| `ios-release.yml`, job `ios-release` | Release, device, with `main.jsbundle` bundled in | pushes to `main` that touch `mobile/` (not Android or Markdown only), PRs that touch `mobile/ios` or the mobile dependency and bundler files, and by hand |
+
+Run the second one by hand with `gh workflow run ios-release.yml --ref <branch>`.
+
+Do not make `ios-release` a required check. A PR outside its paths never reports it, so the merge
+would wait forever. GitHub also sometimes has no macOS runner free: the job then fails after 15
+minutes with "not acquired by Runner" and no steps run. Re-run it; the code is not at fault.
+
 ## Branch protection (one-time founder action)
 Requiring the `build-test` check before merge is a GitHub *settings* change. Run this once
 (the repo owner, with `gh` authenticated). It only takes effect after the workflow has run

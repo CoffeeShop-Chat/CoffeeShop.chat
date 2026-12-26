@@ -41,6 +41,19 @@ export interface Message {
   audioDuration?: number | null; // Duration in seconds for voice messages
   isRead?: boolean | null;
   createdAt?: Date | string | null;
+  /** The message this one answers, if any. */
+  replyToId?: string | null;
+  /** What to show of that message; built by the server. Absent on older servers. */
+  replyTo?: MessageReplyPreview | null;
+}
+
+/** What a reply shows of the message it answers. */
+export interface MessageReplyPreview {
+  id: string;
+  senderId: string;
+  /** One line of the original, cut short; empty for a voice message. */
+  preview: string;
+  kind: 'text' | 'voice';
 }
 
 export interface Post {
@@ -71,7 +84,11 @@ export interface UserInterest {
 // Extended types for API responses
 export interface UserWithInterests extends User {
   interests: string[];
-  distance?: number;
+  /** From a server older than `distanceBand`; do not show the number. */
+  distance?: number | null;
+  distanceBand?: 'under10' | 'under50' | 'under100' | 'over100' | null;
+  /** People list: near the viewer, or added because few people are. */
+  section?: 'nearby' | 'around';
   matchPercentage?: number;
 }
 

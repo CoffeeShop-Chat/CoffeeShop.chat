@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The notification (status bar) icon: a coffee cup whose base ends in a
+  speech-bubble tail, with two wisps of steam. Design C of the status bar icon
+  canvas (2026-12-25).
+
+  Android keeps only the SHAPE of a notification icon and discards its colours,
+  so this is one colour on a transparent ground: white for the shape, and the
+  accent comes from @color/notification_color. Do not point the notification
+  icon at the launcher icon: that flattens to a blank rounded square.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Cup body with the bubble tail -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4.5,9.5h12V15a4.5,4.5 0,0 1,-4.5 4.5H9.5L6,22v-3.2A4.5,4.5 0,0 1,4.5 15z" />
+    <!-- Handle -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M16.5,11h1a2.3,2.3 0,0 1,0 4.6h-1" />
+    <!-- Steam -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.5,3c-1,1.2 1,2.3 0,3.6" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12.5,3c-1,1.2 1,2.3 0,3.6" />
+</vector>

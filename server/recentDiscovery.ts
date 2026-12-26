@@ -7,6 +7,7 @@ export type CandidateRow = {
   longitude: number | null;
   is_registered: boolean | null;
   interests: string[];
+  created_ms: number | null;
 };
 
 export type RecentRow = CandidateRow & {
@@ -27,6 +28,8 @@ const TTL_MS = 1000;
 // New activity can take one second to affect ordering. Reject failed loads;
 // an invalidated in-flight read never replaces a newer snapshot.
 export class RecentDiscovery {
+  constructor(private readonly ttlMs = TTL_MS) {}
+
   private current?: { until: number; rows: Promise<RecentRow[]> };
 
   private expiry?: ReturnType<typeof setTimeout>;
@@ -39,12 +42,12 @@ export class RecentDiscovery {
 
   async get(load: () => Promise<RecentRow[]>, now = Date.now()): Promise<RecentRow[]> {
     if (this.current && this.current.until > now) return this.current.rows;
-    const entry = { until: now + TTL_MS, rows: load() };
+    const entry = { until: now + this.ttlMs, rows: load() };
     this.invalidate();
     this.current = entry;
     this.expiry = setTimeout(() => {
       if (this.current === entry) this.invalidate();
-    }, TTL_MS);
+    }, this.ttlMs);
     this.expiry.unref();
     try {
       return await entry.rows;

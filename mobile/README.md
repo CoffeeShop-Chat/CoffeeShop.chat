@@ -106,7 +106,7 @@ React Native Android application for CoffeeShop.Chat with complete feature parit
 - ✅ FCM token generation and refresh
 - ✅ Backend notification registration endpoint (POST /api/notifications/register)
 - ✅ Backend notification service with Firebase Admin SDK
-- ✅ Push notification triggers for messages (when receiver offline)
+- ✅ Push notification triggers for messages (when the receiver is offline, or their app is not on screen — the app reports that over its connection)
 - ✅ Notification preferences in Settings screen
 - ✅ Firebase setup documentation
 - ✅ Complete push notification system
@@ -349,7 +349,7 @@ mobile/
 
 ## Café Quotidien fonts — iOS type known-unverified
 
-The four bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plist `UIAppFonts` + pbxproj resources), **but the theme's `fontFamily` strings are Android-only names**: Android resolves a family by TTF *filename* (`BricolageGrotesque_600SemiBold` etc.), while iOS resolves by the font's *internal* family/PostScript name (`Bricolage Grotesque SemiBold`, `Geist`, `JetBrains Mono`, …) — the two do not match. On iOS the Café type will therefore NOT resolve (dev builds log "Unrecognized font family"; release silently falls back to San Francisco) until the families are `Platform.select`ed or the TTF name tables are patched to match the filenames. Android is the beta target; treat iOS typography as known-broken, not done.
+The five bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plist `UIAppFonts` + pbxproj resources), **but the theme's `fontFamily` strings are Android-only names** (all except Young Serif, the name's font, whose file is named after its PostScript name `YoungSerif-Regular` so that one string resolves on both platforms; not yet seen on an iPhone screen): Android resolves a family by TTF *filename* (`BricolageGrotesque_600SemiBold` etc.), while iOS resolves by the font's *internal* family/PostScript name (`Bricolage Grotesque SemiBold`, `Geist`, `JetBrains Mono`, …) — the two do not match. On iOS the Café type will therefore NOT resolve (dev builds log "Unrecognized font family"; release silently falls back to San Francisco) until the families are `Platform.select`ed or the TTF name tables are patched to match the filenames. Android is the beta target; treat iOS typography as known-broken, not done.
 
 ---
 
@@ -584,7 +584,7 @@ Verify (joining rules — nearby):
    **Check again** offers the upgrade to Precise and then proceeds.
 6c. (iOS — needs [the locked CocoaPods setup](ios/IOS_SETUP_INSTRUCTIONS.md#step-3-install-cocoapods-dependencies), and your Firebase project's `GoogleService-Info.plist` at
    `ios/CoffeeShopMobile/GoogleService-Info.plist` (gitignored; the build fails without it). Run on the simulator on 2026-12-02 for inside / outside / refused with the
-   permission set by `xcrun simctl privacy booted grant|revoke location com.coffeeshopmobile`; the steps below,
+   permission set by `xcrun simctl privacy booted grant|revoke location chat.coffeeshop.app` (the bundle id was `com.coffeeshopmobile` at the time); the steps below,
    which need a tap on the system prompt, have **not** been run.) The first **Check my location**
    shows the system location prompt with the usage text from `Info.plist`. Turn **Precise** off in
    that prompt (or in Settings → CoffeeShopMobile → Location) → the app asks iOS for precise location

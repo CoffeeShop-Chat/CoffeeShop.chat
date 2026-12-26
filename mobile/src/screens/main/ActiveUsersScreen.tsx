@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import {
+  Button,
   FAB,
   Text,
   ActivityIndicator,
@@ -15,12 +16,13 @@ import {
 } from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
-import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
+import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {UserCard} from '@components/UserCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
+import {RateUserDialog} from '@components/RateUserDialog';
 import {duelApi} from '@services/duelApi';
 import {FilterSheet, type FilterOptions} from '@components/FilterSheet';
 import {EmailVerificationBanner} from '@components/EmailVerificationBanner';
@@ -32,16 +34,16 @@ import {
   trackUserReported,
   trackFilterApplied,
 } from '@services/analytics';
-
-interface ActiveUsersResponse {
-  users: UserWithInterests[];
-}
+import {chatInChatsTab} from '@navigation/chatRoute';
+import {opensChatDirectly} from '@components/userActionsDialog';
+import {discoveryRows, nextPage, type DiscoveryRow, type PeoplePage} from '@utils/discoveryList';
 
 export function ActiveUsersScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const [reportOpen, setReportOpen] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
 
   // State
   const [selectedUser, setSelectedUser] = useState<UserWithInterests | null>(
@@ -50,7 +52,6 @@ export function ActiveUsersScreen() {
   const [actionsMenuVisible, setActionsMenuVisible] = useState(false);
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
   const [filters, setFilters] = useState<FilterOptions>({
-    maxDistance: 50,
     interests: [],
     minAge: undefined,
     maxAge: undefined,
@@ -69,14 +70,16 @@ export function ActiveUsersScreen() {
     isError,
     error,
     refetch,
-  } = useQuery({
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+  } = useInfiniteQuery({
     queryKey: ['activeUsers', filters],
-    queryFn: async () => {
+    queryFn: async ({pageParam}) => {
       // Build query params
       const params = new URLSearchParams();
-      if (filters.maxDistance) {
-        params.append('maxDistance', filters.maxDistance.toString());
-      }
+      params.append('page', String(pageParam));
       if (filters.interests.length > 0) {
         params.append('interests', filters.interests.join(','));
       }
@@ -90,11 +93,10 @@ export function ActiveUsersScreen() {
         params.append('gender', filters.gender);
       }
 
-      const queryString = params.toString();
-      const url = `/api/users/active${queryString ? `?${queryString}` : ''}`;
-
-      return await apiClient.get<ActiveUsersResponse>(url);
+      return await apiClient.get<PeoplePage>(`/api/users/active?${params.toString()}`);
     },
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
     staleTime: 30000, // 30 seconds
   });
 
@@ -121,6 +123,18 @@ export function ActiveUsersScreen() {
       match_percentage: user.matchPercentage,
       action: 'view',
     });
+    // The two bots offer nothing but a message, so skip the dialog.
+    if (opensChatDirectly(user.username)) {
+      trackDiscoveryAction({
+        user_id: user.id,
+        match_percentage: user.matchPercentage,
+        action: 'message',
+      });
+      const route = chatInChatsTab(user.id, user.username);
+      // @ts-ignore - navigation types
+      navigation.navigate('Chats', route);
+      return;
+    }
     setSelectedUser(user);
     setActionsMenuVisible(true);
   };
@@ -134,11 +148,9 @@ export function ActiveUsersScreen() {
     });
     setActionsMenuVisible(false);
     // Navigate to chat screen with selected user
+    const route = chatInChatsTab(selectedUser.id, selectedUser.username);
     // @ts-ignore - navigation types
-    navigation.navigate('Chats', {
-      screen: 'Chat',
-      params: {userId: selectedUser.id, username: selectedUser.username},
-    });
+    navigation.navigate('Chats', route);
   };
 
   const handleChallenge = async () => {
@@ -164,32 +176,12 @@ export function ActiveUsersScreen() {
     }
   };
 
+  // The same rating dialog on Android and iPhone (this used to be an
+  // iOS-only text prompt that never sent the rating).
   const handleRate = () => {
     if (!selectedUser) return;
     setActionsMenuVisible(false);
-    // Show rating dialog
-    Alert.prompt(
-      'Rate User',
-      `Rate ${selectedUser.username} (1-5 stars)`,
-      [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Submit',
-          onPress: (rating?: string) => {
-            const ratingNum = parseInt(rating || '0', 10);
-            if (ratingNum >= 1 && ratingNum <= 5) {
-              // TODO: Call rating API
-              Alert.alert('Success', 'Rating submitted');
-            } else {
-              Alert.alert('Error', 'Please enter a rating between 1 and 5');
-            }
-          },
-        },
-      ],
-      'plain-text',
-      '',
-      'number-pad',
-    );
+    setRateOpen(true);
   };
 
   const handleReport = () => {
@@ -230,7 +222,6 @@ export function ActiveUsersScreen() {
 
   const handleApplyFilters = (newFilters: FilterOptions) => {
     trackFilterApplied({
-      maxDistance: newFilters.maxDistance,
       interests: newFilters.interests,
       ageRange: newFilters.minAge || newFilters.maxAge
         ? {min: newFilters.minAge || 0, max: newFilters.maxAge || 100}
@@ -240,26 +231,75 @@ export function ActiveUsersScreen() {
     setFilters(newFilters);
   };
 
-  // Render empty state
-  const renderEmptyState = () => {
-    if (isLoading) return null;
-
-    return (
-      <View style={styles.emptyState}>
-        <Text variant="headlineSmall" style={styles.emptyTitle}>
-          No Active Users Found
-        </Text>
-        <Text
-          variant="bodyMedium"
-          style={[styles.emptySubtitle, {color: theme.colors.onSurfaceVariant}]}>
-          Try adjusting your filters or check back later
-        </Text>
-      </View>
-    );
+  const renderRow = ({item}: {item: DiscoveryRow}) => {
+    switch (item.kind) {
+      case 'person':
+        return (
+          <UserCard
+            user={item.user}
+            onPress={() => handleUserPress(item.user)}
+            onActionsPress={() => handleUserPress(item.user)}
+            showAddFriend
+          />
+        );
+      case 'nobodyNear':
+        return (
+          <Text variant="bodyMedium" style={[styles.nobodyNear, {color: theme.colors.onSurfaceVariant}]}>
+            No one nearby right now.
+          </Text>
+        );
+      // The wording must not say that these people are here now, or when they were.
+      case 'aroundHeading':
+        return (
+          <View style={styles.aroundHeading} accessibilityRole="header">
+            <Eyebrow>also around</Eyebrow>
+            <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
+              People from near and far
+            </Text>
+          </View>
+        );
+      case 'empty':
+        return (
+          <View style={[styles.emptyState, {borderColor: theme.colors.outline}]}>
+            <Text variant="headlineMedium" style={styles.emptyTitle}>
+              Quiet in here.
+            </Text>
+            <Text
+              variant="bodyMedium"
+              style={[styles.emptySubtitle, {color: theme.colors.onSurfaceVariant}]}>
+              {filters.interests.length > 0
+                ? 'No one with these interests is around yet.'
+                : 'No one else is around yet. Play a round with TriviaBot, or leave a post for whoever comes in next.'}
+            </Text>
+          </View>
+        );
+    }
   };
 
+  const loadMoreFailed = isFetchNextPageError && !isFetchingNextPage;
+  const renderLoadMore = () =>
+    hasNextPage ? (
+      <View style={styles.loadMore}>
+        {loadMoreFailed && (
+          <Text variant="bodyMedium" accessibilityLiveRegion="polite" style={styles.loadMoreError}>
+            Couldn’t load more people.
+          </Text>
+        )}
+        <Button
+          mode="outlined"
+          loading={isFetchingNextPage}
+          disabled={isFetchingNextPage}
+          onPress={() => fetchNextPage()}
+          textColor={theme.colors.cremaText}
+          style={[styles.loadMoreButton, {borderColor: theme.colors.outline}]}
+          contentStyle={styles.loadMoreContent}>
+          {isFetchingNextPage ? 'Loading…' : loadMoreFailed ? 'Try again' : 'Load more'}
+        </Button>
+      </View>
+    ) : null;
+
   // Render error state
-  if (isError) {
+  if (isError && !isFetchNextPageError) {
     return (
       <View
         style={[styles.centerContainer, {backgroundColor: theme.colors.background}]}>
@@ -283,7 +323,25 @@ export function ActiveUsersScreen() {
     );
   }
 
-  const users = activeUsersData?.users || [];
+  const rows = activeUsersData ? discoveryRows(activeUsersData.pages) : [];
+
+  // Scrolls with the list: fixed above it, "people nearby" would also stand
+  // over the people further down who are not.
+  const listHeader = (
+    <View style={styles.filterRow}>
+      <Eyebrow>people nearby</Eyebrow>
+      <TouchableOpacity
+        onPress={() => setFilterSheetVisible(true)}
+        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
+        style={[styles.filterStamp, {borderColor: theme.colors.outline}]}>
+        <Text
+          variant="labelSmall"
+          style={[styles.filterStampText, {color: theme.colors.cremaText}]}>
+          FILTERS
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
 
   return (
     <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
@@ -295,35 +353,14 @@ export function ActiveUsersScreen() {
       {/* Email Verification Banner */}
       <EmailVerificationBanner />
 
-      {/* Filters — right-aligned stamp above the list */}
-      <View style={styles.filterRow}>
-        <Eyebrow>people nearby</Eyebrow>
-        <TouchableOpacity
-          onPress={() => setFilterSheetVisible(true)}
-          hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
-          style={[styles.filterStamp, {borderColor: theme.colors.outline}]}>
-          <Text
-            variant="labelSmall"
-            style={[styles.filterStampText, {color: theme.colors.cremaText}]}>
-            FILTERS
-          </Text>
-        </TouchableOpacity>
-      </View>
-
       {/* User List */}
       <FlatList
-        data={users}
-        keyExtractor={item => item.id}
-        renderItem={({item}) => (
-          <UserCard
-            user={item}
-            onPress={() => handleUserPress(item)}
-            onActionsPress={() => handleUserPress(item)}
-            showAddFriend
-          />
-        )}
+        data={rows}
+        keyExtractor={item => item.key}
+        renderItem={renderRow}
         contentContainerStyle={styles.listContent}
-        ListEmptyComponent={renderEmptyState}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={renderLoadMore()}
         refreshControl={
           <RefreshControl
             refreshing={isLoading}
@@ -334,7 +371,7 @@ export function ActiveUsersScreen() {
       />
 
       {/* Loading Indicator */}
-      {isLoading && users.length === 0 && (
+      {isLoading && rows.length === 0 && (
         <View
           style={[
             styles.loadingContainer,
@@ -359,12 +396,19 @@ export function ActiveUsersScreen() {
           onSubmitted={() => trackUserReported(selectedUser.id)}
         />
       )}
+      {selectedUser && (
+        <RateUserDialog
+          visible={rateOpen}
+          userId={selectedUser.id}
+          username={selectedUser.username}
+          onDismiss={() => setRateOpen(false)}
+        />
+      )}
       {/* User Actions Menu */}
       {selectedUser && (
         <UserActionsMenu
           visible={actionsMenuVisible}
-          username={selectedUser.username}
-          userId={selectedUser.id}
+          user={selectedUser}
           onDismiss={() => setActionsMenuVisible(false)}
           onMessage={handleMessage}
           onChallenge={handleChallenge}
@@ -394,8 +438,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 4,
   },
   filterStamp: {
     borderWidth: 1,
@@ -430,12 +472,42 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 16,
   },
+  nobodyNear: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  aroundHeading: {
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    paddingBottom: 4,
+  },
+  loadMore: {
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  loadMoreButton: {
+    borderRadius: 14,
+  },
+  loadMoreContent: {
+    minHeight: 48,
+  },
+  loadMoreError: {
+    textAlign: 'center',
+  },
   emptyState: {
-    padding: 48,
+    marginHorizontal: 16,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 18,
+    paddingVertical: 32,
+    paddingHorizontal: 24,
     alignItems: 'center',
   },
   emptyTitle: {
-    fontWeight: 'bold',
+    fontSize: 24,
+    lineHeight: 30,
     marginBottom: 8,
   },
   emptySubtitle: {

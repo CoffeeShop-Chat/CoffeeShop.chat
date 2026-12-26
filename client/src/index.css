@@ -306,25 +306,28 @@
   background: hsl(var(--crema-deep));
 }
 
-/* Coffee-cup logo (CoffeeMark) — animated steam wisps, staggered 0/0.5/1s */
+/* The CoffeeShop mark (CoffeeMark) — steam wisps rise, staggered 0/0.5/1s, only
+   where the mark is marked live (the landing page). The distances are in the
+   drawing's own 24-unit grid: 1 and -1.25 here are the 4px and -5px the old
+   96-unit drawing used. */
 .cs-cup .cup-steam path {
   transform-origin: center;
   transform-box: fill-box;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cs-cup .cup-steam path {
+  .cs-cup-live .cup-steam path {
     animation: cs-rise 3.4s ease-in-out infinite;
   }
-  .cs-cup .cup-steam path:nth-child(1) { animation-delay: 0s; }
-  .cs-cup .cup-steam path:nth-child(2) { animation-delay: 0.5s; }
-  .cs-cup .cup-steam path:nth-child(3) { animation-delay: 1s; }
+  .cs-cup-live .cup-steam path:nth-child(1) { animation-delay: 0s; }
+  .cs-cup-live .cup-steam path:nth-child(2) { animation-delay: 0.5s; }
+  .cs-cup-live .cup-steam path:nth-child(3) { animation-delay: 1s; }
   @keyframes cs-rise {
-    0%   { opacity: 0;    transform: translateY(4px) scaleY(0.82); }
+    0%   { opacity: 0;    transform: translateY(1px) scaleY(0.82); }
     35%  { opacity: 0.9; }
     70%  { opacity: 0.55; }
-    100% { opacity: 0;    transform: translateY(-5px) scaleY(1.12); }
+    100% { opacity: 0;    transform: translateY(-1.25px) scaleY(1.12); }
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cs-cup .cup-steam path { animation: none; opacity: 0.6; }
+  .cs-cup-live .cup-steam path { animation: none; }
 }

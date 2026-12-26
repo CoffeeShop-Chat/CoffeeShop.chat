@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { AnalyticsConsentSwitch } from '@/components/AnalyticsConsent';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StampAvatar } from '@/components/ui/StampAvatar';
 import { MapPin, HelpCircle, FileText, LogOut, RefreshCw, Bell, Volume2, Mail, CheckCircle2, XCircle, Pencil, Check, Shield, ShieldAlert, Coins, Users, Download, Trash2 } from 'lucide-react';
@@ -173,7 +174,7 @@ export function ProfileTab() {
     try {
       await apiRequest('DELETE', '/api/users/me');
       setDeleteDialogOpen(false);
-      toast({ title: 'Account deleted', description: 'Your account and its data have been permanently deleted.' });
+      toast({ title: 'Account deleted', description: 'Your profile and your content have been removed.' });
       await logout();
     } catch {
       toast({ title: "Couldn't delete your account", description: 'Nothing was deleted. Please try again.', variant: 'destructive' });
@@ -659,6 +660,8 @@ export function ProfileTab() {
               />
             </div>
 
+            <AnalyticsConsentSwitch />
+
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Bell className="w-4 h-4 text-muted-foreground" />
@@ -871,7 +874,9 @@ export function ProfileTab() {
             <AlertDialogDescription>
               This permanently deletes {user?.username ?? 'your account'} — your profile, posts, comments, chats, friends,
               duels and Beans. It can't be undone. Copies in our rotating backups are gone within 30 days.
-              Want a copy first? Use "Export my data".
+              If something of yours was reported, a copy of the reported material is kept for safety review, as the{' '}
+              <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Privacy Policy</a>{' '}
+              describes. Want a copy first? Use "Export my data".
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -63,6 +63,11 @@ export function perAccountLimiter(opts: { windowMs: number; max: number; message
 const burstWindow = { windowMs: 60_000, standardHeaders: true, legacyHeaders: false } as const;
 export const landingLimiter = rateLimit({ ...burstWindow, max: 300 });
 export const loginBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
+// GET /api/signup/status is polled every 30 s by everyone on a sign-up
+// screen, and one carrier address can carry hundreds of them. Its own budget,
+// so those polls neither run out after a handful of visitors nor draw on the
+// general API budget of signed-in people behind the same address.
+export const signupStatusLimiter = rateLimit({ ...burstWindow, max: 60 * SHARED_NETWORK_FACTOR });
 export const verificationBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
 export const resetBurstLimiter = rateLimit({ ...burstWindow, max: 40 });
 

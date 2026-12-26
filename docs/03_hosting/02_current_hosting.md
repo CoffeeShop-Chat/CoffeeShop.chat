@@ -4,7 +4,7 @@
 
 The application is **no longer hosted on Replit** — the `.replit` config has been deleted and the `@replit/*` Vite plugins removed.
 
-**Pre-launch production host: Hetzner CX22 VPS** — runs `docker-compose.prod.yml` (Caddy TLS termination + PostGIS Postgres), with off-box pg_dump + rclone backups. This is the intentionally cheap (<$10/mo) pre-launch host, chosen with a plan to migrate when the app gets traction. Deploy and rollback are currently manual. See [Hetzner Deployment Runbook](./06_hetzner_deployment.md) for the full setup and operational details.
+**Production host: a Contabo VPS in the EU** (4 vCPU / 8 GB at the time of writing; the Privacy Policy names it) — runs `docker-compose.prod.yml` (Caddy TLS termination + PostGIS Postgres), with encrypted off-box pg_dump + rclone backups. It is an intentionally cheap single server, chosen with a plan to migrate when the app gets traction. Deploy and rollback are manual. See the [single-VPS deployment runbook](./06_hetzner_deployment.md) for the full setup and operational details; it was written for a Hetzner CX22 and was followed unchanged on Contabo.
 
 During local development the app runs on a **local machine**. Two host-agnostic paths are in place so that migration to any future host requires minimal change:
 

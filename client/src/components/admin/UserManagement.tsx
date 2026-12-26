@@ -1,4 +1,5 @@
 import {useGrant} from "./AdminPermissions";
+import { starsFromStored } from "@/lib/ratingDisplay";
 import {JustificationDialog} from "./SafeguardControls";
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '../ui/button';
@@ -372,7 +373,7 @@ export default function UserManagement() {
                     </td>
                     <td className="p-4">
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-cap text-foreground">
-                        ⭐ {user.averageRating || 0} ({user.ratingCount})
+                        ⭐ {starsFromStored(user.averageRating).toFixed(1)} ({user.ratingCount})
                       </span>
                     </td>
                     <td className="p-4 font-mono text-xs tracking-cap text-muted-foreground">

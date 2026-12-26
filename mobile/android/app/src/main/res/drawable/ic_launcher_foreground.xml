@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher icon, foreground layer (Android 8+): the CoffeeShop mark, display cut:
+  a paper cup that is also a speech bubble, three wisps of crema steam.
+  The drawing is the 24 x 24 one in scripts/renderBrandAssets.mjs, scaled to
+  about 60% of the visible icon so it stays inside the adaptive-icon safe area
+  in a circle, a squircle and a rounded square. The ink ground is
+  @color/ic_launcher_background.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.846"
+        android:scaleY="1.846"
+        android:translateX="30.65"
+        android:translateY="31.85">
+        <path
+            android:pathData="M7.5 7.6C6.3 6.1 8.9 5.1 7.5 3.1"
+            android:strokeColor="#FFC8623B"
+            android:strokeWidth="1.3"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M10.5 7.6C9.3 5.9 11.9 4.9 10.5 2.6"
+            android:strokeColor="#FFC8623B"
+            android:strokeWidth="1.3"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M13.5 7.6C12.3 6.1 14.9 5.1 13.5 3.1"
+            android:strokeColor="#FFC8623B"
+            android:strokeWidth="1.3"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M4.5 9.5h12V15a4.5 4.5 0 0 1-4.5 4.5H9.5L6 22v-3.2A4.5 4.5 0 0 1 4.5 15z"
+            android:fillColor="#FFF2EBDD" />
+        <path
+            android:pathData="M16.5 11h1a2.3 2.3 0 0 1 0 4.6h-1"
+            android:strokeColor="#FFF2EBDD"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

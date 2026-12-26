@@ -43,59 +43,64 @@ silently skips initialization and all `window.gtag` calls become no-ops via the
 
 ---
 
+## Consent
+
+Since 2026-12-26 nothing is loaded from Google until the visitor chooses **Allow**
+(`client/src/lib/analyticsConsent.ts`, `client/src/components/AnalyticsConsent.tsx`). The answer is
+kept in `localStorage` under `analytics-consent` (`yes` / `no`); no answer counts as no. It can be
+changed on `/privacy` and in Profile → Settings. Turning it off sets Google's `ga-disable-<id>`
+switch, stops every event from `analytics.ts` and deletes the `_ga` cookies, which are also deleted
+on load for anyone who has not said yes (they may date from before we asked). The page has no
+`preconnect` or `dns-prefetch` to Google for the same reason. Expect far lower numbers than before:
+only people who agree are counted. Pinned by `tests/unit/analyticsConsent.test.ts`.
+
+The question is not shown while a chat is open (`useHoldAnalyticsQuestion` in `ChatWindow.tsx`),
+where it would cover the message field.
+
+The mobile app has no Google Analytics and so no prompt.
+
+---
+
 ## Deferred / Lazy Loading
 
-To avoid blocking the initial page render, the `<script>` block in `client/index.html`
-waits for the browser `load` event before injecting the `gtag.js` script tag and
-configuring GA4:
+With consent given, the `<script>` block in `client/index.html` (`window.startAnalytics`) waits for
+the browser `load` event before downloading `gtag.js`, so it never delays the first render:
 
-```html
-<!-- client/index.html -->
-<script>
-  window.addEventListener('load', function() {
-    window.GA4_MEASUREMENT_ID = '%VITE_GA4_MEASUREMENT_ID%';
-    if (window.GA4_MEASUREMENT_ID && window.GA4_MEASUREMENT_ID.startsWith('G-')) {
-      var script = document.createElement('script');
-      script.async = true;
-      script.src = 'https://www.googletagmanager.com/gtag/js?id=' + window.GA4_MEASUREMENT_ID;
-      document.head.appendChild(script);
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      window.gtag = gtag;
-      gtag('js', new Date());
-      gtag('config', window.GA4_MEASUREMENT_ID, { send_page_view: false });
-    }
-  });
-</script>
-```
+See the loader itself in `client/index.html`; it is not repeated here, so the two cannot drift.
 
 Key points:
 
 - The `gtag/js` script is loaded **asynchronously** and only after `window.load`, so it
   does not compete with the React bundle or critical CSS.
+- It is loaded **only on the public pages** in its list, equal to `ANALYTICS_PATHS` in
+  `client/src/lib/analytics.ts`, and never on a page that carries the admin panel's meta tag.
+  `/magic-link/…`, `/verify-email/…` and `/password-reset/…` hold a live token in the address and
+  the admin address is private; `gtag.js` reads the address by itself, so filtering our own calls
+  is not enough. Until 2026-12-26 full addresses were sent. A new public page is not counted until
+  it is added to both lists. Pinned by `tests/unit/analyticsPageAddress.test.ts`.
+- `page_location` (no query, no fragment) and `page_referrer` (empty when it was our own page) are
+  set for every event, Google's automatic ones included.
 - `send_page_view: false` suppresses the automatic page view hit; page views are sent
   explicitly via `trackPageView()` so the app has full control over timing.
-- A DNS prefetch (`<link rel="dns-prefetch" href="https://www.googletagmanager.com" />`) and
-  a `preconnect` are declared in `<head>` to reduce TCP/TLS overhead once the script is
-  eventually fetched.
+- Commands sent before the download are queued, so the first page view is counted.
 
 ---
 
 ## Tracking Utilities — `client/src/lib/analytics.ts`
 
 All tracking calls are routed through this module. Every exported function starts with an
-`isGA4Available()` guard that confirms both that `window.gtag` is a function and that
-`window.GA4_MEASUREMENT_ID` starts with `G-`. In environments without a valid ID (local
+`isGA4Available()` guard that confirms that the visitor allows analytics, that `window.gtag` is a
+function and that `window.GA4_MEASUREMENT_ID` starts with `G-`. In environments without a valid ID (local
 dev, CI, tests) every function is a safe no-op.
 
 ### Page Views
 
 ```ts
-trackPageView(params?: PageViewParams)
+trackPageView(path: string)
 ```
 
-Sends a `page_view` event. Defaults to `document.title`, `window.location.href`, and
-`window.location.pathname` when `params` are omitted.
+Sends a `page_view` event with the origin and path only, and nothing at all for a path outside
+`ANALYTICS_PATHS`.
 
 ### User Properties
 
@@ -106,8 +111,8 @@ setUserProperties(properties: UserProperties)
 The web app sends exactly two user dimensions, built by `analyticsUserProperties()`
 (`client/src/lib/analytics.ts`): `location` = the person's **country** (or nothing) and
 `user_type` = `'anonymous'`. Age range, gender, interests, city, coordinates, usernames and
-user ids are never sent — the Privacy Policy promises "aggregate, anonymised usage
-measurement … approximate region". Until 2026-12-22 age range, gender and interests were
+user ids are never sent — the Privacy Policy promises the country and nothing
+more precise. Until 2026-12-22 age range, gender and interests were
 sent too; pinned now by `tests/unit/analyticsUserProperties.test.ts`. The `sign_up` event
 carries no user id either.
 

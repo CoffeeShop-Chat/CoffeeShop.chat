@@ -11,7 +11,10 @@ import {AppState} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
 import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
-import {shouldReconnectOnForeground} from '@utils/websocketReconnect';
+import {
+  appIsOnScreen,
+  shouldReconnectOnForeground,
+} from '@utils/websocketReconnect';
 import {getActiveServer} from '@services/serverStore';
 import {notifySafetyReview, notifyAccountBan} from '@services/safetyReview';
 import {webSocketUrl} from '@utils/serverAddress';
@@ -25,6 +28,17 @@ interface WebSocketContextType {
     callback: (message: Message & {sender: User}) => void,
   ) => () => void;
   onMessageSent: (callback: (message: Message) => void) => () => void;
+  /**
+   * The server says, live, that `readerId` has just read this person's
+   * messages, so an open chat can show it at once.
+   */
+  onMessagesRead: (callback: (readerId: string) => void) => () => void;
+  /** Say that this person is typing to `receiverId`, or has stopped. */
+  sendTyping: (receiverId: string, active: boolean) => void;
+  /** Someone this person has a conversation with is typing, or has stopped. */
+  onTyping: (
+    callback: (senderId: string, active: boolean) => void,
+  ) => () => void;
 }
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(
@@ -44,6 +58,10 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   const messageSentHandlersRef = useRef<Set<(message: any) => void>>(
     new Set(),
   );
+  const readHandlersRef = useRef<Set<(readerId: string) => void>>(new Set());
+  const typingHandlersRef = useRef<
+    Set<(senderId: string, active: boolean) => void>
+  >(new Set());
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -77,6 +95,22 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   // Live mirror of `connectionStatus` for reading inside the AppState
   // listener, whose closure would otherwise capture a stale state value.
   const connectionStatusRef = useRef(connectionStatus);
+  // Telling the server whether the app is on screen, so a message that arrives
+  // while it is not also goes out as a push (server/pushPresence.ts). The
+  // server listens only after it has let a connection in, and assumes "on
+  // screen" for a connection that has said nothing — hence the two refs: the
+  // connection that was let in, and what that connection was last told.
+  const appStateRef = useRef(AppState.currentState);
+  const admittedSocketRef = useRef<WebSocket | null>(null);
+  const reportedOnScreenRef = useRef(true);
+  const reportAppState = useCallback(() => {
+    const ws = admittedSocketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const active = appIsOnScreen(appStateRef.current);
+    if (active === reportedOnScreenRef.current) return;
+    reportedOnScreenRef.current = active;
+    ws.send(JSON.stringify({type: 'appState', active}));
+  }, []);
 
   // Always change status through this so the ref is updated SYNCHRONOUSLY with
   // the state. A passive mirror effect lagged a task boundary, so a foreground
@@ -248,6 +282,10 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               // an established connection that later drops and reconnects starts
               // its next backoff fresh from ~1s.
               reconnectAttempts.current = 0;
+              // A fresh connection: the server takes it as on screen.
+              admittedSocketRef.current = ws;
+              reportedOnScreenRef.current = true;
+              reportAppState();
             } else if (data.type === 'newMessage') {
               console.log('WebSocket received newMessage');
               // Notify all message handlers
@@ -260,6 +298,18 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               messageSentHandlersRef.current.forEach(handler =>
                 handler(data.message),
               );
+            } else if (data.type === 'typing') {
+              if (typeof data.senderId === 'string' && data.senderId) {
+                typingHandlersRef.current.forEach(handler =>
+                  handler(data.senderId, data.active !== false),
+                );
+              }
+            } else if (data.type === 'messagesRead') {
+              if (typeof data.readerId === 'string' && data.readerId) {
+                readHandlersRef.current.forEach(handler =>
+                  handler(data.readerId),
+                );
+              }
             } else if (data.type === 'error' && data.code === 'SAFETY_REVIEW') {
               sessionInvalidRef.current = true;
               notifySafetyReview(server, data.message);
@@ -377,6 +427,8 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     // connected or the session is known-invalid (that path logs out).
     const appStateSub = AppState.addEventListener('change', nextState => {
       if (isCleaningUp) return;
+      appStateRef.current = nextState;
+      reportAppState();
       if (
         shouldReconnectOnForeground({
           appState: nextState,
@@ -446,6 +498,33 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     };
   }, []);
 
+  // Only over a connection the server has let in: before that it is not
+  // listening, and the frame would be lost anyway.
+  const sendTyping = useCallback((receiverId: string, active: boolean) => {
+    const ws = admittedSocketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({type: 'typing', receiverId, active}));
+  }, []);
+
+  const onTyping = useCallback(
+    (callback: (senderId: string, active: boolean) => void) => {
+      typingHandlersRef.current.add(callback);
+
+      return () => {
+        typingHandlersRef.current.delete(callback);
+      };
+    },
+    [],
+  );
+
+  const onMessagesRead = useCallback((callback: (readerId: string) => void) => {
+    readHandlersRef.current.add(callback);
+
+    return () => {
+      readHandlersRef.current.delete(callback);
+    };
+  }, []);
+
   return (
     <WebSocketContext.Provider
       value={{
@@ -455,6 +534,9 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         sendMessage,
         onMessage,
         onMessageSent,
+        onMessagesRead,
+        sendTyping,
+        onTyping,
       }}>
       {children}
     </WebSocketContext.Provider>

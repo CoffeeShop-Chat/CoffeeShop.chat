@@ -11,6 +11,12 @@ interface ClickableStarRatingProps {
   currentUserId: string;
   showCount?: boolean;
   size?: 'sm' | 'md' | 'lg';
+  /**
+   * The person's rating when the caller already has it (the people list reads
+   * it from its own rows: see `summaryFromStored`). With it the display asks
+   * the server nothing on mount; without it, it asks once.
+   */
+  summary?: { rating: number | null; count: number };
 }
 
 export function ClickableStarRating({ 
@@ -18,11 +24,12 @@ export function ClickableStarRating({
   conversationPartnerId, 
   currentUserId, 
   showCount = true, 
-  size = 'sm'
+  size = 'sm',
+  summary
 }: ClickableStarRatingProps) {
-  const [rating, setRating] = useState<number | null>(null);
-  const [count, setCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [rating, setRating] = useState<number | null>(summary ? summary.rating : null);
+  const [count, setCount] = useState(summary ? summary.count : 0);
+  const [loading, setLoading] = useState(!summary);
   const [showRatingWidget, setShowRatingWidget] = useState(false);
 
   // Use React Query for eligibility check so it can be invalidated when messages change
@@ -40,9 +47,19 @@ export function ClickableStarRating({
 
   const canRate = eligibilityData?.canRate || false;
 
+  const given = summary !== undefined;
+  const givenRating = summary?.rating ?? null;
+  const givenCount = summary?.count ?? 0;
+
   useEffect(() => {
+    if (given) {
+      setRating(givenRating);
+      setCount(givenCount);
+      setLoading(false);
+      return;
+    }
     fetchUserRating();
-  }, [userId]);
+  }, [userId, given, givenRating, givenCount]);
 
   const fetchUserRating = async () => {
     try {
@@ -109,7 +126,7 @@ export function ClickableStarRating({
   }
 
   const ratable = !!conversationPartnerId && canRate;
-  const summary = ratingSummary(rating, count);
+  const shown = ratingSummary(rating, count);
 
   return (
     <div className="flex items-center gap-1">
@@ -118,14 +135,14 @@ export function ClickableStarRating({
           <button
             className={`flex items-center gap-1 ${ratable ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
             disabled={!ratable}
-            aria-label={`${summary.rated ? `Rating ${summary.value} out of 5 from ${count} ratings` : summary.text}${ratable ? ', activate to rate this user' : ''}`}
+            aria-label={`${shown.rated ? `Rating ${shown.value} out of 5 from ${count} ratings` : shown.text}${ratable ? ', activate to rate this user' : ''}`}
             data-testid={`rating-display-${userId}`}
           >
-            <Star size={starSize} className={summary.rated ? "fill-primary text-primary" : "text-muted-foreground"} />
+            <Star size={starSize} className={shown.rated ? "fill-primary text-primary" : "text-muted-foreground"} />
             <span className={`${textSize} font-medium text-muted-foreground`}>
-              {summary.text}
+              {shown.text}
             </span>
-            {showCount && summary.rated && (
+            {showCount && shown.rated && (
               <span className={`${textSize} text-muted-foreground`}>({count})</span>
             )}
           </button>

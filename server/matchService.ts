@@ -11,7 +11,7 @@ export interface ScoredMatch {
   lastActive: Date | null;
   showOnlineStatus?: boolean;
   interests: string[];
-  distance?: number;
+  distance?: number | null;
   ageRange?: string;
   gender?: string;
   bio?: string;

@@ -16,4 +16,13 @@ describe("sanitizeSecurityMetadata", () => {
     expect(sanitizeSecurityMetadata({ sessionId: "short" }).sessionId).toBe("short");
     expect(sanitizeSecurityMetadata({ userId: "u1" }).sessionId).toBeUndefined();
   });
+
+  it("never lets a readable IP address through, and keeps a hash", () => {
+    for (const ip of ["203.0.113.7", "::ffff:203.0.113.7", "2001:db8::1", "fe80::1%en0", " 203.0.113.7 "]) {
+      expect(sanitizeSecurityMetadata({ ipAddress: ip }).ipAddress).toBe("[address removed: not hashed]");
+    }
+    const hash = "a3f1".repeat(16);
+    expect(sanitizeSecurityMetadata({ ipAddress: hash }).ipAddress).toBe(hash);
+    expect(sanitizeSecurityMetadata({ ipAddress: undefined }).ipAddress).toBeUndefined();
+  });
 });

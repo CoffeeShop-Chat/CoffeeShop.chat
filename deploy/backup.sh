@@ -79,8 +79,17 @@ mv "$PARTIAL" "$OUT"
 rclone copy "$OUT" "$RCLONE_REMOTE"
 
 # Prune local + remote copies older than retention (plain and encrypted names).
-find "$BACKUP_DIR" -name 'geowhisper-*.sql.gz*' -mtime +"$RETENTION_DAYS" -delete
-rclone delete --min-age "${RETENTION_DAYS}d" "$RCLONE_REMOTE" || true
+# Only this script's own files, on both sides: the remote folder is not ours
+# alone, and without the filter rclone deletes every old file it finds there.
+OWN_FILES='geowhisper-*.sql.gz*'
+find "$BACKUP_DIR" -name "$OWN_FILES" -mtime +"$RETENTION_DAYS" -delete
+# A prune that fails must not pass as a good run: old copies would pile up on
+# the remote past the time the Privacy Policy gives for backups.
+if ! rclone delete --min-age "${RETENTION_DAYS}d" --include "$OWN_FILES" "$RCLONE_REMOTE"; then
+  echo "ERROR: backup $OUT was written and uploaded, but pruning old copies on $RCLONE_REMOTE FAILED." >&2
+  echo "       Copies older than $RETENTION_DAYS days are still there. Check the remote, then run this script again." >&2
+  exit 2
+fi
 
 if [ -n "$RECIPIENT" ]; then
   echo "backup complete: $OUT ($SIZE bytes, encrypted)"
