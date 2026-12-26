@@ -22,6 +22,8 @@
     "moderation:observe": "tsx scripts/evaluateObservation.ts",
     "moderation:evaluate": "tsx scripts/evaluateModeration.ts",
     "db:push": "drizzle-kit push",
+    "db:push:guarded": "tsx scripts/guardedDbPush.ts",
+    "db:check": "tsx scripts/guardedDbPush.ts --check",
     "seed:trivia": "tsx server/seedTriviaQuestions.ts",
     "ensure:trivia": "tsx scripts/ensure-trivia-questions.ts",
     "export:trivia": "tsx scripts/export-trivia-questions.ts",

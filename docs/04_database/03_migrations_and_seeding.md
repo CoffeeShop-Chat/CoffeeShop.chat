@@ -13,7 +13,15 @@ npm run db:push
 
 Use `db:push` for:
 - Local development iteration
-- Deploying schema changes to a Neon database
+- A database you can throw away
+
+**Production uses `npm run db:push:guarded`** (`scripts/guardedDbPush.ts`), never a bare push. `drizzle-kit push --force` drops every table and column the code does not declare, and it exits 0 even when the database refuses a statement. The guarded step:
+
+1. reads the database and stops, changing nothing, if a push would drop a table or column that is not named in `ALLOW_SCHEMA_DROPS` (exact `table` or `table.column` names, comma-separated, for one run);
+2. runs `drizzle-kit push --force` and fails if it exits non-zero or prints a database error;
+3. reads the database again and fails unless every declared table, column, index, unique rule and foreign key is there, and every allowed drop is gone.
+
+`npm run db:check` does step 1 only and also lists what a push would create. It changes nothing and exits 1 when the push would be refused. The checks live in `server/schemaGuard.ts`; tables that belong to an extension (PostGIS's `spatial_ref_sys`) are left out, as in `drizzle.config.ts`. See the [deployment runbook](../03_hosting/06_hetzner_deployment.md) (B9) for how a deploy and a rollback use it.
 
 `drizzle-kit generate` + `drizzle-kit migrate` can be used if you need an explicit, reviewable SQL trail (useful for auditing or staging environments).
 

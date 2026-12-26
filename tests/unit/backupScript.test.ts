@@ -148,3 +148,51 @@ describe("deploy/backup.sh — safety checks that predate encryption", () => {
     expect(calls()).toMatch(/rclone delete --min-age 14d /);
   });
 });
+
+// The remote folder is not this script's alone. Until 2026-12-26 the remote
+// prune deleted every file older than the retention there, whatever its name,
+// and a prune that failed was swallowed (`|| true`), so a run could say "backup
+// complete" while old copies piled up past the 30 days the Privacy Policy gives.
+describe("deploy/backup.sh — pruning the remote copies", () => {
+  it("deletes only this app's dumps on the remote, never another file kept beside them", () => {
+    const result = run();
+    expect(result.status).toBe(0);
+    const prune = calls().split("\n").find((line) => line.startsWith("rclone delete")) ?? "";
+    expect(prune).toContain("--min-age 14d");
+    expect(prune).toContain("--include geowhisper-*.sql.gz*");
+    expect(prune).toMatch(/ onedrive:geowhisper-backups$/);
+  });
+
+  it("uploads before it prunes", () => {
+    run();
+    const order = calls().split("\n").filter((line) => line.startsWith("rclone ")).map((line) => line.split(" ")[1]);
+    expect(order).toEqual(["copy", "delete"]);
+  });
+
+  it("fails the run, loudly, when the remote prune fails, with the new backup safe", () => {
+    stub("rclone", 'echo "rclone $*" >> "$STUB_LOG"\nif [ "$1" = "delete" ]; then echo "remote says no" >&2; exit 3; fi');
+    const result = run();
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/pruning old copies on onedrive:geowhisper-backups FAILED/);
+    expect(result.stdout).not.toContain("backup complete");
+    // The backup itself was written and uploaded before the prune was tried.
+    expect(files()).toHaveLength(1);
+    expect(calls()).toMatch(/rclone copy /);
+    expect(result.stdout + result.stderr).toMatch(/written and uploaded/);
+  });
+
+  it("does not prune anything when the upload failed", () => {
+    stub("rclone", 'echo "rclone $*" >> "$STUB_LOG"\nif [ "$1" = "copy" ]; then exit 5; fi');
+    fs.mkdirSync(backups);
+    const old = new Date(Date.now() - 20 * 24 * 3600 * 1000);
+    fs.writeFileSync(path.join(backups, "geowhisper-20260101-000000.sql.gz.age"), "old");
+    fs.utimesSync(path.join(backups, "geowhisper-20260101-000000.sql.gz.age"), old, old);
+
+    const result = run();
+
+    expect(result.status).not.toBe(0);
+    expect(calls()).not.toContain("rclone delete");
+    expect(files()).toContain("geowhisper-20260101-000000.sql.gz.age");
+  });
+});

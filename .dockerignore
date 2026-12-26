@@ -10,6 +10,13 @@ logs
 docs/superpowers
 coverage
 
+# Never in an image: the nightly database dumps (deploy/backup.sh writes them
+# to ./backups on the server), local trivia batches and private review papers.
+# Whatever the build copies also stays in the rollback images.
+backups
+data
+.moderation-review
+
 # Keep local QA fixtures, enrollment tooling and test output out of both images.
 tests
 scripts/browser-walkthrough.py

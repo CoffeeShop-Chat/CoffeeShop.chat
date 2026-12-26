@@ -55,7 +55,7 @@ for a near-zero RPO, keeping these scripts as the portable fallback.
 
 The single-VPS production stack does not use the two scripts above. Its nightly job is
 `deploy/backup.sh`: `pg_dump` → gzip → `age` (public-key encryption) → local folder + `rclone`
-to OneDrive, 14-day retention. The dumps are encrypted before they reach the disk and the
+to OneDrive, 14-day retention (the prune deletes only its own `geowhisper-*.sql.gz*` files, and a failed remote prune fails the run with exit code 2). The dumps are encrypted before they reach the disk and the
 private key is kept off the server; setup and the restore drill are in
 [B8 of the deployment guide](../03_hosting/06_hetzner_deployment.md). The developer-machine
 scripts above still write unencrypted dumps.

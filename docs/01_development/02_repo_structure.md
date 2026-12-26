@@ -182,6 +182,7 @@ server/
 ├── minorContactRules.ts   # Pure child-safety rules: abuse-material requests; advances after an under-18 age statement (flag only)
 ├── contentFlagReports.ts  # Files flagger hits as SupportBot 'auto' reports + evidence (flag only; dedupe + daily cap)
 ├── dbPoolConfig.ts        # Pool size, wait/idle timeouts, per-statement limit from env (pure; used by db.ts)
+├── schemaGuard.ts         # Checks around the deploy's schema step: what a push would drop, what is missing afterwards, ALLOW_SCHEMA_DROPS (used by scripts/guardedDbPush.ts)
 ├── lastActive.ts          # users.last_active write throttle (skip when under a minute old)
 ├── migrations/            # Idempotent, advisory-lock-guarded schema touch-ups run at startup
 │                          #   (self-heal what db:push can't apply cleanly on a populated DB; no-op once applied)
@@ -339,6 +340,7 @@ Standalone Node/TypeScript utility scripts (run with `tsx`) plus operational she
 |------|---------|
 | `scripts/renderBrandAssets.mjs` | Writes every static copy of the CoffeeShop mark from one 24 x 24 drawing: the SVG sources (tab icon, logo files, share card, app icon) and, through headless Chrome, the PNGs (browser-notification icon, share card, iPhone and Play Store icons, Android 7 launcher icons, the in-app glyph, the iPhone launch mark). `node scripts/renderBrandAssets.mjs`; `CHROME_BIN` overrides the browser. The hand-written copies (`CoffeeMark.tsx`, the Android vector drawables) are pinned to it by `tests/unit/cupMark.test.ts` and `mobile/src/utils/brandAssets.test.ts` |
 | `scripts/ensure-trivia-questions.ts` | Checks minimum trivia question count and seeds if below threshold (`npm run ensure:trivia`) |
+| `scripts/guardedDbPush.ts` | Production's schema step (`npm run db:push:guarded`): refuses a push that would drop a table or column not named in `ALLOW_SCHEMA_DROPS`, runs `drizzle-kit push --force`, then fails unless the database holds everything the code declares. `npm run db:check` is its read-only form |
 | `scripts/backfill-trivia-hash.ts` | Computes `normalized_hash` for all existing questions and NULLs the hash on deactivated duplicates — run before `db:push` on DBs that already have questions (`npm run backfill:trivia:hash`) |
 | `scripts/ensureAvatarsPopulated.ts` | Back-fills missing `avatarUrl` for existing users |
 | `scripts/populateAvatars.ts` | Bulk-generates avatars from DiceBear |

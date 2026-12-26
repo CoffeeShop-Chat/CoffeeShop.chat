@@ -19,11 +19,11 @@ on/around the Hetzner box. Tick each before announcing the launch.
 Copy `.env.production.example` → `.env.production` and fill real values. The template now lists
 every launch-critical var.
 
-- ☐ **Joining rule:** set `INVITE_GATE_ENABLED=true` for the first boot and mint invite codes (`scripts/mintInviteCodes.ts --count N`) — distribute one per invitee. Without it, signup is open to anyone with the URL. The rule can later be changed in the admin panel's Joining tab (or `PUT /api/admin/join-policy` for scripting), which then overrides this variable. **After boot, confirm the startup log line reads `Joining rule: CODE — signup is restricted` and `GET /api/join/policy` returns `"rule":"code"`** — the variable matches truthy values but a typo still fails open, so verify it (audit A3). If you choose a nearby rule for a venue, note that sign-up is limited per IP address to 5 account creations per hour (and 10 location checks per minute), refused attempts included; people on one venue Wi-Fi usually share an address, so only about five can join per hour from it. Known limit, not yet tuned for venues.
+- ☐ **Joining rule:** set `INVITE_GATE_ENABLED=true` for the first boot and mint invite codes (`scripts/mintInviteCodes.ts --count N`) — distribute one per invitee. Without it, signup is open to anyone with the URL. The rule can later be changed in the admin panel's Joining tab (or `PUT /api/admin/join-policy` for scripting), which then overrides this variable. **After boot, confirm the startup log line reads `Joining rule: CODE — signup is restricted` and `GET /api/join/policy` returns `"rule":"code"`** — the variable matches truthy values but a typo still fails open, so verify it (audit A3). If you choose a nearby rule for a venue, note that sign-up is limited per IP address to `SIGNUP_LIMIT_PER_HOUR` attempts an hour (default 50, see the next item) and per browser to five an hour (and 10 location checks per minute), refused attempts included; people on one venue Wi-Fi usually share an address, so no more than that many can join per hour from it. Known limit, not yet tuned for venues.
 - ☐ **Sign-up limit (`SIGNUP_LIMIT_PER_HOUR`)** — confirm the startup log shows the intended shared IP ceiling (default 50 attempts per hour). Check for an old explicit value of 5. Each signup cookie also has a five-attempt hourly budget. Test several clients behind one network and monitor 429s before adjusting limits.
 - ☐ **Admin second sign-in step (`ADMIN_TWO_STEP_KEY`)** — **required.** `openssl rand -hex 32`. Without a valid key nobody can sign in to the admin panel (503). After boot, confirm the startup log line reads `Admin two-step sign-in: key set (ADMIN_TWO_STEP_KEY)`. Keep a copy somewhere safe: if it is lost, every admin sets the step up again (`scripts/resetAdminTwoStep.ts`).
 - ☐ **Admin panel address (`ADMIN_PANEL_PATH`)** — optional. Unset, the panel is at `/admin`. Set one path segment of your own (letters, digits, `-`, `_`) to keep scanners off the obvious address; it is a hurdle, not protection. After boot, confirm the startup log line reads `Admin panel: custom address set (ADMIN_PANEL_PATH)` — a value that is not one plain segment is ignored and the line says so. The value itself is never logged, so keep a note of it.
-- ☐ **`VITE_GA4_MEASUREMENT_ID`** — **leave UNSET at launch.** GA4 analytics is off when unset; do not enable it until a cookie-consent gate exists, because the client would otherwise send coarse location + demographics to Google without consent (audit A1). (The `.env.production.example` value is a placeholder — clear it.)
+- ☐ **`VITE_GA4_MEASUREMENT_ID`** — optional; decide it before the build. Unset, nothing is loaded from Google. Set (your own GA4 property's `G-…` ID), the website asks each visitor first and loads Google Analytics only after **Allow** (the consent prompt, since 2026-12-26), reports public pages only, and sends country and account type but no age, gender or interests. The Privacy Policy must describe it (the current one does). The value is baked into the page at build time, so changing it needs a rebuild, not a restart. `.env.production.example` leaves it empty.
 - ☐ **`FREE_PRO_UNTIL`** — **LAUNCH BLOCKER.** Set to ~launch + 6 months (UTC ISO-8601, e.g.
   `2027-06-30T00:00:00Z`). If unset, **no user gets Pro features** (ghost mode etc. return 403),
   silently breaking the free-Pro launch plan. See `docs/...` / `server/entitlements.ts`.
@@ -33,7 +33,7 @@ every launch-critical var.
   which is localhost → CORS would reject every browser request).
 - ☐ **`RESEND_API_KEY` + `FROM_EMAIL`** — required for verification / magic-link / password-reset
   emails (a verified Resend sender).
-- ☐ **`SENTRY_DSN`** — server error capture from day one.
+- ☐ **`SENTRY_DSN`** — optional, and unset on coffeeshop.chat. The Privacy Policy does not list Sentry as a recipient of data: before setting it, add it there (what is sent and where) and check what an error event carries. Without it, errors are in the server log only.
 - ☐ **`FIREBASE_SERVICE_ACCOUNT_JSON`** — the Firebase service account key as one single-quoted line
   of JSON, for push notifications. Optional; without it the server sends no push at all. A key file
   path does not work in the container. Verify after boot: `GET /api/server-info` shows a
@@ -81,7 +81,7 @@ every launch-critical var.
 
 - ☐ **External uptime probe + alert** on `GET https://coffeeshop.chat/api/health` (e.g. UptimeRobot
   / Better Uptime, 5-min interval, email/Telegram alert). Nothing detects an outage today.
-- ☐ Confirm Sentry is receiving events (trigger a test error or check the dashboard).
+- ☐ Only if `SENTRY_DSN` is set: confirm Sentry is receiving events (trigger a test error or check the dashboard).
 
 ## 6. Legal / public docs ✅ (done in-repo — verify they render in prod)
 
@@ -99,13 +99,21 @@ Most of this is automated — run the smoke script on the box (creates one throw
 user, erases it, otherwise read-mostly):
 
 ```bash
-BASE_URL=https://coffeeshop.chat INVITE_CODE=<a-minted-code> bash scripts/prod-smoke.sh
+BASE_URL=https://coffeeshop.chat EXPECT_RULE=code INVITE_CODE=<a-minted-code> bash scripts/prod-smoke.sh
 ```
 
-It checks: TLS cert valid · health/db · HTTPS-redirect + HSTS + nonce-CSP · unknown `/api`→404 ·
-invite gate (ACTIVE + no-code refused + valid-code signup) · set-location · discovery (PostGIS) ·
-**ghost mode (fails if `FREE_PRO_UNTIL` is unset)** · duel-vs-bot · magic-link request. Exit 0 = all
-hard checks passed. Then tick the remaining manual items:
+`EXPECT_RULE` is the joining rule the server is meant to have (`open`, `code`, `nearby`,
+`nearby_or_code`); the run fails if the server's rule is another one. It checks: TLS cert valid ·
+health/db · HTTPS-redirect + HSTS + nonce-CSP · unknown `/api`→404 · the joining rule itself ·
+sign-up without a code refused **with the rule's own answer** (`403 JOIN_CODE_REQUIRED`; a rate limit or
+a server error is not a refusal) · valid-code sign-up · set-location · people list (PostGIS) ·
+**ghost mode (fails if `FREE_PRO_UNTIL` is unset)** · duel-vs-bot · magic-link request · the throwaway
+account erased **and its session dead** · the admin page.
+
+Exit code 0 = every check ran and passed. 1 = a check failed. 2 = incomplete: an input was missing
+(for example no `INVITE_CODE` on a server that needs one), so a required check did not run. Only 0
+counts. Against a local server use `EXPECT_RULE=open PROFILE=local` (no TLS, header or admin-page
+requirement). Then tick the remaining manual items:
 
 - ☐ **Invite gate live:** signup with a valid minted code succeeds; signup with no/invalid code is refused.
 - ☐ Create an anonymous user; set a location; see nearby users (proves **PostGIS** works).

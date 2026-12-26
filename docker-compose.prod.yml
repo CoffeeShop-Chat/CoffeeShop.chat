@@ -59,10 +59,14 @@ services:
 
   migrate:
     build: .
-    # `db:push` needs --force: drizzle-kit push always prints an interactive
-    # confirmation (and re-emits phantom composite-constraint diffs every run),
-    # which EOFs and exits 1 in this no-TTY container. --force auto-applies.
-    command: ["sh", "-c", "npm run db:push -- --force && npm run ensure:trivia"]
+    # The schema step goes through scripts/guardedDbPush.ts, never a bare
+    # `drizzle-kit push --force`. Bare, it drops whatever the code does not
+    # declare (run from older code, that deletes what newer releases added) and
+    # it exits 0 even when the database refuses a statement. The guard refuses
+    # a drop that is not named in ALLOW_SCHEMA_DROPS and fails unless the
+    # database ends up holding everything the code declares. (Inside, --force
+    # is still needed: drizzle-kit's confirmation prompt has no TTY here.)
+    command: ["sh", "-c", "npm run db:push:guarded && npm run ensure:trivia"]
     env_file: .env.production
     logging: *default-logging
     environment:
@@ -70,6 +74,11 @@ services:
       # One-shot jobs may run long statements; the app's 5 s limit is for
       # request traffic only (server/dbPoolConfig.ts).
       DB_STATEMENT_TIMEOUT_MS: "0"
+      # Exact table / table.column names a release removes on purpose, for ONE
+      # run, given on the command line:
+      #   ALLOW_SCHEMA_DROPS=old_table $C up --no-deps --no-build migrate
+      # Never save it in .env.production.
+      ALLOW_SCHEMA_DROPS: ${ALLOW_SCHEMA_DROPS:-}
     depends_on:
       db:
         condition: service_healthy
