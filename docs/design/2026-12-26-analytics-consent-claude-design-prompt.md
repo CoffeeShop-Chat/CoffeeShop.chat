@@ -4,7 +4,9 @@
 > built with plain existing components (`client/src/components/AnalyticsConsent.tsx`). This prompt
 > requests **only the visual design** of one small prompt and one settings row.
 >
-> **Status (2026-12-26):** working version in code; design not yet requested.
+> **Status (2026-12-26):** designed, approved and implemented. Decisions: bottom-right corner from
+> 640 px up, no box while a chat is open, a "Your choice" eyebrow, 44 px buttons and the shorter body
+> text in `AnalyticsConsent.tsx`.
 
 ## Why this exists
 

@@ -4,38 +4,48 @@ import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { analyticsPath } from '@/lib/analytics';
-import { analyticsAllowed, removeAnalyticsCookies, setAnalyticsChoice, useAnalyticsConsent } from '@/lib/analyticsConsent';
+import { analyticsAllowed, removeAnalyticsCookies, setAnalyticsChoice, useAnalyticsConsent, useChatOpen } from '@/lib/analyticsConsent';
+
+// One style for both, so neither answer is pushed.
+const answer = 'h-11 border-muted-foreground';
 
 /**
  * Asks once whether Google Analytics may run. Both answers look the same and
- * take one tap; nothing waits for an answer, and no answer means no.
+ * take one tap; nothing waits for an answer, and no answer means no. Hidden
+ * while a chat is open, where it would cover the message field.
  */
 export function AnalyticsConsentBanner() {
   const { choice, offered } = useAnalyticsConsent();
+  const chatOpen = useChatOpen();
   const [location] = useLocation();
 
   // Clears cookies left from before we asked.
   useEffect(() => { if (!analyticsAllowed()) removeAnalyticsCookies(); }, []);
 
-  if (!offered || choice || !analyticsPath(location)) return null;
+  if (!offered || choice || chatOpen || !analyticsPath(location)) return null;
   return (
-    <section
-      aria-labelledby="analytics-consent-title"
-      className="fixed inset-x-3 bottom-3 z-40 mx-auto max-w-xl rounded-lg border border-border bg-card p-4 text-foreground shadow-lg"
-      data-testid="analytics-consent"
-    >
-      <h2 id="analytics-consent-title" className="font-display text-lg font-medium">May we count your visit?</h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        With your permission, Google Analytics tells us which pages and features people use. Google gets your
-        IP address and country, sets cookies, and may process this outside Bangladesh. It never gets your
-        messages or username. Everything works the same if you say no, and you can change your mind on the{' '}
-        <a href="/privacy" className="text-primary underline">Privacy page</a>.
-      </p>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Button variant="outline" onClick={() => setAnalyticsChoice('no')} data-testid="analytics-no">No thanks</Button>
-        <Button variant="outline" onClick={() => setAnalyticsChoice('yes')} data-testid="analytics-yes">Allow</Button>
-      </div>
-    </section>
+    <>
+      {/* Room to scroll the page's last button clear of the box, where the two overlap. */}
+      <div aria-hidden="true" className="h-[310px] xl:hidden" />
+      <section
+        aria-labelledby="analytics-consent-title"
+        className="fixed inset-x-3 bottom-3 z-40 rounded-lg border border-border bg-card p-4 text-foreground shadow-lg sm:bottom-6 sm:left-auto sm:right-6 sm:w-[376px]"
+        data-testid="analytics-consent"
+      >
+        <div className="font-mono text-[10.5px] uppercase leading-4 tracking-eyebrow text-crema-text">Your choice</div>
+        <h2 id="analytics-consent-title" className="mt-0.5 font-display text-xl font-medium leading-[26px]">May we count your visit?</h2>
+        <p className="mt-1.5 text-[13.5px] leading-5 text-muted-foreground">
+          Google Analytics would tell us which pages and features people use. Google gets your IP address and
+          country, sets cookies, and may process this outside Bangladesh. It never gets your messages or
+          username. Everything works the same if you say no. Change your mind any time on the{' '}
+          <a href="/privacy" className="text-crema-text underline">Privacy page</a>.
+        </p>
+        <div className="mt-3.5 grid grid-cols-2 gap-2">
+          <Button variant="outline" className={answer} onClick={() => setAnalyticsChoice('no')} data-testid="analytics-no">No thanks</Button>
+          <Button variant="outline" className={answer} onClick={() => setAnalyticsChoice('yes')} data-testid="analytics-yes">Allow</Button>
+        </div>
+      </section>
+    </>
   );
 }
 

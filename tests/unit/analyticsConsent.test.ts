@@ -60,6 +60,16 @@ describe("analytics consent", () => {
     expect(cleared.some((c) => /sessionHint|_gather/.test(c))).toBe(false);
   });
 
+  it("waits while a chat is open, also when one chat replaces another", async () => {
+    const { holdAnalyticsQuestion, analyticsQuestionHeld } = await lib();
+    const first = holdAnalyticsQuestion();
+    const second = holdAnalyticsQuestion();
+    first();
+    expect(analyticsQuestionHeld()).toBe(true);
+    second();
+    expect(analyticsQuestionHeld()).toBe(false);
+  });
+
   it("still honours the choice for this page when storage is blocked", async () => {
     win.localStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
     const { setAnalyticsChoice, analyticsAllowed } = await lib();

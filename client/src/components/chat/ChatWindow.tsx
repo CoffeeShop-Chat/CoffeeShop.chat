@@ -28,6 +28,7 @@ import { botAvatar } from '@/lib/avatar';
 import { UserReportDialog } from '@/components/user-report-dialog';
 import { ClickableStarRating } from '@/components/clickable-star-rating';
 import { trackChatSessionStart, trackChatMessage } from '@/lib/analytics';
+import { useHoldAnalyticsQuestion } from '@/lib/analyticsConsent';
 import { isBot } from '@/lib/botUtils';
 import { readChatHistory } from '@/lib/chatHistory';
 import { chatSendRoute } from '@/lib/chatSendRoute';
@@ -97,6 +98,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   // Replying to one particular message: the message being answered, and the
   // original that is ringed for a moment after a click on its quote.
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  useHoldAnalyticsQuestion();
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
