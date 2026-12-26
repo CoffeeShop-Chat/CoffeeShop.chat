@@ -146,6 +146,8 @@ try {
   // when SIGNUP_LIMIT_PER_HOUR was set to something unreadable and ignored.
   const { signupLimitStartupLine } = await import("./security");
   log(signupLimitStartupLine());
+  const { turnstileStartupLine } = await import("./turnstile");
+  log(turnstileStartupLine());
   log(adminPanelStartupLine());
   const { resolveTwoStepKey, twoStepStartupLine } = await import("./adminTwoStepSecrets");
   log(twoStepStartupLine(resolveTwoStepKey(process.env).status));

@@ -200,6 +200,7 @@ Per-category titles (e.g. "Tech Genius") earned by skill + regular play in human
 | Health-check endpoint | Done | `GET /api/health` exposes liveness |
 | Off-machine database backups | Done | pg17 `pg_dump` → OneDrive on a daily launchd schedule, with a tested restore |
 | Configurable sign-up rate limit | Done | Five attempts per signup cookie per hour and a separate shared IP ceiling of 50 by default (`SIGNUP_LIMIT_PER_HOUR`). See [Security Baseline](../08_security/01_security_baseline.md) §2 |
+| Human check at sign-up | Built, off | Cloudflare Turnstile on web, Android and iOS (`server/turnstile.ts`). Waits for the keys and for app releases that carry it |
 | Encrypted production backups | Done | `deploy/backup.sh` encrypts each nightly dump with `age` to `BACKUP_AGE_RECIPIENT` before it touches the disk or OneDrive; the private key stays off the server; the script refuses to write a readable dump unless `BACKUP_ALLOW_PLAINTEXT=yes` |
 | Admin panel address as a server setting | Done | `ADMIN_PANEL_PATH` (default `/admin`); no admin address in the client bundle, `robots.txt` or the repository |
 | Client and mobile error tracking | Planned | Sentry is server-side only; browser and React Native error capture not yet wired up |

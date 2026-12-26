@@ -156,6 +156,7 @@ server/
 ├── aroundDiscovery.ts       # Widening of the people list in quiet areas (24-hour snapshot, steps)
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── repeatMessages.ts       # Keyed fingerprints of a message, to refuse the same text sent to many people
+├── turnstile.ts            # Sign-up human check (Cloudflare Turnstile): keys, token check, the apps' /human-check page
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
 ├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)

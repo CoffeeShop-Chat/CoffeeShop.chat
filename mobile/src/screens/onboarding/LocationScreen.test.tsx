@@ -14,6 +14,11 @@ let mockUserData: object | undefined;
 jest.mock('@services/authApi', () => ({authApi: {createAnonymousUser: (...a: unknown[]) => mockCreate(...a)}}));
 jest.mock('@services/joinApi', () => ({joinApi: {clearPolicyCache: () => mockClearPolicyCache()}}));
 jest.mock('@contexts/UserContext', () => ({useUser: () => ({setUser: (...a: unknown[]) => mockSetUser(...a)})}));
+const mockGetToken = jest.fn();
+jest.mock('@components/HumanCheck', () => {
+  const {HumanCheckError} = jest.requireActual('../../utils/humanCheck');
+  return {HumanCheckError, useHumanCheck: () => ({getToken: mockGetToken, element: null})};
+});
 jest.mock('@components/TablesFullNotice', () => ({TablesFullNotice: () => null}));
 jest.mock('@/hooks/useAppActive', () => ({useAppActive: () => mockAppActive}));
 jest.mock('@components/LocationSelector', () => ({__esModule: true, default: () => null}));
@@ -48,6 +53,7 @@ const submit = async (userData: object, rejection: string) => {
 beforeEach(() => {
   jest.restoreAllMocks();
   mockCreate.mockReset();
+  mockGetToken.mockReset();
   mockSetUser.mockReset();
   mockAppActive = true;
   mockClearPolicyCache.mockReset();
@@ -328,5 +334,29 @@ describe('LocationScreen — refused because every place is taken, or by the net
     await start(new Error('429: Too many accounts created from this IP, please try again later.'));
     expect(node('signup-hold-network')).toHaveLength(0);
     expect(alertSpy).toHaveBeenCalledWith('Error', '429: Too many accounts created from this IP, please try again later.');
+  });
+});
+
+describe('LocationScreen — sign-up check', () => {
+  const {HumanCheckError} = jest.requireActual('../../utils/humanCheck');
+
+  it('sends the token with the sign-up', async () => {
+    mockGetToken.mockResolvedValue('tok');
+    await submit(base, '500: nope');
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({username: 'pat'}), 'tok');
+  });
+
+  it('sends nothing when the check fails, and says so', async () => {
+    mockGetToken.mockRejectedValue(new HumanCheckError('failed'));
+    const spy = await submit(base, 'unused');
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(spy.mock.calls[0][0]).toBe("Couldn't check you're a person");
+  });
+
+  it('sends nothing and says nothing when the person cancels', async () => {
+    mockGetToken.mockRejectedValue(new HumanCheckError('cancelled'));
+    const spy = await submit(base, 'unused');
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
   });
 });
