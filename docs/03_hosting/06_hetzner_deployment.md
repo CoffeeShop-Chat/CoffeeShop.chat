@@ -1,4 +1,10 @@
-# Hetzner CX22 Deployment
+# Single-VPS deployment (written for a Hetzner CX22)
+
+> **coffeeshop.chat runs on a Contabo VPS in the EU** (4 vCPU / 8 GB when this note was
+> written), not on Hetzner: the cheap Hetzner lines were sold out on the day of the first
+> deploy. This runbook was followed as written; only the provider's console (B1) differs.
+> The file keeps its name because other documents link to it. The Privacy Policy names the
+> real host.
 
 This is the pre-launch production host for GeoWhisper. The deployment vehicle is
 `docker-compose.prod.yml` (PostGIS Postgres + Caddy auto-HTTPS + the Node app), which
@@ -279,6 +285,18 @@ Expected output ends with `backup complete: … (<N> bytes, encrypted)`. Confirm
 ```bash
 rclone ls onedrive:geowhisper-backups
 ```
+
+   After the upload the script prunes copies older than `RETENTION_DAYS` (14) on the server
+   and on the remote. It touches only its own files (`geowhisper-*.sql.gz*`), so anything
+   else kept in the remote folder stays. If the remote prune fails the run ends with
+   `ERROR: … pruning old copies on … FAILED` and exit code 2: the new backup is safe, but
+   old copies are still on the remote, past the 30 days the Privacy Policy gives for
+   backups if it keeps failing. Look for that line in `backups/backup.log`.
+
+   `backups/` sits inside the checkout but is listed in `.dockerignore`, so the dumps never
+   enter an image (until 2026-12-26 the list did not name it, so nothing kept the dumps out
+   of a build or of the rollback images made from it). To confirm after a build: `docker run --rm geowhisper-app ls /app/backups`
+   must fail with "No such file or directory".
 
 4. Add a nightly cron (as `deploy`):
 
