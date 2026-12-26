@@ -38,7 +38,7 @@ Vite reads `vite.config.ts`. Key configuration facts:
 - **Path aliases:** `@` → `client/src`, `@shared` → `shared/`.
 - **GA4 injection:** A custom `html-transform` plugin replaces `%VITE_GA4_MEASUREMENT_ID%` in the HTML template with the literal value from `vite.config.ts` (currently `G-XXXXXXXXXX`). This means the GA4 ID is baked in at build time regardless of the runtime env var.
 - **No Replit plugins:** The former `@replit/*` Vite plugins (including `vite-plugin-cartographer`) have been removed; the build is platform-neutral.
-- **Asset hashing:** Vite appends content hashes to JS and CSS filenames. The server sets `Cache-Control: public, max-age=31536000, immutable` for these versioned files.
+- **Asset hashing:** Vite appends content hashes to JS and CSS filenames. The server sets `Cache-Control: public, max-age=31536000, immutable` for these versioned files and for the fonts the build emits (`cacheControlFor()` in `server/staticServing.ts`).
 
 A representative build output (from `DEPLOYMENT_SUMMARY.md`):
 

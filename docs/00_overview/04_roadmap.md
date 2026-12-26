@@ -81,7 +81,7 @@ The earlier provider-based plan remains unimplemented. The [local DM pilot](../0
 | Item | Status | Notes |
 |------|--------|-------|
 | Gzip/brotli compression | Done | `compression()` middleware at level 6 in `server/index.ts` |
-| Static asset cache headers (hashed JS/CSS immutable, images 30 days) | Done | Implemented in production static-file middleware in `server/index.ts` |
+| Static asset cache headers (hashed JS/CSS/fonts immutable, images 30 days) | Done | `cacheControlFor()` in `server/staticServing.ts`, applied only to a file being served. Fixed 2026-12-26: the old rule in `server/index.ts` did not recognise Vite's base64url hashes, so the main script and style were never cached |
 | Enable PostGIS on production database | Planned | `ST_DWithin` queries fail silently without the extension; run `db/migrations/enable_postgis.sql` against the production Neon instance |
 | Add database indexes for performance | Planned | Migration file `migrations/0001_add_performance_indexes.sql` exists; verify it has been applied in production (conversations, messages, posts, users, ratings tables all have open index recommendations in `ACTION_PLAN.md`) |
 | Pagination on `GET /api/users/active` | Done | `page`/`limit` on the server; "Load more" on web and in the app |

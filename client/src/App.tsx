@@ -20,6 +20,7 @@ import Terms from "@/pages/terms";
 import Privacy from "@/pages/privacy";
 import ChildSafety from "@/pages/child-safety";
 import About from "@/pages/about";
+import LegalArchive from "@/pages/legal-archive";
 import AdminPanel from "@/pages/admin";
 import AdminLogin from "@/pages/adminLogin";
 import AdminPasswordResetRequest from "@/pages/adminPasswordResetRequest";
@@ -31,6 +32,7 @@ import Friends from "@/pages/friends";
 import NotFound from "@/pages/not-found";
 import { AgeVerification } from "./components/AgeVerification";
 import { adminPanelBase } from "@/lib/adminPanelPath";
+import { isPolicyPage } from "@/lib/policyPages";
 
 // Duels now lives as a tab inside the app (Home #duels). Redirect any direct
 // /duels URL onto the tab so there's a single Duels surface (with the tab bar).
@@ -87,7 +89,7 @@ function Router() {
     trackPageView(location);
   }, [location, choice]);
 
-  if ((underReview || banned) && !adminBase && !["/privacy", "/terms", "/child-safety", "/about"].includes(location)) {
+  if ((underReview || banned) && !adminBase && !isPolicyPage(location)) {
     return <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-5 px-6">
       {banned ? <BanAppeal /> : <>
       <h1 className="font-display text-3xl">Account under review</h1>
@@ -112,6 +114,8 @@ function Router() {
       <Route path="/privacy" component={Privacy} />
       <Route path="/child-safety" component={ChildSafety} />
       <Route path="/about" component={About} />
+      <Route path="/legal/archive" component={LegalArchive} />
+      <Route path="/legal/archive/:name" component={LegalArchive} />
       <Route path="/verify-email/:token" component={VerifyEmail} />
       <Route path="/magic-link/:token" component={MagicLink} />
       <Route path="/password-reset/:token" component={PasswordReset} />

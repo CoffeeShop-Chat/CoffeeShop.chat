@@ -19,3 +19,20 @@ export function starsFromStored(stored: number | null | undefined): number {
   if (typeof stored !== "number" || !Number.isFinite(stored) || stored <= 0) return 0;
   return Math.min(5, stored / 100);
 }
+
+/**
+ * The rating a people-list row already carries, ready for a rating display:
+ * stars and how many ratings. A count of zero is "no ratings", whatever the
+ * stored average says. Undefined when the row does not carry both fields; the
+ * display then asks the server itself, as it does where no row is at hand.
+ */
+export function summaryFromStored(row: {
+  averageRating?: number | null;
+  ratingCount?: number | null;
+}): { rating: number | null; count: number } | undefined {
+  const { averageRating, ratingCount } = row;
+  if (ratingCount == null) return undefined;
+  if (ratingCount <= 0) return { rating: null, count: 0 };
+  if (averageRating == null) return undefined;
+  return { rating: starsFromStored(averageRating), count: ratingCount };
+}

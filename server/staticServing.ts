@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { parse } from "node-html-parser";
 import express, { type RequestHandler } from "express";
@@ -24,6 +24,30 @@ function compressedAssets(distPath: string) {
 }
 
 /**
+ * Cache-Control for a file that exists, by its address; undefined leaves
+ * express.static's default (keep nothing without asking the server again).
+ *
+ * A script, style or font that Vite emitted carries a content hash in its name
+ * (`index-R-cpQYK6.js`: a dash, eight base64url characters, the extension), so
+ * its bytes never change and the browser may keep it for a year. Only those
+ * three kinds, and only directly under /assets: client/public/assets is copied
+ * there as it is, and a picture such as `logo-cup-dark.svg` has the same shape
+ * of name without being fingerprinted (the folder holds pictures only, pinned
+ * in tests/unit/staticServing.test.ts).
+ *
+ * Call it only for a file that is being served. The old rule ran in front of
+ * the file handler and put the year on a 404 as well.
+ */
+export function cacheControlFor(urlPath: string): string | undefined {
+  if (/^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|ttf|otf|eot)$/.test(urlPath)) {
+    return "public, max-age=31536000, immutable";
+  }
+  if (/\.(?:jpg|jpeg|png|gif|svg|webp|avif|ico)$/.test(urlPath)) return "public, max-age=2592000"; // 30 days
+  if (/\.html$/.test(urlPath)) return "no-cache, no-store, must-revalidate";
+  return undefined;
+}
+
+/**
  * Static files from the built client — except the page itself. `/` and
  * `/index.html` must fall through to the HTML fallback in server/index.ts,
  * which adds the CSP nonce to inline scripts (the analytics loader). When
@@ -32,7 +56,16 @@ function compressedAssets(distPath: string) {
  */
 export function staticFiles(distPath: string): RequestHandler {
   const assets = compressedAssets(distPath);
-  const serve = express.static(distPath, { index: false });
+  const serve = express.static(distPath, {
+    index: false,
+    // A folder without an index page goes on to the app as it is. The default
+    // redirect turned /legal/archive into /legal/archive/ on the way.
+    redirect: false,
+    setHeaders: (res, filePath) => {
+      const cache = cacheControlFor("/" + relative(distPath, filePath).split(sep).join("/"));
+      if (cache) res.setHeader("Cache-Control", cache);
+    },
+  });
   return (req, res, next) => {
     if (req.path === "/index.html") return next();
     // A build file that doesn't exist is a 404, never the page: a tab opened
@@ -48,11 +81,14 @@ export function staticFiles(distPath: string): RequestHandler {
           if (encoding === "gzip" || encoding === "br") {
             res.type(req.path.endsWith(".js") ? "js" : "css");
             res.setHeader("Content-Encoding", encoding);
+            const cache = cacheControlFor(req.path);
+            if (cache) res.setHeader("Cache-Control", cache);
             return res.send(asset[encoding]);
           }
         }
       }
-      return serve(req, res, () => res.status(404).type("text/plain").send("Not found"));
+      // Never kept: the same name may exist after the next deploy.
+      return serve(req, res, () => res.status(404).set("Cache-Control", "no-store").type("text/plain").send("Not found"));
     }
     return serve(req, res, next);
   };
