@@ -5,6 +5,7 @@ import { isJoinRefused, type JoinPass } from '@/lib/joinPolicy';
 import { choiceLabel, refusalKind, type RefusalKind } from '@/lib/signupHold';
 import { useUser } from '@/contexts/UserContext';
 import { apiRequest } from '@/lib/queryClient';
+import { getHumanCheckToken, HumanCheckError } from '@/lib/humanCheck';
 import { useToast } from '@/hooks/use-toast';
 import { BrandedLoader } from '@/components/ui/BrandedLoader';
 import {
@@ -93,7 +94,11 @@ export default function Home() {
 
   const createAnonymousUserMutation = useMutation({
     mutationFn: async (userData: AnonymousSignup) => {
-      const response = await apiRequest('POST', '/api/users/anonymous', userData);
+      // A fresh token for every attempt: each works once, for five minutes.
+      const turnstileToken = await getHumanCheckToken();
+      // "Start over" was pressed while the check was running: send nothing.
+      if (startedOver.current) throw new HumanCheckError('cancelled');
+      const response = await apiRequest('POST', '/api/users/anonymous', { ...userData, turnstileToken });
       return response.json();
     },
     onSuccess: (data) => {
@@ -126,6 +131,14 @@ export default function Home() {
         return;
       }
       setHold(null);
+
+      // The check did not finish. Their answers are kept; they can press again.
+      if (error instanceof HumanCheckError) {
+        if (error.reason !== 'cancelled') {
+          toast({ title: "Couldn't check you're a person", description: error.message, variant: "destructive" });
+        }
+        return;
+      }
 
       console.error('Create user error:', error);
       console.error('Error message:', error.message);

@@ -18,6 +18,8 @@ All REST endpoints are mounted under `/api`. The WebSocket endpoint is `/ws`. Bo
 |--------|------|---------|
 | `POST` | `/api/users/anonymous` | Create an anonymous user and session. No auth required. Returns user + sets `sessionToken` cookie. A signup pause returns `503`, code `SIGNUP_BUSY` and `Retry-After: 60`. The per-address hourly limit returns `429` with JSON `{ code: "SIGNUP_NETWORK_LIMIT", message }` (plain text before 2026-12-23); the per-browser allowance keeps its plain-text `429`. The web app (`client/src/pages/home.tsx`) and the Android app (`mobile/src/screens/onboarding/LocationScreen.tsx`) keep the person's answers on both and retry. |
 | `GET` | `/api/signup/status` | Public, no session. Returns `{ full: boolean }` with `Cache-Control: no-store`: `true` at the active-account limit or while an automatic pause holds. Never a count or a reason. Polled every 30 s by the web and Android sign-up steps for the early notice. Does not reflect the proxy's manual pause file. |
+| `GET` | `/api/signup/check` | Public. `{ siteKey: string \| null }`, `no-store`. `null` = this server asks for no human check. `503 HUMAN_CHECK_UNAVAILABLE` when its Turnstile keys are unusable |
+| `GET` | `/human-check?theme=light\|dark` | Public HTML page for the apps' web view: runs Turnstile and posts `{type:'token', token}` or `{type:'error'}` to `ReactNativeWebView`. `404` when the check is off |
 | `GET` | `/api/users/me` | Get the current authenticated user (with interests). |
 | `PATCH` | `/api/users/me` | Update own profile fields (username, location, age, gender, bio). CSRF required. Also the profile **location switcher** — the three-state (GPS / City / Anywhere) payload table is documented in [Feed / Posts](#feed--posts--comments) below. |
 | `PUT` | `/api/users/profile` | Full profile update including interests. CSRF required. `ageRange`/`gender` are enum-validated against `AGE_RANGES`/`GENDERS` (non-enum → `400`, mirroring `PATCH /api/users/me`); an explicit empty/null still clears the field. |
@@ -99,6 +101,10 @@ Two hourly budgets apply. `createUserLimiter` caps a shared IP at 50 attempts by
 **Signup review**
 
 The server checks for possible ban evasion on successful signups before issuing credentials. The request and response formats are unchanged. Signals come from existing credentials, the one-hour signup cookie and the submitted profile. The server ignores client-supplied match labels and account IDs. A valid session for a banned account can limit new contact and posting for up to one hour. SupportBot explains the limit and how to appeal. See the [security baseline](../08_security/01_security_baseline.md).
+
+**`POST /api/users/anonymous` — human check**
+
+With the Turnstile keys set, the body must carry `turnstileToken`, a fresh one for every attempt (it works once, for five minutes). The server checks it with Cloudflare after validating the other fields and before the joining rule, so a refusal says nothing about an invitation code. Refusals: `403 HUMAN_CHECK_REQUIRED` (no token; an app version without the check gets this), `403 HUMAN_CHECK_FAILED`, `503 HUMAN_CHECK_UNAVAILABLE`. The server does not send Cloudflare the visitor's address and does not log or store the token.
 
 **`POST /api/users/anonymous` — invite gate behaviour**
 

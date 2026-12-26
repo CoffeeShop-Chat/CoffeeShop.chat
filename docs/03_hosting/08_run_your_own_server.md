@@ -37,6 +37,7 @@ In `.env.production`, these are the settings that matter on a server of your own
 | `INVITE_GATE_ENABLED` | `true` if the server should start invitation-only. It only sets the first joining rule; step 4 replaces it |
 | `ADMIN_TWO_STEP_KEY` | `openssl rand -hex 32` — required: without it nobody can sign in to the admin panel |
 | `ADMIN_PANEL_PATH` | optional: an address of your own for the admin panel |
+| `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | optional: a Cloudflare Turnstile widget for your own host name, to keep automated sign-ups out. Set both or neither, and name Cloudflare in your privacy policy |
 
 In `deploy/Caddyfile`, replace the site address with your host name and the `email` in the global
 block with your own (it receives certificate notices).
