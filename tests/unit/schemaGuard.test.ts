@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { index, integer, pgTable, serial, text, unique } from "drizzle-orm/pg-core";
+import { is } from "drizzle-orm";
+import { PgTable, getTableConfig, index, integer, pgTable, serial, text, unique } from "drizzle-orm/pg-core";
+import * as realSchema from "../../shared/schema";
 import {
   explain,
   guardedPush,
@@ -243,6 +245,23 @@ describe("guardedPush", () => {
     expect(result).toMatchObject({ ok: false, stage: "push" });
   });
 
+  it("says which question drizzle-kit could not ask when it gave up for want of a terminal", async () => {
+    const output = [
+      "[✓] Pulling schema from database...",
+      "· You're about to add user_ratings_convo_uq unique constraint to the table, which contains 3 items. If this statement fails, you will receive an error from the database. Do you want to truncate user_ratings table?",
+      "",
+      "Error: Interactive prompts require a TTY terminal (process.stdin.isTTY or process.stdout.isTTY is false).",
+    ].join("\n");
+    const { built } = deps([matchingDatabase()], { push: async () => ({ exitCode: 0, output }) });
+    const result = await guardedPush(built);
+
+    expect(result).toMatchObject({ ok: false, stage: "push" });
+    const problems = (result as { problems: string[] }).problems.join("\n");
+    expect(problems).toContain("could not ask");
+    expect(problems).toContain("You're about to add user_ratings_convo_uq unique constraint");
+    expect(explain(result)).toMatch(/table's column order/);
+  });
+
   it("fails when the push exits 0 with clean output but left something missing", async () => {
     const after = matchingDatabase();
     after.indexes.delete("notes_author_body_uq");
@@ -286,5 +305,36 @@ describe("explain", () => {
   it("lists what an allowed push dropped", () => {
     expect(explain({ ok: true, dropped: ["closed_inboxes"] })).toContain("closed_inboxes");
     expect(explain({ ok: true, dropped: [] })).toMatch(/matches the code/);
+  });
+});
+
+// drizzle-kit reads a unique rule's columns back from the database in the
+// table's column order, whatever order the rule was created with. A rule
+// declared in another order therefore looks changed on every push and is
+// dropped and added again. Adding a unique rule to a table that has rows makes
+// drizzle-kit ask "truncate the table?" — a question `--force` does not answer:
+// without a terminal the push gives up, prints an error and exits 0, having
+// applied nothing. On production that silently disabled the schema step from
+// the day `user_ratings` got its first row until the guard's first run
+// (2026-12-26).
+describe("the real schema", () => {
+  const tables = Object.values(realSchema).filter((value): value is PgTable => is(value, PgTable)).map((t) => getTableConfig(t));
+
+  it("declares every multi-column unique rule in the table's column order", () => {
+    const outOfOrder: string[] = [];
+    for (const table of tables) {
+      const position = new Map(table.columns.map((column, i) => [column.name, i]));
+      for (const rule of table.uniqueConstraints) {
+        const places = rule.columns.map((column) => position.get(column.name) ?? -1);
+        if (places.some((place, i) => i > 0 && place < places[i - 1])) {
+          outOfOrder.push(`${table.name}.${rule.name}: (${rule.columns.map((c) => c.name).join(", ")})`);
+        }
+      }
+    }
+    expect(outOfOrder).toEqual([]);
+  });
+
+  it("has such rules to check", () => {
+    expect(tables.flatMap((t) => t.uniqueConstraints).filter((rule) => rule.columns.length > 1).length).toBeGreaterThan(5);
   });
 });
