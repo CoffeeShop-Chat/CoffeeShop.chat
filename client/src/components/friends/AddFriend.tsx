@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Stamp, PrimaryButton, GhostButton } from "@/components/beans/atoms";
 import { friendsApi, type FriendStatus, type FriendUser } from "@/lib/friendsApi";
+import { serverSentence } from "@/lib/errorText";
 
 // Mirrors the server's FRIENDS_CAP (server/friendRoutes.ts). When the current
 // user is at this many friends, sending a new request is refused (403), so the
@@ -53,7 +54,7 @@ export function AddFriend({ userId, size = "default" }: AddFriendProps) {
   // an ignore-either-direction block, or the friends-cap 403.
   const onError = (e: unknown) =>
     toast({
-      title: e instanceof Error && e.message ? e.message : "Something went wrong",
+      title: serverSentence(e, "Something went wrong"),
       variant: "destructive",
     });
 

@@ -25,6 +25,7 @@ import { arrangePeople, distanceLabel as distanceText, peopleLabel, type PeopleP
 import { botAvatar } from '@/lib/avatar';
 import { AddFriend } from '@/components/friends/AddFriend';
 import { BadgeChip } from '@/components/badges/BadgeChip';
+import { serverSentence } from '@/lib/errorText';
 import type { UserWithInterests } from '@shared/schema';
 
 function ActiveUserCard({
@@ -227,11 +228,11 @@ export function ActiveUsersTab() {
         title: `Dueling ${username} — open it from the list to play your turn.`,
       });
       window.location.hash = 'duels';
-    } catch {
+    } catch (error) {
       toast({
         variant: 'destructive',
         stamp: 'CHALLENGE FAILED',
-        title: 'Could not start the duel. Please try again.',
+        title: serverSentence(error, 'Could not start the duel. Please try again.'),
       });
     } finally {
       setChallengingId(null);

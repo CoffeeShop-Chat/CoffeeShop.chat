@@ -9,8 +9,8 @@ import { Switch } from '@/components/ui/switch';
 import { AnalyticsConsentSwitch } from '@/components/AnalyticsConsent';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StampAvatar } from '@/components/ui/StampAvatar';
-import { MapPin, HelpCircle, FileText, LogOut, RefreshCw, Bell, Volume2, Mail, CheckCircle2, XCircle, Pencil, Check, Shield, ShieldAlert, Coins, Users, Download, Trash2 } from 'lucide-react';
-import { signOutRisk, notificationDescription, notificationsEnabledMessage, exportFileName } from '@/lib/accountCopy';
+import { MapPin, HelpCircle, FileText, LogOut, RefreshCw, Bell, Volume2, Mail, CheckCircle2, XCircle, Pencil, Check, Shield, ShieldAlert, Coins, Users, Download, Trash2, ChevronRight } from 'lucide-react';
+import { signOutRisk, signOutDeletesAccount, notificationDescription, notificationsEnabledMessage, exportFileName } from '@/lib/accountCopy';
 import { useLocation } from 'wouter';
 import { beansFromCentibeans, fmt } from '@/lib/beansApi';
 import {
@@ -23,7 +23,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { apiRequest } from '@/lib/queryClient';
+import { apiRequest, ApiError } from '@/lib/queryClient';
+import { IGNORED_QUERY_KEY, ignoredPeopleFrom, type IgnoredResponse } from '@/lib/ignoredPeople';
 import { useUser } from '@/contexts/UserContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useGeolocation } from '@/hooks/useGeolocation';
@@ -138,7 +139,16 @@ export function ProfileTab() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const signOutRiskLevel = signOutRisk(emailCredentialData);
+
+  // The count beside "Ignored people" (same cache entry as the page and the Active tab).
+  const { data: ignoredData } = useQuery({
+    queryKey: IGNORED_QUERY_KEY,
+    queryFn: async () => (await apiRequest('GET', '/api/users/ignored', undefined)).json() as Promise<IgnoredResponse>,
+    enabled: !!user,
+  });
+  const ignoredCount = ignoredPeopleFrom(ignoredData).length;
 
   const handleSignOutClick = () => {
     if (signOutRiskLevel === 'none') {
@@ -146,6 +156,36 @@ export function ProfileTab() {
     } else {
       setSignOutDialogOpen(true);
     }
+  };
+
+  // "Sign out anyway". With no email linked nobody could sign back in, so the
+  // account is deleted as well, which is what the warning says. The server has
+  // the last word: it answers 409 HAS_EMAIL instead of deleting an account
+  // that does have an email, and then this is a plain sign-out.
+  const handleSignOutAnyway = async () => {
+    if (!signOutDeletesAccount(emailCredentialData)) {
+      setSignOutDialogOpen(false);
+      logout();
+      return;
+    }
+    setIsSigningOut(true);
+    let deleted = false;
+    try {
+      await apiRequest('DELETE', '/api/users/me?onlyIfAnonymous=1');
+      deleted = true;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'HAS_EMAIL')) {
+        setIsSigningOut(false);
+        toast({ title: "Couldn't sign out", description: 'Nothing was changed. Check your connection and try again.', variant: 'destructive' });
+        return;
+      }
+    }
+    setSignOutDialogOpen(false);
+    setIsSigningOut(false);
+    // Deleted: the server ended the session with the account, so only this tab
+    // is left to clear. Kept (it has an email after all): a plain sign-out.
+    if (deleted) forgetSession();
+    else await logout();
   };
 
   const handleExport = async () => {
@@ -578,6 +618,20 @@ export function ProfileTab() {
                 onCheckedChange={value => savePrivacy.mutate(value)} />
             )}
           </div>
+          {/* The only way back from an ignore: the person is gone from every other screen. */}
+          <button
+            type="button"
+            className="flex w-full items-center gap-2.5 border-t pt-4 text-left"
+            onClick={() => setLocation('/ignored')}
+            data-testid="button-ignored-people"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">Ignored people</span>
+              <span className="block text-sm text-muted-foreground">You don’t see them, and they can’t message you.</span>
+            </span>
+            {ignoredCount > 0 && <span className="flex-none font-mono text-[11px] text-muted-foreground">{ignoredCount}</span>}
+            <ChevronRight className="h-4 w-4 flex-none text-muted-foreground" aria-hidden="true" />
+          </button>
           <h3 className="font-semibold border-t pt-4">Location</h3>
           {locationError && !cityModalOpen && <p role="alert" className="text-sm text-destructive">{locationError}</p>}
           
@@ -840,7 +894,7 @@ export function ProfileTab() {
         </CardContent>
       </Card>
 
-      <AlertDialog open={signOutDialogOpen} onOpenChange={setSignOutDialogOpen}>
+      <AlertDialog open={signOutDialogOpen} onOpenChange={(open) => { if (!isSigningOut) setSignOutDialogOpen(open); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -853,17 +907,19 @@ export function ProfileTab() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Stay signed in</AlertDialogCancel>
+            <AlertDialogCancel disabled={isSigningOut}>Stay signed in</AlertDialogCancel>
             {signOutRiskLevel === 'anonymous' && (
-              <Button variant="outline" onClick={() => { setSignOutDialogOpen(false); setShowLinkEmailModal(true); }}>
+              <Button variant="outline" disabled={isSigningOut} onClick={() => { setSignOutDialogOpen(false); setShowLinkEmailModal(true); }}>
                 Link an email
               </Button>
             )}
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => logout()}
+              disabled={isSigningOut}
+              // Stay open until the server has answered: a failure must be seen.
+              onClick={(event) => { event.preventDefault(); handleSignOutAnyway(); }}
             >
-              Sign out anyway
+              {isSigningOut ? 'Signing out…' : 'Sign out anyway'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -71,7 +71,13 @@ Between "dismiss" and "ban", two intermediate actions are recorded in the
   person to a duel (including rematch) all answer `403` with a plain "your account is
   restricted" message (the user already knows from the SupportBot notice; there is no block
   to hide here). DuelBot practice duels stay allowed. Pinned by
-  `tests/integration/openSignupAbuse.test.ts`.
+  `tests/integration/openSignupAbuse.test.ts`. The SupportBot notice names all of these, not
+  only messages, and gives the report's reasons without the form's catch-all label
+  (`server/moderationNoticeText.ts`, since 2026-12-27; before that it said only that messages
+  were limited). On the web each refusal shows the server's sentence
+  (`client/src/lib/errorText.ts#serverSentence`): a refused reply or duel challenge used to say
+  "try again". A first message to a stranger keeps its neutral "Unable to send message", for
+  the reason above. Pinned by `tests/unit/restrictionWording.test.ts`.
 - **Suspension and ban** — a moderator confirms a seven-day suspension or permanent ban. Both disconnect the live WebSocket and use the ban and appeal mechanisms. A suspension has an expiry in both the ban row and action history. Report decisions run through `resolveReport`, safety holds through `resolveSafetyHold`, and direct user-management bans through `storage.banUserWithHistory`.
 
 **A suspension or permanent ban requires a human decision.** The pre-publication check can only create a reversible restriction linked to a pending automatic case. The account-wide checks in §8 are distinct from a moderator's 72-hour restriction.

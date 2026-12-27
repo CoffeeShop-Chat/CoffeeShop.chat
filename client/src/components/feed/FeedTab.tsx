@@ -11,6 +11,7 @@ import { UserActionDialog } from '@/components/ui/user-action-dialog';
 import { PostReportDialog } from './PostReportDialog';
 import { trackFeedPostCreated, trackFeedPostViewed } from '@/lib/analytics';
 import { FeedList } from './FeedList';
+import { serverSentence } from '@/lib/errorText';
 import type { PostWithAuthor } from '@shared/schema';
 
 export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: (value: string) => void }) {
@@ -88,7 +89,7 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
       }
       toast({
         title: "Failed to post",
-        description: error.message,
+        description: serverSentence(error, "Your post was not published. Try again in a moment."),
         variant: "destructive"
       });
     }

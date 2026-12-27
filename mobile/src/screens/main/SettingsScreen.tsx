@@ -14,6 +14,9 @@ import {useAppTheme} from '@/theme/cafeQuotidien';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import apiClient from '@services/apiClient';
 import {useServerInfo} from '@/hooks/useServerInfo';
+import {SignOutDialog} from '@components/SignOutDialog';
+import {ApiError} from '@utils/apiError';
+import {signOutDeletesAccount, signOutRisk} from '@utils/signOutCopy';
 
 interface EmailCredentialStatus {
   hasEmail: boolean;
@@ -29,7 +32,7 @@ export function SettingsScreen() {
   const {user, setUser, logout} = useUser();
   const {hasPermission, requestPermission, fcmToken, pushAvailable} = useNotifications();
   const {themeMode, setThemeMode} = useThemeContext();
-  const {server} = useServer();
+  const {server, isDefault} = useServer();
   const queryClient = useQueryClient();
 
   const privacyKey = ['dmPrivacy', server, user?.id];
@@ -118,34 +121,50 @@ export function SettingsScreen() {
     navigation.setParams({openLinkEmail: undefined} as never);
   }, [route.params?.openLinkEmail, emailStatus, navigation]);
 
-  // Handle logout
-  const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              // Single source of truth: UserContext#logout calls POST /api/logout,
-              // clears AsyncStorage + the CSRF-token Keychain entry + cookies (via
-              // apiClient.clearSession), and clears the query cache.
-              await logout();
+  // Sign out. The warning says what is lost; see SignOutDialog.
+  const [signOutVisible, setSignOutVisible] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
-              // Navigation will automatically redirect to auth screens
-            } catch (error: any) {
-              Alert.alert(
-                'Error',
-                error.message || 'Failed to logout. Please try again.',
-              );
-            }
-          },
-        },
-      ],
-    );
+  const handleLogout = () => {
+    setSignOutFailed(false);
+    setSignOutVisible(true);
+  };
+
+  // "Sign out" / "Sign out anyway". With no email linked nobody could sign
+  // back in, so the account is deleted as well, which is what the warning
+  // says. The server has the last word: it answers 409 HAS_EMAIL instead of
+  // deleting an account that does have an email, and then this is a plain
+  // sign-out (UserContext#logout: POST /api/logout plus the local clean-up).
+  const handleSignOut = async () => {
+    setSignOutFailed(false);
+    setSigningOut(true);
+    try {
+      let deleted = false;
+      if (signOutDeletesAccount(emailStatus)) {
+        try {
+          await apiClient.delete('/api/users/me?onlyIfAnonymous=1');
+          deleted = true;
+        } catch (error) {
+          if (!(error instanceof ApiError && error.code === 'HAS_EMAIL')) {
+            throw error;
+          }
+        }
+      }
+      setSignOutVisible(false);
+      if (deleted) {
+        // The session went with the account: only the phone is left to clear.
+        await apiClient.clearSession();
+        queryClient.clear();
+        setUser(null);
+      } else {
+        await logout();
+      }
+    } catch {
+      setSignOutFailed(true);
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   // Handle link email
@@ -435,8 +454,8 @@ export function SettingsScreen() {
 
           <SettingsOption
             icon="account-cancel"
-            title="Ignored Users"
-            subtitle="Manage users you've ignored"
+            title="Ignored people"
+            subtitle="See who you ignore, and stop ignoring them"
             onPress={() => navigation.navigate('IgnoredUsers' as never)}
           />
         </Surface>
@@ -607,7 +626,7 @@ export function SettingsScreen() {
         <Surface style={[styles.group, {borderColor: theme.colors.error}]} elevation={0}>
           <SettingsOption
             icon="logout"
-            title="Logout"
+            title="Sign out"
             type="danger"
             onPress={handleLogout}
             showChevron={false}
@@ -626,6 +645,21 @@ export function SettingsScreen() {
 
         <View style={styles.bottomPadding} />
       </ScrollView>
+
+      <SignOutDialog
+        visible={signOutVisible}
+        risk={signOutRisk(emailStatus)}
+        username={user?.username}
+        serverName={isDefault ? null : serverHost(server)}
+        busy={signingOut}
+        failed={signOutFailed}
+        onStay={() => setSignOutVisible(false)}
+        onLinkEmail={() => {
+          setSignOutVisible(false);
+          setLinkEmailDialogVisible(true);
+        }}
+        onSignOut={handleSignOut}
+      />
 
       {/* Link Email Dialog */}
       <Portal>
