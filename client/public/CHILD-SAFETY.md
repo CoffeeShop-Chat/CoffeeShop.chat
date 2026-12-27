@@ -2,7 +2,7 @@
 
 **Operator:** CoffeeShop.chat, an independent project (not a company)
 **Child safety contact:** safety@coffeeshop.chat (reports reviewed within 24 hours)
-**Last updated:** 31 December 2026
+**Last updated:** 1 January 2027
 
 CoffeeShop.chat is an adults-only (18+) service. We maintain a **zero-tolerance policy toward
 child sexual abuse and exploitation (CSAE)** in any form. This policy states our published

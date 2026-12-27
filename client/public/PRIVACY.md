@@ -4,7 +4,7 @@
 (not a company) ("**CoffeeShop**", "**the Operator**", "**we**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 26 December 2026, effective 31 December 2026. Versions: /legal/archive.
+**Last updated:** 27 December 2026, effective 1 January 2027. Versions: /legal/archive.
 
 This policy explains what personal data the public beta of CoffeeShop.chat collects, why, and
 your rights. We operate from Bangladesh, where the [Personal Data Protection Act, 2026](https://bdlaws.minlaw.gov.bd/act-print-1692.html)
@@ -232,7 +232,7 @@ deletion timelines (Terms, Section 5.4).
 | Other safety/moderation and preserved data | Duration of the investigation or legal process, then deleted |
 | Error logs and pseudonymised security logs | Limited by size, not by date: the oldest entries are overwritten as new ones arrive |
 | Spam-limit counters and message hashes | Expire after 24 hours, then deleted |
-| Google Analytics | Held by Google for the period set in our Google Analytics account |
+| Google Analytics | Google deletes records of single events after 2 months, and records tied to the identifier in your browser 14 months after your last visit. Totals that do not identify anyone can be kept longer |
 | End of beta | Unless migrated to the launched service with notice to you, beta personal data is deleted |
 
 ## 7. Your rights
