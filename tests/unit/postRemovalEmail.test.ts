@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { postRemovalEmailText, postedAtText } from "../../server/postRemovalEmailText";
 import { notifyPostRemoved, type PostRemovalNoticeDeps } from "../../server/postRemovalEmail";
 
@@ -79,5 +81,14 @@ describe("who is told", () => {
     expect(await notifyPostRemoved({ userId: "u1", postedAt }, deps({ send: vi.fn(async () => false) }))).toBe("failed");
     expect(await notifyPostRemoved({ userId: "u1", postedAt }, deps({ getCredential: async () => { throw new Error("db down"); } }))).toBe("failed");
     expect(await notifyPostRemoved({ userId: "u1", postedAt }, deps({ getContact: async () => { throw new Error("db down"); } }))).toBe("sent");
+  });
+});
+
+describe("the Privacy Policy", () => {
+  it("names this use of the optional email, and the version it replaced is archived", () => {
+    const read = (file: string) => readFileSync(resolve(__dirname, "../..", file), "utf8");
+    expect(read("client/public/PRIVACY.md")).toContain("we also email you when a moderator removes one of your posts");
+    expect(read("client/public/legal/archive/PRIVACY-beta-1.3.5_2027-01-01.md")).not.toContain("moderator removes one of your posts");
+    expect(read("client/public/legal/archive/index.md")).toContain("/legal/archive/PRIVACY-beta-1.3.5_2027-01-01.md");
   });
 });
