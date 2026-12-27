@@ -3,8 +3,8 @@
 **Operator:** CoffeeShop.chat, an independent project (not a company) (the "**Operator**",
 "**we**", "**us**"). Contact: support@coffeeshop.chat.
 
-**Effective Date:** 31 December 2026
-**Version:** Beta-1.3 (previous versions archived at /legal/archive)
+**Effective Date:** 1 January 2027
+**Version:** Beta-1.3.1 (previous versions archived at /legal/archive)
 
 These Terms govern your participation in the **public beta** of the CoffeeShop.chat service (the
 "**Service**"). By creating an account and using the Service you agree to these Terms, the
