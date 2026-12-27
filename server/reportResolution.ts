@@ -54,6 +54,7 @@ export async function resolveReport(input: Decision) {
       .for("update");
     if (!report || !(await mayDecide(tx, id, adminId))) return;
     const audit = { adminId, ipAddress };
+    let removedPost: { userId: string; postedAt: Date | null; reasons: string[] } | undefined;
     let guidance: Guidance | undefined;
     if ("reportedUserId" in report) {
       // An open case may have acquired a safety reason after the first read.
@@ -183,8 +184,9 @@ export async function resolveReport(input: Decision) {
         const removed = await tx
           .delete(posts)
           .where(eq(posts.id, report.postId))
-          .returning({ userId: posts.userId });
+          .returning({ userId: posts.userId, createdAt: posts.createdAt });
         if (!removed.length) return { missing: true } as const;
+        removedPost = { userId: removed[0].userId, postedAt: removed[0].createdAt, reasons: report.reasons };
         await recordExecution(tx,report.postId,adminId,"remove");
         await tx.execute(
           sql`SELECT pg_advisory_xact_lock(84725, hashtext(${removed[0].userId}))`
@@ -221,6 +223,7 @@ export async function resolveReport(input: Decision) {
       },
     });
     await queueReportReview(tx,input.kind,id,action,needsOverride(guidance,action));
-    return { status, reason };
+    // `removedPost` is for the caller to tell the author after this commits.
+    return { status, reason, removedPost };
   });
 }

@@ -31,6 +31,7 @@ import { hashPassword, verifyPassword, validatePasswordStrength, validateEmail, 
 import { sendPasswordResetEmail, sendInviteCodeEmail, isEmailConfigured, maskEmail } from './emailService';
 import { adminPanelPath } from './adminPanelPath';
 import { sendModerationNotice } from './moderationNotices';
+import { notifyPostRemoved } from './postRemovalEmail';
 // Runtime-only import from routes.ts — disconnectUser is a hoisted function
 // declaration, so this doesn't create a load-order issue despite routes.ts
 // also importing registerAdminRoutes from this module.
@@ -1110,11 +1111,14 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       const { id } = req.params;
       const admin = (req as any).admin;
 
+      // Read before deleting: the author is told afterwards (registered authors only).
+      const post = await storage.getPostById(id);
       const deleted = await storage.deletePost(id, undefined, admin.userId);
 
       if (!deleted) {
         return res.status(404).json({ message: 'Post not found' });
       }
+      if (post) void notifyPostRemoved({ userId: post.userId, postedAt: post.createdAt });
 
       // Log admin action
       await storage.logAdminAction({
@@ -1204,6 +1208,8 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       if (result.code !== undefined) return res.status(result.code).json({message:result.error});
       const newStatus = result.status;
       await recordObservation("post", id, admin.userId, observation.data);
+      // After the commit, and never awaited: mail must not delay or fail the decision.
+      if (result.removedPost) void notifyPostRemoved(result.removedPost);
 
       res.json({ success: true, newStatus });
     } catch (error) {
