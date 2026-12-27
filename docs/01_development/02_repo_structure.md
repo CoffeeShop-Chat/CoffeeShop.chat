@@ -46,6 +46,7 @@ client/
     ├── pages/             # Top-level route components (home, admin, privacy, auth callbacks, …)
                            #   duels.tsx — Trivia Duels surface (hub, finding, gameplay, waiting, results, expired, save-rank)
                            #   friends.tsx — Friends surface (list / requests tabs, empty states; no location or presence)
+                           #   ignored.tsx — Ignored people (`/ignored`): the list, Stop ignoring with Undo; helpers in lib/ignoredPeople.ts
     ├── components/        # Feature component groups (auth, chat, feed, admin, …)
                            #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
                            #     approve/deny/delete actions), wired in pages/admin.tsx
@@ -84,7 +85,7 @@ client/
                            #   useSignupFull.ts — polls GET /api/signup/status every 30 s while the tab is visible
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
-    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form), serverIdentity (admin form for the server's name and operator)
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
                            #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
                            #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
                            #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers

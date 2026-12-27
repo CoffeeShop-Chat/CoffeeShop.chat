@@ -2885,6 +2885,13 @@ I'm always learning! Your feedback helps me improve.`;
       if (!user || !user.id) {
         return res.status(401).json({ message: 'Unauthorized: Invalid session' });
       }
+      // "Sign out anyway" on an account with no email deletes it (nobody could
+      // sign back in, and its profile used to stay visible). The clients send
+      // this guard so that a client which is wrong about the account never
+      // deletes one that has an email: the answer here is the server's.
+      if (req.query.onlyIfAnonymous === '1' && (await storage.getUserCredentialByUserId(user.id))) {
+        return res.status(409).json({ message: 'This account has an email linked, so it was not deleted.', code: 'HAS_EMAIL' });
+      }
       await storage.deleteUserCompletely(user.id);
       gps.forget(user.id);
       visits.release(user.id);

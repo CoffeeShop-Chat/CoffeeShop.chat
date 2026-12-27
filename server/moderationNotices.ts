@@ -1,4 +1,5 @@
 import { storage } from "./storage";
+import { moderationNoticeText, type ModerationNoticeAction } from "./moderationNoticeText";
 
 /**
  * Moderation notices are DMs from the existing SupportBot (spec §4.3) — no new
@@ -11,19 +12,8 @@ export function initModerationNotices(deps: { send: (userId: string, payload: un
   sendFn = deps.send;
 }
 
-const NOTICE_TEXT: Record<"warn" | "restrict" | "signup_review" | "contact_review", (reason: string) => string> = {
-  contact_review: () =>
-    "A moderator has limited new conversations, friend requests, challenges to other players, posts and comments for up to 24 hours during a safety review. You can still reply to people who have contacted you unless another restriction applies. If something is wrong, contact safety@coffeeshop.chat.",
-  signup_review: () =>
-    "We limited new conversations, friend requests, duel challenges, posts and comments for up to one hour while we review a possible link to a banned account. You can still reply to people who contact you. If this was a mistake, contact appeals@coffeeshop.chat. Never send ID documents.",
-  warn: (reason) =>
-    `⚠️ You've received a warning from the moderation team: ${reason}. Repeated violations can lead to restrictions or a ban. Please review the community guidelines in the Terms of Service.`,
-  restrict: (reason) =>
-    `🚫 Your account has been temporarily restricted: ${reason}. For the next 72 hours you can only message people who have messaged you first. Repeated violations can lead to a ban.`,
-};
-
 /** Persist a SupportBot DM + push it if the user is online. Never throws. */
-export async function sendModerationNotice(userId: string, action: "warn" | "restrict" | "signup_review" | "contact_review", reason: string): Promise<void> {
+export async function sendModerationNotice(userId: string, action: ModerationNoticeAction, reason: string): Promise<void> {
   try {
     const supportBot = await storage.getBotUser("supportbot");
     if (!supportBot) {
@@ -33,7 +23,7 @@ export async function sendModerationNotice(userId: string, action: "warn" | "res
     const message = await storage.createMessage({
       senderId: supportBot.id,
       receiverId: userId,
-      content: NOTICE_TEXT[action](reason),
+      content: moderationNoticeText(action, reason),
     });
     sendFn?.(userId, {
       type: "newMessage",

@@ -51,22 +51,22 @@ export function IgnoredUsersScreen() {
       for (const key of ['ignoredUsers', 'activeUsers', 'conversations', 'posts', 'friend-status']) {
         queryClient.invalidateQueries({queryKey: [key]});
       }
-      Alert.alert('Success', 'User unignored');
+      Alert.alert('Stopped ignoring', 'You can see each other again.');
     },
     onError: (err: any) => {
-      Alert.alert('Error', err.message || 'Failed to unignore user');
+      Alert.alert('Couldn’t stop ignoring', err.message || 'Please try again.');
     },
   });
 
   // Handle unignore
   const handleUnignore = (user: IgnoredUser) => {
     Alert.alert(
-      'Unignore User',
-      `Are you sure you want to unignore ${user.username}?`,
+      `Stop ignoring ${user.username}?`,
+      'You will see each other again. A friendship that ended stays ended until one of you sends a new request.',
       [
         {text: 'Cancel', style: 'cancel'},
         {
-          text: 'Unignore',
+          text: 'Stop ignoring',
           onPress: () => unignoreMutation.mutate(user.id),
         },
       ],
@@ -91,7 +91,7 @@ export function IgnoredUsersScreen() {
           </Text>
         </View>
         <IconButton
-          accessibilityLabel={`Unignore ${item.username}`}
+          accessibilityLabel={`Stop ignoring ${item.username}`}
           icon="account-check"
           mode="outlined"
           size={22}
@@ -111,10 +111,10 @@ export function IgnoredUsersScreen() {
     return (
       <View style={[styles.emptyWell, {borderColor: theme.colors.outline}]}>
         <Text variant="headlineSmall" style={[styles.emptyTitle, {color: theme.colors.onSurface}]}>
-          No Ignored Users
+          Nobody ignored
         </Text>
         <Text variant="bodyMedium" style={[styles.emptySubtitle, {color: theme.colors.onSurfaceVariant}]}>
-          You haven't ignored any users yet
+          When you ignore someone they are listed here, and you can stop ignoring them any time.
         </Text>
       </View>
     );
@@ -126,11 +126,11 @@ export function IgnoredUsersScreen() {
       <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
         <Appbar.Header>
           <Appbar.BackAction onPress={() => navigation.goBack()} />
-          <Appbar.Content title="Ignored Users" />
+          <Appbar.Content title="Ignored people" />
         </Appbar.Header>
         <View style={styles.centerContainer}>
           <Text variant="headlineSmall" style={[styles.errorTitle, {color: theme.colors.error}]}>
-            Error Loading Users
+            Couldn’t load this list
           </Text>
           <Text variant="bodyMedium" style={[styles.errorSubtitle, {color: theme.colors.onSurfaceVariant}]}>
             {error?.message || 'Something went wrong'}
@@ -143,7 +143,7 @@ export function IgnoredUsersScreen() {
   // Older servers supply only IDs and may hide ignored profiles from lookup.
   const ignoredUsers = ignoredUsersData?.ignoredUsers ??
     ignoredUsersData?.ignoredUserIds?.map(id => ({
-      id, username: `Ignored user · ${id.slice(0, 8)}`, avatarUrl: null,
+      id, username: `Ignored person · ${id.slice(0, 8)}`, avatarUrl: null,
     })) ?? [];
 
   return (
@@ -151,7 +151,7 @@ export function IgnoredUsersScreen() {
       {/* Header */}
       <Appbar.Header>
         <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Ignored Users" />
+        <Appbar.Content title="Ignored people" />
       </Appbar.Header>
 
       {/* Ignored Users List */}

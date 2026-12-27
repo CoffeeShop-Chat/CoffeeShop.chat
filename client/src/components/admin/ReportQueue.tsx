@@ -81,7 +81,7 @@ const actionDialogCopy: Record<ActionType, { title: string; description: string;
   },
   restrict_user: {
     title: 'Restrict User',
-    description: 'This will restrict messaging for 72 hours for',
+    description: 'For 72 hours this blocks posting, replies, friend requests, duel challenges and new conversations (replies to people who wrote first still work) for',
     confirmLabel: 'Restrict 72h',
   },
   suspend_user: {

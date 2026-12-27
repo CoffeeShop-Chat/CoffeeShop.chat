@@ -15,6 +15,17 @@ export function signOutRisk(email: { hasEmail?: boolean; emailVerified?: boolean
 }
 
 /**
+ * Whether "Sign out anyway" also deletes the account. Nobody can sign back in
+ * to an account with no email, and its profile used to stay on the server,
+ * visible to others (found 2026-12-26). True only when the server has said
+ * there is no email: while that answer is missing, sign-out stays a plain
+ * sign-out, because deleting on a guess could cost someone a real account.
+ */
+export function signOutDeletesAccount(email: { hasEmail?: boolean } | undefined): boolean {
+  return email?.hasEmail === false;
+}
+
+/**
  * The Browser Notifications row. Alerts after the tab is closed need web push,
  * which is configured per server at build time; without it only an open tab
  * can notify, so never promise more.
