@@ -40,8 +40,12 @@ every launch-critical var.
   path does not work in the container. Verify after boot: `GET /api/server-info` shows a
   `pushProjectId`.
 - ☐ **`VITE_FIREBASE_*` (×7)** — must be present **at build time** on the box for web push (they
-  are baked into the client bundle). Optional; web push is off if unset. **Deferred on coffeeshop.chat
-  for the public launch:** left unset on purpose; the site says notifications work while the tab is open.
+  are baked into the client bundle). Optional; web push is off if unset. In the Docker stack only
+  `VITE_GA4_MEASUREMENT_ID` is handed to the build (a build argument in `Dockerfile` and
+  `docker-compose.prod.yml`); an env file under `client/` is **not** copied into the image
+  (`.dockerignore` leaves out `.env*` files in every folder), so web push there needs the seven
+  values added as build arguments in the same way. **Deferred on coffeeshop.chat for the public
+  launch:** left unset on purpose; the site says notifications work while the tab is open.
 - ☐ **Deliberately left UNSET** during the free-Pro phase (fail-closed):
   `APP_ATTEST_APP_ID`, `PLAY_INTEGRITY_*`. Leave them out.
 - ☐ `chmod 600 .env.production`; confirm it is **never** committed to any repo/pipeline.

@@ -6,7 +6,7 @@ import { InviteStep } from './InviteStep';
 import { TablesFullNotice } from './TablesFullNotice';
 import { LocalRings, CityGlobe, Constellation } from './LocationGlyphs';
 import type { PublicJoinPolicy } from '@shared/schema';
-import { fetchJoinPolicy, hasJoinPass, type JoinPass } from '@/lib/joinPolicy';
+import { hasJoinPass, loadJoinPolicy, needsJoinStep, type JoinPass } from '@/lib/joinPolicy';
 import ReactMarkdown from 'react-markdown';
 import { Loader2, ArrowRight } from 'lucide-react';
 import { trackOnboardingStep, trackOnboardingCompleted } from '@/lib/analytics';
@@ -54,14 +54,17 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
   useEffect(() => {
     // The landing page is the gate; if it already produced a pass, start at terms.
     if (hasJoinPass(joinPass)) return;
-    // Otherwise show the join step unless the rule is "open". fetchJoinPolicy fails
-    // CLOSED (to "code"), so a failed config fetch can never open sign-up.
-    fetchJoinPolicy().then((p) => {
-      if (p.rule !== 'open') {
-        setPolicy(p);
-        setStep('invite');
-      }
+    // The rule is read once more in case it changed since the landing page.
+    // If it cannot be read, carry on: the server decides at sign-up, and a
+    // refusal there sends the newcomer back to the gate (home.tsx). One read
+    // only: a late answer must not pull the newcomer back from a later step.
+    let cancelled = false;
+    loadJoinPolicy({ tries: 1 }).then((load) => {
+      if (cancelled || !load.ok || !needsJoinStep(load, joinPass)) return;
+      setPolicy(load.policy);
+      setStep('invite');
     });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
