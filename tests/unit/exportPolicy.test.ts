@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 const read = (file: string) => readFileSync(resolve(__dirname, "../..", file), "utf8");
 
 // The Privacy Policy lists what the export file holds. The list and the file
-// must say the same thing (server/exportExtras.ts, widened 2026-12-29).
+// must say the same thing (server/exportExtras.ts, widened 2026-12-30).
 
 describe("the Privacy Policy on the data export", () => {
   const policy = read("client/public/PRIVACY.md").replace(/\s+/g, " ");

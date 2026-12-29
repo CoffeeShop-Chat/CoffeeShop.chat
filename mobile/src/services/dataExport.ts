@@ -7,7 +7,7 @@ import {exportFileName, MAX_SHARED_TEXT_CHARS, type ExportOutcome} from '@utils/
  * Gets the person's own data (GET /api/users/me/export, the same file the
  * website downloads) and hands it over as a file.
  *
- * Until 2026-12-29 the app had no export at all, and an account made in the
+ * Until 2026-12-30 the app had no export at all, and an account made in the
  * app with no email cannot sign in on the website to reach the button there.
  *
  * - iOS: the file goes to the share sheet (Save to Files, AirDrop, Mail).

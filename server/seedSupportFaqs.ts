@@ -192,7 +192,7 @@ export async function seedSupportFaqs(): Promise<void> {
       await storage.updateFaqEntry(legacy.id, {answer: feed.answer});
     }
     // The same for the deletion answer, which gained the sentence about reported
-    // material on 2026-12-29 and, the same day, an honest list of what the
+    // material on 2026-12-29 and, a day later, an honest list of what the
     // export holds: only an entry that still holds a text shipped before is
     // brought up to date.
     const deletion = FAQ_ENTRIES.find(f => f.question === DELETION_FAQ_QUESTION)!;

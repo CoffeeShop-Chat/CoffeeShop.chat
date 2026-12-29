@@ -21,7 +21,7 @@ import {
 
 /**
  * The parts of a person's own data export beyond profile, posts and messages
- * (`storage.exportUserData`). Until 2026-12-29 the export left these out while
+ * (`storage.exportUserData`). Until 2026-12-30 the export left these out while
  * the help bot said it held "everything".
  *
  * Rules for every block here:
