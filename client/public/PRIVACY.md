@@ -4,7 +4,7 @@
 (not a company) ("**CoffeeShop**", "**the Operator**", "**we**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 27 December 2026, effective 1 January 2027. Versions: /legal/archive.
+**Last updated:** 29 December 2026, effective 1 January 2027. Versions: /legal/archive.
 
 This policy explains what personal data the public beta of CoffeeShop.chat collects, why, and
 your rights. We operate from Bangladesh, where the [Personal Data Protection Act, 2026](https://bdlaws.minlaw.gov.bd/act-print-1692.html)
