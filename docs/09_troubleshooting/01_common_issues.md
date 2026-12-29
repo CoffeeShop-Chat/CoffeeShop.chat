@@ -133,7 +133,7 @@ DISABLE_HTTPS_REDIRECT=true
 
 Setting this env var causes the redirect middleware to be skipped entirely (`server/index.ts` checks `process.env.DISABLE_HTTPS_REDIRECT !== 'true'`).
 
-The `TRUST_PROXY=1` entry in `.env.example` documents the proxy trust setting but does not directly control the redirect. The redirect is suppressed only by `DISABLE_HTTPS_REDIRECT=true`.
+There is no proxy setting to change: the app always trusts one proxy in front of it (`server/app.ts`), and an old `TRUST_PROXY` line in an env file is ignored. The redirect is suppressed only by `DISABLE_HTTPS_REDIRECT=true`.
 
 ---
 

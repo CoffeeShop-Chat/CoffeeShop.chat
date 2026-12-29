@@ -25,6 +25,8 @@ touch deploy/traffic/pause
 
 Check the homepage in a private window. A request without a session cookie should return HTTP 503 with the waiting page, `Retry-After: 60` and `Cache-Control: no-store`. Signup requests, including from already open pages and mobile, should receive 503 and code `SIGNUP_BUSY`. The marker persists through restarts. Keep this directory out of automated checkout cleanup.
 
+While the marker is there, `GET /api/health` stays green and `GET /api/signup/status` still reports room: the pause lives in the proxy and the app cannot see it (by design, see the comment at that route). A monitor that watches only those two addresses will not show the pause, so watch the homepage as well: it answers 503 for as long as the marker exists.
+
 After the service has recovered, remove only the marker you created.
 
 ```sh
@@ -107,6 +109,8 @@ Once per minute with API activity, the process logs counts, request p95 in milli
 Proposed pause triggers are API p95 above one second or a 5xx rate above 1% for two consecutive minutes, persistent pool waits, broken chat delivery or a moderation backlog that cannot be reviewed in time. Pause promotion and new signups. Check critical routes directly. Allow at least ten stable minutes before resuming in stages. Consider rollback for a release regression. A bigger pool can increase contention. Check Node load, event-loop latency, database load and slow queries before changing it.
 
 ## Local measurements on 20 December 2026
+
+These figures come from one Mac running the app, the database and the load generator together. They show how the code behaves under load, not what a particular server can carry. A production server sets its own `SIGNUP_LIMIT_PER_HOUR` and `SIGNUP_ACTIVE_LIMIT`, and the limits used in these runs are the ones named in each paragraph, not necessarily the defaults.
 
 The initial CPU profile spent substantial time decoding repeated database rows during discovery. The new query ranks a smaller set of fields and loads complete profiles only for the requested page. The feed selects the latest matching posts before joining authors. Each HTML shell is parsed once per process with a fresh nonce inserted per request. Message submission benefited from freeing the shared Node event loop. Its delivery semantics did not change.
 
