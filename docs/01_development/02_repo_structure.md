@@ -66,7 +66,8 @@ client/
                            #     (email + optional message + 18+ attestation, posts to POST /api/invite/request); the
                            #     reusable middle extracted from InviteStep.tsx (which is now a thin full-screen wrapper around JoinGate,
                            #     used by OnboardingFlow's fallback invite step). LandingPage.tsx mounts InviteCard
-                           #     via JoinGate (fail-closed GET /api/join/policy check) in the profile form's place
+                           #     via JoinGate (rule from GET /api/join/policy through hooks/useJoinPolicy; a rule that cannot be read shows a
+                           #     "couldn't load" message with a Try again button, never a guessed rule) in the profile form's place
                            #     until the newcomer passes the rule (code validated or location checked), with an "INVITE ONLY" eyebrow in the marketing header shown only under the `code` rule; the
                            #     join pass (code and/or proof coordinates) threads through home.tsx into OnboardingFlow, which then skips its
                            #     own invite step.
@@ -81,11 +82,11 @@ client/
                            #   chat/voiceNote/ — VoiceNoteComposerButton.tsx (mic affordance + sender-state feedback),
                            #     IncomingVoiceNoteBanner.tsx (app-wide accept/decline banner + receiver hook),
                            #     VoiceNoteMarker.tsx (thread outcome bubble — accepted/declined/missed)
-    ├── hooks/             # Custom React hooks
+    ├── hooks/             # Custom React hooks (useJoinPolicy: the sign-up page's joining rule as loading / ready / unavailable, with a quiet retry)
                            #   useSignupFull.ts — polls GET /api/signup/status every 30 s while the tab is visible
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
-    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: fail-closed parsing, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: `loadJoinPolicy` with three tries that reports an unreadable rule instead of guessing one, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
                            #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
                            #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
                            #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers
