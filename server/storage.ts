@@ -7,6 +7,7 @@ import { withinModeratorDeadlines } from "./inactivityPolicy";
 import {liveAdminSession} from "./sessionClock";
 import { connected } from "./moderationConflicts";
 import {recordExecution} from "./corrections";
+import { exportExtras } from "./exportExtras";
 import {
   users,
   beanTransactions,
@@ -2686,6 +2687,12 @@ export class DatabaseStorage implements IStorage {
             updatedAt: user.updatedAt,
             averageRating: user.averageRating,
             ratingCount: user.ratingCount,
+            // The person's own settings and balance (hundredths of a Bean).
+            tier: user.tier,
+            proExpiresAt: user.proExpiresAt,
+            ghostMode: user.ghostMode,
+            showOnlineStatus: user.showOnlineStatus,
+            beanBalance: user.beanBalance,
           }
         : null,
       account: cred ? { email: cred.email, emailVerified: cred.emailVerified } : null, // no hash/tokens
@@ -2697,6 +2704,9 @@ export class DatabaseStorage implements IStorage {
       dmPrivacy: { allowNewDms: !closed, dismissals: myDismissals },
       ratingsGiven,
       inviteRequest: inviteRequest ?? null,
+      // Friends, ignores, favourites, duels, Beans, reports and support
+      // requests the person sent, devices registered for notifications.
+      ...(await exportExtras(userId)),
     };
   }
 
