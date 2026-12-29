@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Nightly off-box Postgres backup for GeoWhisper.
-#   pg_dump (from the compose db container) -> gzip -> age (encrypt) -> rclone to OneDrive.
+#   pg_dump (from the compose db container) -> gzip -> age (encrypt) -> rclone to OneDrive
+#   -> read the uploaded copy back and compare -> prune -> note the time of the run.
 # Schedule via cron (see docs/03_hosting/06_hetzner_deployment.md). Restore test
 # is documented in the same runbook — a backup is not real until restore is proven.
 #
@@ -78,6 +79,14 @@ mv "$PARTIAL" "$OUT"
 
 rclone copy "$OUT" "$RCLONE_REMOTE"
 
+# Read the copy back and compare it byte for byte with what was written here:
+# an upload is not a backup until it can be fetched again. Before any pruning,
+# so a night that fails here still has every older copy.
+if ! rclone cat "$RCLONE_REMOTE/$(basename "$OUT")" | cmp -s - "$OUT"; then
+  echo "ERROR: backup $OUT was uploaded, but the copy read back from $RCLONE_REMOTE is missing or different. Nothing was pruned." >&2
+  exit 1
+fi
+
 # Prune local + remote copies older than retention (plain and encrypted names).
 # Only this script's own files, on both sides: the remote folder is not ours
 # alone, and without the filter rclone deletes every old file it finds there.
@@ -90,6 +99,11 @@ if ! rclone delete --min-age "${RETENTION_DAYS}d" --include "$OWN_FILES" "$RCLON
   echo "       Copies older than $RETENTION_DAYS days are still there. Check the remote, then run this script again." >&2
   exit 2
 fi
+
+# The time of the last COMPLETE run (dump, upload, read-back, prune), in UTC
+# seconds and nothing else. deploy/backup-check.sh reads it a little later and
+# emails the operator when it is missing or too old.
+date -u +%s > "$BACKUP_DIR/.last-success"
 
 if [ -n "$RECIPIENT" ]; then
   echo "backup complete: $OUT ($SIZE bytes, encrypted)"
