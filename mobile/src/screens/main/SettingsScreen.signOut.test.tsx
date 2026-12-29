@@ -49,7 +49,9 @@ jest.mock('@services/apiClient', () => ({
 }));
 jest.mock('@/hooks/useServerInfo', () => ({useServerInfo: () => null}));
 
+import {Alert} from 'react-native';
 import {SettingsScreen} from './SettingsScreen';
+import {DELETE_ACCOUNT_CONFIRM, DELETE_ACCOUNT_SUBTITLE} from '@utils/deleteAccountCopy';
 import {SettingsOption} from '@components/SettingsOption';
 
 let mounted: renderer.ReactTestRenderer | undefined;
@@ -92,6 +94,23 @@ const openWarning = async (tree: renderer.ReactTestRenderer) => {
     option(tree, 'Sign out').props.onPress();
   });
 };
+
+describe('Settings → Delete Account', () => {
+  it('the row and the first confirm say what the Privacy Policy says, not "all data"', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const tree = await mount();
+
+    const row = option(tree, 'Delete Account');
+    expect(row.props.subtitle).toBe(DELETE_ACCOUNT_SUBTITLE);
+    await act(async () => {
+      row.props.onPress();
+    });
+
+    expect(alert).toHaveBeenCalledWith('Delete Account', DELETE_ACCOUNT_CONFIRM, expect.any(Array));
+    expect(text(tree)).not.toMatch(/all (your )?data/i);
+    alert.mockRestore();
+  });
+});
 
 describe('Settings → Sign out', () => {
   it('the row is called Sign out, and the list of ignored people uses the same words as the web', async () => {

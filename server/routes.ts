@@ -2896,7 +2896,8 @@ I'm always learning! Your feedback helps me improve.`;
       gps.forget(user.id);
       visits.release(user.id);
       res.clearCookie('sessionToken');
-      res.json({ message: 'Account and all associated data permanently deleted.' });
+      // A copy of reported material is kept for safety review, so this does not say "all data".
+      res.json({ message: 'Account deleted. Your profile and your content have been removed.' });
     } catch (error) {
       console.error('Account deletion error:', error);
       res.status(500).json({ message: 'Failed to delete account' });

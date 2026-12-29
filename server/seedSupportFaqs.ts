@@ -5,11 +5,24 @@ import type { InsertSupportFaqEntry } from '@shared/schema';
  * Seed the database with initial FAQ entries for SupportBot
  */
 
+export const DELETION_FAQ_QUESTION = 'How do I delete my account or download my data?';
+
+/**
+ * Every stock answer shipped earlier for that question, word for word, oldest
+ * first. When the answer in FAQ_ENTRIES changes, add the text it replaces here:
+ * seedSupportFaqs() brings an entry up to date only while it still holds one of
+ * these.
+ */
+export const DELETION_FAQ_ANSWERS_SHIPPED_BEFORE: string[] = [
+  // until 2026-12-29 (no word about reported material)
+  'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. Want to keep a copy? Export first.',
+];
+
 export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   // ACCOUNT CATEGORY
   {
-    question: 'How do I delete my account or download my data?',
-    answer: 'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. Want to keep a copy? Export first.',
+    question: DELETION_FAQ_QUESTION,
+    answer: 'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. If something of yours was reported, a copy of the reported material is kept for safety review, as the Privacy Policy describes. Want to keep a copy? Export first.',
     category: 'account',
     keywords: ['delete', 'remove', 'erase', 'close', 'deactivate', 'export', 'download', 'my data', 'gdpr', 'privacy'],
     isActive: true
@@ -162,17 +175,27 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
  * boot, so a new answer added here reaches an existing database (the old
  * "only if empty" seeder never did). Admins can only edit entries, not delete
  * them, so an entry switched off stays off; rewording a question here adds a
- * new entry rather than changing the old one.
+ * new entry rather than changing the old one. A changed ANSWER does not reach
+ * an existing database by itself: it needs an upgrade rule like the two below.
  */
 export async function seedSupportFaqs(): Promise<void> {
   try {
     const entries = await storage.getAllFaqEntries();
     const existing = new Set(entries.map(f => f.question));
-    // Upgrade only the stock feed explanation. Preserve custom answers and disabled entries.
+    // Upgrade a stock answer only where the table still holds the text shipped
+    // before. Preserve custom answers and disabled entries.
     const feed = FAQ_ENTRIES.find(f => f.question === 'What is the posts feed and how do I use it?')!;
     const legacy = entries.find(f => f.question === feed.question);
     if (legacy?.isActive && legacy.answer === 'The posts feed lets you share short updates (up to 200 characters) with people nearby. If you have location enabled, your posts appear in the Local feed (50km radius). Without location, they appear in the Global feed. You can delete your own posts and report inappropriate posts. The feed auto-refreshes every 20 seconds to show new posts!') {
       await storage.updateFaqEntry(legacy.id, {answer: feed.answer});
+    }
+    // The same for the deletion answer, which gained the sentence about reported
+    // material on 2026-12-29: only an entry that still holds a text shipped
+    // before is brought up to date.
+    const deletion = FAQ_ENTRIES.find(f => f.question === DELETION_FAQ_QUESTION)!;
+    const olderDeletion = entries.find(f => f.question === DELETION_FAQ_QUESTION);
+    if (olderDeletion?.isActive && DELETION_FAQ_ANSWERS_SHIPPED_BEFORE.includes(olderDeletion.answer)) {
+      await storage.updateFaqEntry(olderDeletion.id, {answer: deletion.answer});
     }
     const missing = FAQ_ENTRIES.filter((f) => !existing.has(f.question));
     for (const faq of missing) {
