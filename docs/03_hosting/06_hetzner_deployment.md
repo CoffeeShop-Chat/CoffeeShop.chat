@@ -287,12 +287,26 @@ Expected output ends with `backup complete: … (<N> bytes, encrypted)`. Confirm
 rclone ls onedrive:geowhisper-backups
 ```
 
-   After the upload the script prunes copies older than `RETENTION_DAYS` (14) on the server
+   After the upload the script **reads the copy back** from the remote and compares it byte
+   for byte with the file it wrote: an upload is not a backup until it can be fetched again.
+   If the copy is missing or different the run ends with
+   `ERROR: … the copy read back from … is missing or different` (exit code 1) and nothing is
+   pruned, on the server or on the remote.
+
+   Then the script prunes copies older than `RETENTION_DAYS` (14) on the server
    and on the remote. It touches only its own files (`geowhisper-*.sql.gz*`), so anything
    else kept in the remote folder stays. If the remote prune fails the run ends with
    `ERROR: … pruning old copies on … FAILED` and exit code 2: the new backup is safe, but
    old copies are still on the remote, past the 30 days the Privacy Policy gives for
    backups if it keeps failing. Look for that line in `backups/backup.log`.
+
+   **A pruned copy is not gone on every remote.** On a personal OneDrive account a deleted
+   file goes to the recycle bin and stays there for 30 days; rclone cannot delete for good
+   there (`--onedrive-hard-delete` works on work and school accounts only). A backup is then
+   still readable by whoever holds the key for up to `RETENTION_DAYS` + 30 days. If your
+   Privacy Policy promises a shorter time, as coffeeshop.chat's does (30 days), either empty
+   the remote's recycle bin by hand at least every two weeks (14 + 14 days), or use a remote
+   that deletes for good. Found on 2026-12-29; until then nobody had looked in the bin.
 
    `backups/` sits inside the checkout but is listed in `.dockerignore`, so the dumps never
    enter an image (until 2026-12-26 the list did not name it, so nothing kept the dumps out
@@ -312,7 +326,28 @@ Add the line:
 
 ```
 15 2 * * * APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh >> /opt/geowhisper/backups/backup.log 2>&1
+45 2 * * * APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup-check.sh >> /opt/geowhisper/backups/backup.log 2>&1
 ```
+
+   The second line is the alarm. After every **complete** run (dump, upload, read-back,
+   prune) `backup.sh` writes the time to `backups/.last-success`. Half an hour later
+   `backup-check.sh` looks at it: if it is missing or older than 26 hours
+   (`BACKUP_MAX_AGE_HOURS`) it sends one email saying so, and it does that every night until a
+   backup completes again. Before this check (added 2026-12-29) a failed night left only a
+   line in `backup.log`.
+
+   The email goes through the mail service the app already uses (`RESEND_API_KEY`,
+   `FROM_EMAIL`) to `BACKUP_ALERT_EMAIL`, or to `MODERATION_ALERT_EMAIL` when that is unset;
+   several addresses are separated by commas. It carries no personal data. See that it
+   arrives:
+
+```bash
+APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup-check.sh --test
+```
+
+   Exit codes: `0` fine (or test sent), `1` alert sent, `3` alert needed but a mail setting is
+   missing, `4` alert needed but the email could not be sent. What the check cannot see: a
+   server that is down (the uptime monitor covers that) and a mail service that is down.
 
 5. **Prove restore** — a backup is not real until restore is proven. Run this **from the
    machine that holds the private key**: the dump is decrypted there and streamed back, so
@@ -333,6 +368,33 @@ ssh $HOST "$DC psql -U geowhisper -d postgres -c 'DROP DATABASE gw_restore_test;
 
 **Verify:** restore loads without error and the `users` count looks sane. A real restore
 is the same pipeline aimed at the live database, with the app stopped first.
+
+The steps above read the copy on the server's own disk. If the server is lost, the copy on
+the remote is all there is. Prove at least once that a file **downloaded from the remote**
+(from its website, without the server) restores on another machine. That machine needs the
+private key, `age`, and a local PostgreSQL with PostGIS; a newer PostgreSQL than the
+server's is fine. The dump names the server's database role (`POSTGRES_USER`, here
+`geowhisper`) in its ownership lines, so create that role first:
+
+```bash
+psql -d postgres -c 'CREATE ROLE geowhisper NOLOGIN'
+createdb gw_restore_drill
+age -d -i coffeeshop-backup-key.txt ~/Downloads/geowhisper-YYYYMMDD-HHMMSS.sql.gz.age | gunzip \
+  | psql -X -v ON_ERROR_STOP=1 -d gw_restore_drill >/dev/null
+psql -d gw_restore_drill -c 'SELECT count(*) FROM users;'
+dropdb gw_restore_drill
+psql -d postgres -c 'DROP ROLE geowhisper'
+```
+
+Without the role the data still loads, but every ownership line fails (83 of them on
+2026-12-29) and `ON_ERROR_STOP` stops at the first. Compare the downloaded file's checksum
+with the server's copy while the server still exists (`sha256sum backups/<file>`), and the
+number of tables and a few row counts with production. Then delete the downloaded file: it
+holds everyone's data, readable by whoever holds the key.
+
+This drill was run on 2026-12-29 with that day's backup (3.7 MB, 11.9 MB of SQL): the
+checksums matched, the load took one second with no error, and the 77 tables and the row
+counts matched production. With one backup a night, up to 24 hours of data can be lost.
 
 ---
 
