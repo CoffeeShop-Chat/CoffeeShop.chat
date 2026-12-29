@@ -1,6 +1,6 @@
 import { BanAppeal } from "./components/BanAppeal";
 import { Switch, Route, useLocation } from "wouter";
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { queryClient, setCsrfTokenGetter, setSessionExpiredHandler, setCsrfTokenRefresher } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -15,16 +15,10 @@ import { trackPageView } from "@/lib/analytics";
 import { useAnalyticsConsent } from "@/lib/analyticsConsent";
 import { enableWebPush } from "@/lib/webPush";
 import { getNotificationSettings } from "@/lib/notificationSound";
+import { BrandedLoader } from "@/components/ui/BrandedLoader";
+import { lazyWithReload } from "@/lib/lazyWithReload";
 import Home from "@/pages/home";
-import Terms from "@/pages/terms";
-import Privacy from "@/pages/privacy";
-import ChildSafety from "@/pages/child-safety";
 import About from "@/pages/about";
-import LegalArchive from "@/pages/legal-archive";
-import AdminPanel from "@/pages/admin";
-import AdminLogin from "@/pages/adminLogin";
-import AdminPasswordResetRequest from "@/pages/adminPasswordResetRequest";
-import AdminPasswordResetForm from "@/pages/adminPasswordResetForm";
 import VerifyEmail from "@/pages/verifyEmail";
 import MagicLink from "@/pages/magicLink";
 import PasswordReset from "@/pages/passwordReset";
@@ -34,6 +28,20 @@ import NotFound from "@/pages/not-found";
 import { AgeVerification } from "./components/AgeVerification";
 import { adminPanelBase } from "@/lib/adminPanelPath";
 import { isPolicyPage } from "@/lib/policyPages";
+
+// Loaded when the page is opened, not with the first script every visitor
+// downloads. The admin panel was a third of that script and is used by a
+// handful of people; the policy pages bring the Markdown library, which
+// nothing else on the way in needs. Always through lazyWithReload: a tab from
+// before a deploy asks for a file the new build has replaced, and reloads once.
+const Terms = lazyWithReload(() => import("@/pages/terms"));
+const Privacy = lazyWithReload(() => import("@/pages/privacy"));
+const ChildSafety = lazyWithReload(() => import("@/pages/child-safety"));
+const LegalArchive = lazyWithReload(() => import("@/pages/legal-archive"));
+const AdminPanel = lazyWithReload(() => import("@/pages/admin"));
+const AdminLogin = lazyWithReload(() => import("@/pages/adminLogin"));
+const AdminPasswordResetRequest = lazyWithReload(() => import("@/pages/adminPasswordResetRequest"));
+const AdminPasswordResetForm = lazyWithReload(() => import("@/pages/adminPasswordResetForm"));
 
 // Duels now lives as a tab inside the app (Home #duels). Redirect any direct
 // /duels URL onto the tab so there's a single Duels surface (with the tab bar).
@@ -109,6 +117,7 @@ function Router() {
   }
 
   return (
+    <Suspense fallback={<BrandedLoader />}>
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/terms" component={Terms} />
@@ -129,6 +138,7 @@ function Router() {
       <Route path="/ignored" component={IgnoredPeople} />
       <Route component={NotFound} />
     </Switch>
+    </Suspense>
   );
 }
 

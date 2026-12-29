@@ -89,7 +89,7 @@ The earlier provider-based plan remains unimplemented. The [local DM pilot](../0
 | Pagination on `GET /api/conversations` | Planned | Loading all conversations in one response degrades with large history; add cursor or offset pagination |
 | Optimize `getUsersWithinRadius` N+1 query | Planned | `server/storage.ts` currently fetches or creates a conversation row per user in a loop; replace with a single `LEFT JOIN` + batch-insert for missing conversations |
 | Add database transactions to user registration | Planned | `server/routes.ts` user-creation flow (insert user → insert interests → create welcome conversation) should be wrapped in a `db.transaction()` call to prevent partial records on failure |
-| Reduce JavaScript bundle size below 1 MB | Proposed | Current production bundle reported at ~1.6 MB; split admin panel and chart pages with React `lazy()`; apply `rollup-plugin-visualizer` to identify heaviest packages |
+| Reduce JavaScript bundle size below 1 MB | Done | 2026-12-29: the first script every visitor downloads went from 1.06 MB to 0.41 MB (311 KB to 132 KB gzipped). The admin pages (333 KB of app code, used by a handful of people) and the policy pages (which bring the 158 KB Markdown library) are loaded on demand in `client/src/App.tsx` through `lazyWithReload`. Measured from the build's source map; in a browser the landing page downloads 168 KB of scripts instead of 321 KB. Pinned by `tests/unit/appCodeSplit.test.ts`. The largest remaining parts are `react-dom` (132 KB) and `zod` (69 KB). |
 
 ---
 
