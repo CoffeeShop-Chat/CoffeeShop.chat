@@ -303,7 +303,10 @@ rclone ls onedrive:geowhisper-backups
    `backups/` sits inside the checkout but is listed in `.dockerignore`, so the dumps never
    enter an image (until 2026-12-26 the list did not name it, so nothing kept the dumps out
    of a build or of the rollback images made from it). To confirm after a build: `docker run --rm geowhisper-app ls /app/backups`
-   must fail with "No such file or directory".
+   must fail with "No such file or directory". Since 2026-12-29 the list also names settings files,
+   keys (among them the Firebase key file names this project uses), certificates and dumps **in any folder**
+   (`**/.env.*`, `**/*.pem`, `**/*.sql.gz`, …): a pattern
+   without a slash matches the top folder only, so a copy one level down used to be taken into the image.
 
 4. Add a nightly cron (as `deploy`):
 

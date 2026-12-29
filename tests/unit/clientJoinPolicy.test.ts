@@ -1,8 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { buildPolicy, toJoinPolicyForm, parseNumber, describeSaveError } from "@/lib/joinPolicy";
 import {
-  FAIL_CLOSED_POLICY,
-  parsePublicJoinPolicy,
+  readPublicJoinPolicy,
+  loadJoinPolicy,
+  needsJoinStep,
+  JOIN_POLICY_RETRY_WAITS_MS,
+  JOIN_UNAVAILABLE_MESSAGE,
   usesLocation,
   usesCode,
   hasJoinPass,
@@ -16,21 +19,127 @@ import {
 
 const cafe = (rule: "nearby" | "nearby_or_code") => ({ rule, venueName: "Riverside Café", radiusMeters: 500 });
 
-describe("parsePublicJoinPolicy", () => {
-  it("passes a well-formed policy through", () => {
-    expect(parsePublicJoinPolicy({ rule: "nearby", venueName: "Riverside Café", radiusMeters: 500, extra: 1 }))
+describe("readPublicJoinPolicy", () => {
+  it("passes a well-formed rule through", () => {
+    expect(readPublicJoinPolicy({ rule: "nearby", venueName: "Riverside Café", radiusMeters: 500, extra: 1 }))
       .toEqual({ rule: "nearby", venueName: "Riverside Café", radiusMeters: 500 });
-    expect(parsePublicJoinPolicy({ rule: "open", venueName: null, radiusMeters: null }).rule).toBe("open");
+    expect(readPublicJoinPolicy({ rule: "open", venueName: null, radiusMeters: null })?.rule).toBe("open");
   });
-  it("fails closed to 'code' on anything unexpected", () => {
+  it("answers null, never a made-up rule, for anything that is not a rule", () => {
     for (const bad of [null, undefined, "open", {}, { rule: "both" }, { rule: 1 }]) {
-      expect(parsePublicJoinPolicy(bad)).toEqual(FAIL_CLOSED_POLICY);
+      expect(readPublicJoinPolicy(bad)).toBeNull();
     }
-    expect(FAIL_CLOSED_POLICY.rule).toBe("code");
   });
-  it("fails closed when a nearby rule arrives without its venue", () => {
-    expect(parsePublicJoinPolicy({ rule: "nearby", venueName: null, radiusMeters: null })).toEqual(FAIL_CLOSED_POLICY);
-    expect(parsePublicJoinPolicy({ rule: "nearby_or_code", venueName: "X", radiusMeters: "500" })).toEqual(FAIL_CLOSED_POLICY);
+  it("answers null when a nearby rule arrives without its venue", () => {
+    expect(readPublicJoinPolicy({ rule: "nearby", venueName: null, radiusMeters: null })).toBeNull();
+    expect(readPublicJoinPolicy({ rule: "nearby_or_code", venueName: "X", radiusMeters: "500" })).toBeNull();
+  });
+});
+
+// The rule the page shows comes from GET /api/join/policy. Until 2026-12-29 any
+// failed read was turned into the rule "code", so an open server showed
+// "invite only" and a code form during every hiccup. A failed read is now
+// reported as such; the server alone decides at sign-up.
+const reply = (status: number, body: unknown) =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+const notJson = (status: number) =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => { throw new SyntaxError("Unexpected token <"); } }) as Response;
+const OPEN = { rule: "open", venueName: null, radiusMeters: null } as const;
+const CODE = { rule: "code", venueName: null, radiusMeters: null } as const;
+const noWait = async () => {};
+const asFetch = (fn: unknown) => fn as typeof fetch;
+
+describe("loadJoinPolicy", () => {
+  it("returns the server's rule from the first good reply, asking for a fresh one", async () => {
+    const fetchFn = vi.fn<(...args: unknown[]) => Promise<Response>>(async () => reply(200, OPEN));
+    expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait })).toEqual({ ok: true, policy: OPEN });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn.mock.calls[0][0]).toBe("/api/join/policy");
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({ cache: "no-store", credentials: "include" });
+  });
+
+  it("tries three times, waiting in between, and takes the first good reply", async () => {
+    const waits: number[] = [];
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(reply(503, { message: "busy" }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(reply(200, CODE));
+    const result = await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: async (ms) => { waits.push(ms); } });
+    expect(result).toEqual({ ok: true, policy: CODE });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(waits).toEqual([...JOIN_POLICY_RETRY_WAITS_MS]);
+  });
+
+  it.each([
+    ["no connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a 429", async () => reply(429, { message: "Too many requests" })],
+    ["a 503", async () => reply(503, { code: "SIGNUP_BUSY" })],
+    ["a 500", async () => reply(500, { message: "Failed to load" })],
+    ["a page instead of JSON", async () => notJson(200)],
+    ["JSON that is not a rule", async () => reply(200, { rule: "both" })],
+  ])("reports %s as unavailable, never as an invitation rule", async (_name, answer) => {
+    const fetchFn = vi.fn(answer);
+    expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait })).toEqual({ ok: false });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up on a reply that never comes", async () => {
+    const fetchFn = vi.fn((_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }));
+    expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait, timeoutMs: 5 })).toEqual({ ok: false });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up on a reply whose body never finishes", async () => {
+    const fetchFn = vi.fn(async (_url: unknown, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: () => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    }) as Response);
+    expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait, timeoutMs: 5 })).toEqual({ ok: false });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses the browser's own fetch when none is handed in", async () => {
+    // Every other test hands a fetch in. Without this one, a broken default
+    // would show every visitor "couldn't load" while the tests stayed green.
+    const browserFetch = vi.fn<(...args: unknown[]) => Promise<Response>>(async () => reply(200, OPEN));
+    vi.stubGlobal("fetch", browserFetch);
+    try {
+      expect(await loadJoinPolicy()).toEqual({ ok: true, policy: OPEN });
+      expect(browserFetch).toHaveBeenCalledTimes(1);
+      expect(browserFetch.mock.calls[0][0]).toBe("/api/join/policy");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("makes a single try when asked to", async () => {
+    const fetchFn = vi.fn(async () => reply(503, {}));
+    expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait, tries: 1 })).toEqual({ ok: false });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("needsJoinStep (after the landing page)", () => {
+  it("is true only when the rule was read, is not open, and there is no pass", () => {
+    expect(needsJoinStep({ ok: true, policy: CODE }, null)).toBe(true);
+    expect(needsJoinStep({ ok: true, policy: CODE }, { inviteCode: "ABCD1234" })).toBe(false);
+    expect(needsJoinStep({ ok: true, policy: OPEN }, null)).toBe(false);
+  });
+  it("is false when the rule could not be read: the server decides at sign-up", () => {
+    expect(needsJoinStep({ ok: false }, null)).toBe(false);
+  });
+});
+
+describe("the words shown when the rule cannot be read", () => {
+  it("say what happened and what to do, and do not mention invitations", () => {
+    expect(JOIN_UNAVAILABLE_MESSAGE).toBe("We couldn't load the sign-up page. Check your connection and try again.");
+    expect(JOIN_UNAVAILABLE_MESSAGE).not.toMatch(/invit|code/i);
   });
 });
 
