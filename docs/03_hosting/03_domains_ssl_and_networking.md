@@ -48,20 +48,24 @@ This instructs compliant browsers to refuse plain HTTP connections to `coffeesho
 
 ---
 
-## TRUST_PROXY
+## Trusted proxy (one hop, fixed)
 
-Because the Node.js process sits behind Replit's reverse proxy, Express must be told to trust forwarded headers:
+The Node.js process never faces the internet directly: one reverse proxy sits in front of it (the bundled Caddy on the single-VPS stack). Express is told to trust exactly that one hop:
 
 ```ts
 app.set('trust proxy', 1);
 ```
 
-This is set unconditionally in `server/index.ts` (not gated on an env var at the `app.set` call — the value is hardcoded to `1`). The corresponding environment variable `TRUST_PROXY=1` documents the intent for operators deploying elsewhere, where the equivalent framework call should be made.
+This is set unconditionally in `server/app.ts`. **There is no environment variable for it.** Older templates carried `TRUST_PROXY=1`; no code ever read it, and it was removed from the templates on 2026-12-29.
 
 Trust proxy enables:
 - Accurate client IP addresses (used for rate limiting and IP pseudonymisation / GDPR compliance).
 - Correct `req.protocol` (`https`) for the HTTPS redirect check.
 - Correct `req.secure` flag.
+
+### Before putting a CDN or a second proxy in front
+
+Do not switch one on (for example Cloudflare's proxy, or a load balancer in front of Caddy) without changing this first. With two hops and a trust of one, the address the app sees for every visitor is the CDN's, not the visitor's. Everything keyed on the address then treats all visitors as a handful of people: the sign-up limit per address (`SIGNUP_LIMIT_PER_HOUR`), the per-network backstop of the API limiter, network bans and the stored sign-up network hash. A busy day would stop sign-ups for everyone after the first few dozen. The change needs the proxy chain's addresses to be trusted explicitly (Caddy's `trusted_proxies` and the CDN's client-address header), the origin closed to everyone but the CDN, and a rehearsal before DNS is moved.
 
 ---
 

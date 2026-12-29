@@ -44,7 +44,8 @@ every launch-critical var.
   `VITE_GA4_MEASUREMENT_ID` is handed to the build (a build argument in `Dockerfile` and
   `docker-compose.prod.yml`); an env file under `client/` is **not** copied into the image
   (`.dockerignore` leaves out `.env*` files in every folder), so web push there needs the seven
-  values added as build arguments in the same way.
+  values added as build arguments in the same way. **Deferred on coffeeshop.chat for the public
+  launch:** left unset on purpose; the site says notifications work while the tab is open.
 - ☐ **Deliberately left UNSET** during the free-Pro phase (fail-closed):
   `APP_ATTEST_APP_ID`, `PLAY_INTEGRITY_*`. Leave them out.
 - ☐ `chmod 600 .env.production`; confirm it is **never** committed to any repo/pipeline.
@@ -59,7 +60,8 @@ every launch-critical var.
   found that not every FK cascades (e.g. `anonymous_sessions`); the app's erasure path handles this,
   but a missing cascade elsewhere would silently orphan PII on account deletion (audit B5). Spot-check
   with `\d+ <table>` or query `pg_constraint` for the user-referencing tables.
-- ☐ Seed/verify the trivia pool exists in prod (10k+ questions, all cells above floor).
+- ☐ Verify the trivia pool in prod: every interest × difficulty cell above its floor
+  (`npm run trivia:stats`). A fresh database gets only a small starter set from `npm run ensure:trivia`.
   Vocabulary quiz was removed — nothing to seed there.
 - ☐ **After the trivia import**, apply `db/fixes/2026-07-07-trivia-content-fixes.sql`
   (`psql "$DATABASE_URL" -f db/fixes/2026-07-07-trivia-content-fixes.sql`) — fixes a blank answer
