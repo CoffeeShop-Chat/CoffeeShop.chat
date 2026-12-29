@@ -4,7 +4,7 @@
 (not a company) ("**CoffeeShop**", "**the Operator**", "**we**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 27 December 2026, effective 1 January 2027. Versions: /legal/archive.
+**Last updated:** 29 December 2026, effective 1 January 2027. Versions: /legal/archive.
 
 This policy explains what personal data the public beta of CoffeeShop.chat collects, why, and
 your rights. We operate from Bangladesh, where the [Personal Data Protection Act, 2026](https://bdlaws.minlaw.gov.bd/act-print-1692.html)
@@ -50,7 +50,7 @@ a rating.
 | Trivia duels | Player and opponent IDs, questions, answers, server timings, scores, ratings and app verification status | Run duels, award Beans and review unusual play |
 | Beans | Bean balance and activity ledger (test currency — **Beans are never sold for real money**, so no payment data is collected) | Test the in-app economy |
 | Support | Bug reports and feature requests you send in the app, and emails you write to us | Answer you and fix problems |
-| Optional email | Only if you link an email for login, stored with a securely hashed password | Login and recovery |
+| Optional email | Only if you link an email for login, stored with a securely hashed password | Login and recovery. If you have confirmed the address, we also email you when a moderator removes one of your posts |
 | Technical | If you turn on notifications: a push token and your device's system and version; **pseudonymised IP** — IPs are SHA-256 hashed before logging; raw IPs are not retained except transiently to serve requests | Security and delivery |
 | Diagnostics (beta) | Error logs kept on our own servers, which may incidentally include fragments of content involved in a bug | Fix the bugs you find |
 | Analytics (website only, **only if you allow it**) | **Google Analytics 4** (Google LLC): which public pages you open, which features you use (for example that you sent a message or post and how long it was, never its words), whether you set a location, your **country**, and technical details of your browser. Google sees your IP address when your browser connects, and gives your browser a random identifier in a cookie. Analytics does not run on login, email-verification or password-reset links. We do not use it for advertising | Understand usage and improve the Service |

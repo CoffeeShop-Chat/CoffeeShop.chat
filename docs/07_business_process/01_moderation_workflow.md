@@ -199,6 +199,8 @@ The **Post Reports Queue** tab fetches `GET /api/admin/post-reports?status=pendi
 
 Two audit log entries are written on `delete_post`: one for `delete_post` (target_type `post`) and one for `review_post_report` (target_type `report`). Admin notes are stored in `post_reports.admin_notes`.
 
+**Telling the author.** After a post is removed (from a report or from the Content Moderation tab), an author who is registered, meaning a linked email they have verified, receives one plain-text email (`server/postRemovalEmail.ts`, founder decision 2026-12-27). It says when the post was published and, for a report, the report form's reasons; it never carries the post's words, the username, the reporter or a report's free text. An anonymous author, or one whose email is not verified, is not told, and there is no in-app notice. The email is sent after the decision is saved and a mail failure never affects the decision. Admin notes are never sent.
+
 The queue retains a snapshot when the post disappears. A deleted post has no Delete button. Review the snapshot and record the decision in admin notes when closing the report. Retrying deletion through the API returns 404. See [evidence retention](../08_security/05_content_moderation.md).
 
 ---

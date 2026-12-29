@@ -577,6 +577,31 @@ This email was sent by Coffee Shop.
   }
 }
 
+/**
+ * Send a short plain-text email to a person with an account (for example the
+ * post-removal notice, server/postRemovalEmail.ts). Text only: nothing to
+ * render, nothing to track. Returns false instead of throwing.
+ */
+export async function sendPlainEmail(to: string, subject: string, text: string): Promise<boolean> {
+  if (!isEmailConfigured()) return false;
+  try {
+    const { data, error } = await getResendClient().emails.send({
+      from: `Coffee Shop <${FROM_EMAIL}>`,
+      to,
+      subject,
+      text,
+    });
+    if (error || !data?.id) {
+      console.error(`❌ Error sending email to ${maskEmail(to)}:`, error?.name ?? 'no message id');
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error(`❌ Error sending email to ${maskEmail(to)}:`, error instanceof Error ? error.name : 'unknown error');
+    return false;
+  }
+}
+
 // Keep admin email functions for backward compatibility
 /**
  * Send the admin-account welcome email. Deliberately does NOT contain the

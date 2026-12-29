@@ -110,6 +110,7 @@ npm run test             # Jest tests
 - `ipPseudonymization.ts` - SHA-256 hashing of client IPs (GDPR)
 - `adminRoutes.ts` - Admin panel API endpoints
 - `adminTwoStep.ts` / `adminTwoStepRoutes.ts` / `adminTwoStepSecrets.ts` / `totp.ts` - the admin second sign-in step (TOTP), **required for every admin**. The password opens only a half-open admin session (`admin_sessions.second_step_at` null, 10 min) that `requireAdmin` refuses with `SECOND_STEP_REQUIRED`; a code from an authenticator app or a single-use backup code finishes it (24 h). Design: `docs/superpowers/specs/2026-12-10-admin-two-step-signin-design.md`.
+- `postRemovalEmail.ts` / `postRemovalEmailText.ts` - the email a **registered** author (linked, verified email) receives when a moderator removes their post, from a report (`resolveReport` returns `removedPost`) or from the admin Posts tab. Sent after the decision is saved, never awaited, never throws. Plain text: the posting time and the report form's reasons only, never the post's words, the username or the reporter. Anonymous and unverified authors are not told, and there is no in-app notice (founder decision 2026-12-27).
 - `serverInfo.ts` - "about this server": stored identity (`server_settings` row `identity`), pure `buildServerInfo()`, and the public `GET /api/server-info`
 - Game engines: `triviaGameEngine.ts`
 - Services: `emailService.ts`, `notificationService.ts`, `matchService.ts`

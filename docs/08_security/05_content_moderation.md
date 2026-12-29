@@ -93,6 +93,10 @@ path (persisted + pushed live if the user is online). Notice delivery is best-ef
 never throws or blocks the admin action. Bans keep their existing 403/WebSocket-close
 messaging.
 
+**Removing a post sends no SupportBot notice.** A registered author (a linked, verified
+email) is told by email instead (`server/postRemovalEmail.ts`, since 2026-12-27); anonymous
+authors are not told. See [the moderation workflow](../07_business_process/01_moderation_workflow.md).
+
 ## 4. Admin Evidence Access — Audit-Logged
 
 `GET /api/admin/reports/:id/evidence` returns the captured transcript for a conversation

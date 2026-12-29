@@ -468,7 +468,7 @@ Details and caveats (shared networks, `IP_HASH_SECRET` rotation): [User and Admi
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/admin/posts` | List all posts with pagination. |
-| `DELETE` | `/api/admin/posts/:id` | Delete any post. CSRF required. |
+| `DELETE` | `/api/admin/posts/:id` | Delete any post. CSRF required. A registered author (verified email) is told by email afterwards (`server/postRemovalEmail.ts`, since 2026-12-27); nobody else is told. |
 
 **User reports**
 
@@ -487,7 +487,7 @@ Details and caveats (shared networks, `IP_HASH_SECRET` rotation): [User and Admi
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/admin/post-reports` | List post reports. Supports `?status`, `?limit`, `?offset`. |
-| `PATCH` | `/api/admin/post-reports/:id/action` | Use `dismiss`, `review` (close without deleting) or `delete_post`. CSRF required. |
+| `PATCH` | `/api/admin/post-reports/:id/action` | Use `dismiss`, `review` (close without deleting) or `delete_post`. CSRF required. `delete_post` emails a registered author (verified email) after the decision is saved; see `DELETE /api/admin/posts/:id`. |
 
 **Trivia management**
 

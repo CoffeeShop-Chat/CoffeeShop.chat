@@ -141,6 +141,10 @@ Two authenticated endpoints let users exercise their GDPR rights without contact
 
 Requires a valid session. Returns the caller's own data as JSON: profile, account email, interests, posts, comments, **likes given** (`likesGiven` — the posts the caller liked, as `{ postId, createdAt }`; which posts a person liked is their personal data even though it is never shown to anyone else), messages, ratings, and — where the account's linked email matches one — the caller's invite request (`inviteRequest`, null otherwise). The export is scoped to the caller's *own* like rows: it never names another liker. The export **excludes** the password hash and any session/CSRF tokens. This satisfies the right of access (Article 15) and the right to data portability (Article 20).
 
+### Email to a registered author when a post is removed
+
+Since 2026-12-27 a linked, **verified** email address has one use besides sign-in and recovery: when a moderator removes the person's post, they are told by email (`server/postRemovalEmail.ts`). The message is plain text and holds the posting time and, for a report, the report form's reason labels. It never holds the post's words, the username, the reporter or free text from a report, because it passes through the mail provider (Resend) and stays in an inbox. An unverified address is never written to: it may belong to somebody else. The public Privacy Policy names this use next to "Login and recovery" (Beta 1.3.6, published 2026-12-29 for 2027-01-01; the version it replaced is archived as `PRIVACY-beta-1.3.5_2027-01-01.md`). A self-hosted server's own policy should say the same before its users rely on it. Pinned by `tests/unit/postRemovalEmail.test.ts` and `tests/integration/postRemovalEmail.test.ts`.
+
 ### Account erasure — `DELETE /api/users/me` (Article 17)
 
 Requires a valid session **and** a CSRF token. Permanently deletes the caller's account and associated data by reusing the transactional `deleteUserCompletely` routine, then clears the session. This fulfils the right to erasure ("right to be forgotten", Article 17).
