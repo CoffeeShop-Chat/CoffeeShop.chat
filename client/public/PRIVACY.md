@@ -239,10 +239,14 @@ deletion timelines (Terms, Section 5.4).
 
 At any time, free of charge, you can:
 
-- **See your data and get a copy.** On the website: **Profile → Settings → Export my data**. The
-  file holds your profile, interests, posts, comments, likes, messages, the ratings you gave and
-  any invitation request. For anything else we hold, who we shared it with, or how an automatic
-  check affected you, write to us.
+- **See your data and get a copy.** On the website: **Profile → Settings → Export my data**. In
+  the app: **Settings → Export my data** (if you do not see it, update the app). The file holds
+  your profile and settings, interests, posts, comments, likes, messages, friends and friend
+  requests, the people you ignore or marked as favourites, the ratings you gave, your duels and
+  Bean ledger, the reports and support requests you sent, the devices registered for
+  notifications (not the push token itself) and any invitation request. It does not hold what
+  other people did, such as ratings or reports about you. For that, for anything else we hold,
+  who we shared it with, or how an automatic check affected you, write to us.
 - **Correct it** in your profile, or write to us. If we refuse a correction, we will tell you why.
 - **Delete your account and data** in **Settings** on the website or in the app. We remove it from
   active systems immediately and from backups within **30 days**, apart from the safety records
