@@ -74,7 +74,7 @@ export function looksLikeMarkdown(ok: boolean, contentType: string | null, body:
  */
 export function isPolicyPage(path: string): boolean {
   return (
-    ["/privacy", "/terms", "/child-safety", "/about", "/legal/archive"].includes(path) ||
+    ["/privacy", "/terms", "/child-safety", "/delete-account", "/about", "/legal/archive"].includes(path) ||
     path.startsWith("/legal/archive/")
   );
 }

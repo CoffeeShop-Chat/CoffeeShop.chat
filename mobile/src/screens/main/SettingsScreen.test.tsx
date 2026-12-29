@@ -171,7 +171,7 @@ it('opens legal documents on the selected server and reports the app version', a
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
   try {
     const tree = await mount();
-    expect(option(tree, 'Version').props.value).toBe('1.6');
+    expect(option(tree, 'Version').props.value).toBe(require('../../../app.json').version);
     await option(tree, 'Terms of Service').props.onPress();
     await option(tree, 'Privacy Policy').props.onPress();
     expect(open.mock.calls).toEqual([[mockServer + '/TOS.md'], [mockServer + '/PRIVACY.md']]);

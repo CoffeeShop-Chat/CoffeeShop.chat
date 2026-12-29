@@ -106,8 +106,9 @@ Add these capabilities in Xcode:
 
 Key permissions to verify in `ios/CoffeeShopMobile/Info.plist`:
 - `NSLocationWhenInUseUsageDescription` - For location-based features
-- `NSCameraUsageDescription` - For avatar upload
-- `NSPhotoLibraryUsageDescription` - For image picker
+- `NSMicrophoneUsageDescription` - The audio library is in the app, so Apple asks for it even while voice messages are off
+
+The app has no camera or photo feature.
 
 ---
 
@@ -136,9 +137,9 @@ npx react-native run-ios --simulator="iPhone 15 Pro"
 
 ### Step 4.1: Update App Version
 
-Edit `mobile/ios/CoffeeShopMobile/Info.plist`:
-- `CFBundleShortVersionString` - User-facing version (e.g., "1.0.0")
-- `CFBundleVersion` - Build number (increment each upload, e.g., "1")
+Raise `MARKETING_VERSION` (what people see) and `CURRENT_PROJECT_VERSION` (raise it for every upload)
+in `CoffeeShopMobile.xcodeproj`, together with Android's `versionName` / `versionCode` and
+`mobile/app.json`. `src/utils/storeReadiness.test.ts` fails when they differ.
 
 ### Step 4.2: Create Archive
 
@@ -188,9 +189,8 @@ After build upload and processing:
 
 1. Go to **TestFlight** tab in App Store Connect
 2. Your build appears under **iOS Builds**
-3. Click on build → Answer **Export Compliance** questions:
-   - Does your app use encryption? → Yes (HTTPS uses encryption)
-   - Is it exempt? → Yes (if only using HTTPS for API calls)
+3. Export compliance is answered in the build (`ITSAppUsesNonExemptEncryption` = false in `Info.plist`:
+   the app uses only standard encryption such as HTTPS)
 4. Build becomes **Ready to Test**
 
 ### Step 5.4: Add Internal Testers
