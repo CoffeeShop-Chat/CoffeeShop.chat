@@ -8,6 +8,9 @@ import { checkCurrentSession } from '@/lib/currentSession';
 
 type LocationStatus = "ready" | "pending" | { error: string };
 const confirmKey = "confirm-post-location";
+// Written when a session ends in this tab. Other tabs of the same browser hear
+// the change (the "storage" event reaches every tab but the one that wrote).
+const SESSION_ENDED_KEY = "session-ended";
 
 interface UserContextType {
   user: UserWithInterests | null;
@@ -82,6 +85,18 @@ export function UserProvider({ children }: { children: ReactNode }) {
   // or an account under review or banned (a cookie without a profile).
   const hasSessionRef = useRef(false);
   const signOutRef = useRef<Promise<void> | null>(null);
+  const forgetSessionRef = useRef<(fromAnotherTab?: boolean) => void>(() => undefined);
+  // Another tab signed out or deleted the account. Without this, the tab found
+  // out from its next request: a 401, then one more sign-out request.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SESSION_ENDED_KEY || event.newValue === null) return;
+      if (!hasSessionRef.current) return;
+      forgetSessionRef.current(true);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   useEffect(() => {
     hasSessionRef.current = !!user || restricted;
   }, [user, restricted]);
@@ -271,7 +286,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
   // Forgets the session in this tab. Sends nothing, and is safe to call twice.
   // Call it directly only when the server has already ended the session (a
   // confirmed account deletion); everything else goes through logout().
-  const forgetSession = () => {
+  // `fromAnotherTab` is set only by the listener below.
+  const forgetSession = (fromAnotherTab = false) => {
     hasSessionRef.current = false;
     stopCsrfTimers();
 
@@ -295,7 +311,18 @@ export function UserProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('sessionToken');
     localStorage.removeItem('user');
     window.location.hash = '';
+
+    // Tell this browser's other tabs: they share the cookie, so their session
+    // is over as well. A tab that only followed another does not pass it on.
+    if (!fromAnotherTab) {
+      try {
+        localStorage.setItem(SESSION_ENDED_KEY, String(Date.now()));
+      } catch {
+        // Storage can be full or blocked; the other tabs then find out from their next request.
+      }
+    }
   };
+  forgetSessionRef.current = forgetSession;
 
   const logout = (): Promise<void> => {
     // A request that was already on its way can come back 401 after the session
@@ -336,7 +363,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     setUser,
     setCsrfToken,
     logout,
-    forgetSession,
+    forgetSession: () => forgetSession(),
     refreshCsrfToken,
     isAuthenticated: !!user // Cookie-based auth for both HTTP and WebSocket
   };
