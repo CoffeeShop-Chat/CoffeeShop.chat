@@ -287,7 +287,13 @@ Expected output ends with `backup complete: … (<N> bytes, encrypted)`. Confirm
 rclone ls onedrive:geowhisper-backups
 ```
 
-   After the upload the script prunes copies older than `RETENTION_DAYS` (14) on the server
+   After the upload the script **reads the copy back** from the remote and compares it byte
+   for byte with the file it wrote: an upload is not a backup until it can be fetched again.
+   If the copy is missing or different the run ends with
+   `ERROR: … the copy read back from … is missing or different` (exit code 1) and nothing is
+   pruned, on the server or on the remote.
+
+   Then the script prunes copies older than `RETENTION_DAYS` (14) on the server
    and on the remote. It touches only its own files (`geowhisper-*.sql.gz*`), so anything
    else kept in the remote folder stays. If the remote prune fails the run ends with
    `ERROR: … pruning old copies on … FAILED` and exit code 2: the new backup is safe, but
@@ -309,7 +315,28 @@ Add the line:
 
 ```
 15 2 * * * APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh >> /opt/geowhisper/backups/backup.log 2>&1
+45 2 * * * APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup-check.sh >> /opt/geowhisper/backups/backup.log 2>&1
 ```
+
+   The second line is the alarm. After every **complete** run (dump, upload, read-back,
+   prune) `backup.sh` writes the time to `backups/.last-success`. Half an hour later
+   `backup-check.sh` looks at it: if it is missing or older than 26 hours
+   (`BACKUP_MAX_AGE_HOURS`) it sends one email saying so, and it does that every night until a
+   backup completes again. Before this check (added 2026-12-29) a failed night left only a
+   line in `backup.log`.
+
+   The email goes through the mail service the app already uses (`RESEND_API_KEY`,
+   `FROM_EMAIL`) to `BACKUP_ALERT_EMAIL`, or to `MODERATION_ALERT_EMAIL` when that is unset;
+   several addresses are separated by commas. It carries no personal data. See that it
+   arrives:
+
+```bash
+APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup-check.sh --test
+```
+
+   Exit codes: `0` fine (or test sent), `1` alert sent, `3` alert needed but a mail setting is
+   missing, `4` alert needed but the email could not be sent. What the check cannot see: a
+   server that is down (the uptime monitor covers that) and a mail service that is down.
 
 5. **Prove restore** — a backup is not real until restore is proven. Run this **from the
    machine that holds the private key**: the dump is decrypted there and streamed back, so
@@ -330,6 +357,11 @@ ssh $HOST "$DC psql -U geowhisper -d postgres -c 'DROP DATABASE gw_restore_test;
 
 **Verify:** restore loads without error and the `users` count looks sane. A real restore
 is the same pipeline aimed at the live database, with the app stopped first.
+
+The steps above read the copy on the server's own disk. If the server is lost, the copy on
+the remote is all there is: prove at least once that a file **downloaded from the remote**
+(from its website, without the server) decrypts with the private key and loads into a
+scratch database on another machine.
 
 ---
 

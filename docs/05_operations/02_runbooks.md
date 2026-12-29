@@ -233,3 +233,35 @@ Check the number of pending reviews that would be blocked, upcoming tasks losing
 
 **If `ADMIN_TWO_STEP_KEY` itself is lost or changed:** every stored secret becomes unreadable, so no admin can finish signing in. Set a new key (`openssl rand -hex 32`), restart (RB-01), and run the reset for each admin.
 
+---
+
+## RB-12: The Backup Alert Arrived
+
+**When to use:** an email "CoffeeShop backup problem" arrived. `deploy/backup-check.sh` sends it when no **complete** nightly backup (dump, upload, read-back from the remote, prune) was recorded in the last 26 hours, and repeats it every night until one completes.
+
+1. Read the last run in the log on the server:
+
+```bash
+tail -n 30 /opt/geowhisper/backups/backup.log
+```
+
+2. Match the `ERROR:` line:
+
+| Line | Meaning | What to do |
+|---|---|---|
+| `HTTP error 401` or another rclone error at the upload | The remote refused the upload (often an expired sign-in). The dump is on the server's disk. | Renew the remote's sign-in (`rclone config reconnect onedrive:`), then run the backup by hand. |
+| `the copy read back from … is missing or different` | The upload did not arrive intact. Nothing was pruned. | Run the backup by hand; if it repeats, check the remote's free space and its status page. |
+| `pruning old copies on … FAILED` | The new backup is safe; old copies were not removed from the remote. | Check the remote, then run the backup by hand. Copies older than the retention must not pile up: the Privacy Policy gives a time limit for backups. |
+| `is < 1KB` | The dump itself failed (database container down?). | `docker compose … ps`; fix the database, then run the backup by hand. |
+| No run at all in the log for last night | cron did not start it, or the server was down at 02:15. | `crontab -l`; check the uptime monitor for last night. |
+
+3. Run it by hand and confirm:
+
+```bash
+APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup.sh && APP_DIR=/opt/geowhisper /opt/geowhisper/deploy/backup-check.sh
+```
+
+Expected: `backup complete: …` and `backup check: ok`.
+
+**If the alert itself cannot be sent** the check logs `ERROR: cannot send the alert` (a mail setting is missing) or `ERROR: the alert email could not be sent` (the mail service refused) in the same log. `deploy/backup-check.sh --test` sends a test email.
+
