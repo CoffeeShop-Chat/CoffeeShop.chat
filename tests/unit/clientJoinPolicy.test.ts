@@ -92,6 +92,32 @@ describe("loadJoinPolicy", () => {
     expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 
+  it("gives up on a reply whose body never finishes", async () => {
+    const fetchFn = vi.fn(async (_url: unknown, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: () => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    }) as Response);
+    expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait, timeoutMs: 5 })).toEqual({ ok: false });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses the browser's own fetch when none is handed in", async () => {
+    // Every other test hands a fetch in. Without this one, a broken default
+    // would show every visitor "couldn't load" while the tests stayed green.
+    const browserFetch = vi.fn<(...args: unknown[]) => Promise<Response>>(async () => reply(200, OPEN));
+    vi.stubGlobal("fetch", browserFetch);
+    try {
+      expect(await loadJoinPolicy()).toEqual({ ok: true, policy: OPEN });
+      expect(browserFetch).toHaveBeenCalledTimes(1);
+      expect(browserFetch.mock.calls[0][0]).toBe("/api/join/policy");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("makes a single try when asked to", async () => {
     const fetchFn = vi.fn(async () => reply(503, {}));
     expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait, tries: 1 })).toEqual({ ok: false });

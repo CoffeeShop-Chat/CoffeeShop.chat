@@ -47,5 +47,11 @@ test-results
 **/*.sql.gz
 **/*.sql.gz.*
 **/*service-account*.json
+**/*serviceAccount*.json
+**/*firebase-adminsdk*.json
+**/firebasecoffeeshopkey.json
 **/google-services.json
 **/GoogleService-Info.plist
+**/*.local.env
+**/geowhisper-review-*.json
+**/geowhisper-bd-*.json

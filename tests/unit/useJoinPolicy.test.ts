@@ -149,3 +149,59 @@ it("stops when the page goes away", async () => {
   await tick(QUIET_WAIT * 2);
   expect(loader.load).toHaveBeenCalledTimes(1);
 });
+
+it("ignores the answer to a try that Try again has replaced", async () => {
+  loader.load.mockResolvedValueOnce({ ok: false });
+  await mount();
+  const quiet = pending();
+  loader.load.mockReturnValueOnce(quiet.promise);
+  await tick(QUIET_WAIT);
+  expect(loader.load).toHaveBeenCalledTimes(2);
+
+  const clicked = pending();
+  loader.load.mockReturnValueOnce(clicked.promise);
+  await act(async () => { seen.retry(); });
+  expect(seen.state).toEqual({ status: "loading" });
+
+  // The quiet try answers late. It must not bring the message back.
+  await act(async () => { quiet.answer({ ok: false }); });
+  expect(seen.state).toEqual({ status: "loading" });
+  await tick(QUIET_WAIT);
+  expect(loader.load).toHaveBeenCalledTimes(3);
+
+  await act(async () => { clicked.answer({ ok: true, policy: OPEN }); });
+  expect(seen.state).toEqual({ status: "ready", policy: OPEN });
+});
+
+it("tries at once when the connection comes back, without waiting for the timer", async () => {
+  loader.load.mockResolvedValueOnce({ ok: false });
+  await mount();
+  loader.load.mockResolvedValueOnce({ ok: true, policy: OPEN });
+
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(loader.load).toHaveBeenCalledTimes(2);
+  expect(loader.load).toHaveBeenLastCalledWith({ tries: 1 });
+  expect(seen.state).toEqual({ status: "ready", policy: OPEN });
+});
+
+it("tries at once when the tab is brought back to the front, even after the quiet tries ran out", async () => {
+  loader.load.mockResolvedValue({ ok: false });
+  await mount();
+  for (let i = 0; i < JOIN_POLICY_QUIET_RETRIES; i++) await tick(QUIET_WAIT);
+  const before = loader.load.mock.calls.length;
+
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(loader.load).toHaveBeenCalledTimes(before + 1);
+  expect(loader.load).toHaveBeenLastCalledWith({ tries: 1 });
+});
+
+it("does not listen for the connection or the tab once the rule is known", async () => {
+  loader.load.mockResolvedValueOnce({ ok: true, policy: OPEN });
+  await mount();
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(loader.load).toHaveBeenCalledTimes(1);
+});
+

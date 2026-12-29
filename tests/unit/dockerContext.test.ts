@@ -45,6 +45,19 @@ describe("the Docker build context", () => {
     ]) expect(ignored, entry).toContain(entry);
   });
 
+  it("names the key and settings files this project itself tells people to create", () => {
+    // .gitignore and .env.example name these; a general pattern such as
+    // *service-account*.json does not match any of them.
+    for (const entry of [
+      "**/firebasecoffeeshopkey.json", "**/*serviceAccount*.json", "**/*firebase-adminsdk*.json",
+      "**/*.local.env", "**/geowhisper-review-*.json", "**/geowhisper-bd-*.json",
+    ]) expect(ignored, entry).toContain(entry);
+  });
+
+  it("has no exception lines: nothing left out is let back in", () => {
+    expect(ignored.filter((entry) => entry.startsWith("!"))).toEqual([]);
+  });
+
   it("still takes the SQL and the code the app and the schema step read", () => {
     expect(ignored.some((entry) => /(^|\/)\*\.sql$/.test(entry))).toBe(false);
     for (const entry of ["migrations", "db", "server", "shared", "scripts", "client"]) expect(ignored, entry).not.toContain(entry);

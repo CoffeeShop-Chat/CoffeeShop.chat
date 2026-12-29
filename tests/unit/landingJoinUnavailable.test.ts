@@ -37,10 +37,10 @@ const FORM_MARKER = "01 · your handle";
 let container: HTMLDivElement;
 let root: Root | null = null;
 
-const show = async (state: JoinPolicyState) => {
+const show = async (state: JoinPolicyState, initialJoinPass: { inviteCode: string } | null = null) => {
   join.state = state;
   await act(async () => {
-    root?.render(React.createElement(LandingPage, { onStartBrewing: () => {} }));
+    root?.render(React.createElement(LandingPage, { onStartBrewing: () => {}, initialJoinPass }));
   });
 };
 const byTestId = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -72,7 +72,7 @@ it("while the rule loads: neither the form, nor the gate, nor the message", asyn
 it("when the rule cannot be read: says so, offers another try, and never says invite", async () => {
   await show({ status: "unavailable" });
 
-  expect(byTestId("join-unavailable")?.querySelector("p")?.textContent).toBe(JOIN_UNAVAILABLE_MESSAGE);
+  expect(byTestId("join-unavailable")?.textContent).toBe(JOIN_UNAVAILABLE_MESSAGE);
   expect(text()).not.toMatch(/invit/i);
   expect(byTestId("join-gate")).toBeNull();
   expect(text()).not.toContain(FORM_MARKER);
@@ -98,3 +98,54 @@ it("rule open: the sign-up form, no gate, no invite wording", async () => {
   expect(byTestId("join-unavailable")).toBeNull();
   expect(text()).not.toMatch(/invit/i);
 });
+
+it("rule nearby: the gate, without the words invite only", async () => {
+  await show({ status: "ready", policy: { rule: "nearby", venueName: "Riverside Café", radiusMeters: 500 } });
+  expect(byTestId("join-gate")).not.toBeNull();
+  expect(text()).not.toContain("invite only");
+  expect(text()).not.toContain(FORM_MARKER);
+});
+
+// A screen reader announces a status element when its text changes, not when a
+// filled one appears. So loading and "couldn't load" share one element.
+it("announces loading and couldn't-load through one status element", async () => {
+  await show({ status: "loading" });
+  const status = container.querySelector('[role="status"]');
+  expect(status).not.toBeNull();
+  expect(status?.textContent).toMatch(/loading/i);
+
+  await show({ status: "unavailable" });
+  expect(container.querySelector('[role="status"]')).toBe(status);
+  expect(status?.textContent).toBe(JOIN_UNAVAILABLE_MESSAGE);
+  // The button is beside the status element, not inside it.
+  expect(status?.querySelector("button")).toBeNull();
+});
+
+it("keeps the keyboard focus on the page when Try again is pressed and the button goes away", async () => {
+  await show({ status: "unavailable" });
+  const button = byTestId("button-join-retry");
+  button?.focus();
+  await act(async () => { button?.click(); });
+  await show({ status: "loading" });
+
+  expect(byTestId("button-join-retry")).toBeNull();
+  expect(document.activeElement).toBe(byTestId("join-status"));
+  expect(document.activeElement).not.toBe(document.body);
+});
+
+// Someone who already earned a pass (a validated code, a position inside the
+// radius) and comes back to this page is not stopped by a failed read: the
+// server decides at sign-up. This is what the page did before, too.
+it("a visitor who already holds a pass gets the form even when the rule cannot be read", async () => {
+  await show({ status: "unavailable" }, { inviteCode: "ABCD1234" });
+  expect(text()).toContain(FORM_MARKER);
+  expect(byTestId("join-unavailable")).toBeNull();
+  expect(byTestId("join-gate")).toBeNull();
+});
+
+it("a visitor who already holds a pass still waits while the rule loads", async () => {
+  await show({ status: "loading" }, { inviteCode: "ABCD1234" });
+  expect(text()).not.toContain(FORM_MARKER);
+  expect(container.querySelector('[role="status"]')).not.toBeNull();
+});
+

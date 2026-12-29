@@ -47,6 +47,24 @@ export function useJoinPolicy(): { state: JoinPolicyState; retry: () => void } {
     };
   }, [round]);
 
+  // A connection that comes back, or a tab brought back to the front, is a
+  // better moment to try than any timer (and still works after the quiet
+  // tries have run out).
+  const unavailable = state.status === "unavailable";
+  useEffect(() => {
+    if (!unavailable) return;
+    const again = () => setRound((r) => ({ n: r.n + 1, quiet: true }));
+    const whenVisible = () => {
+      if (document.visibilityState === "visible") again();
+    };
+    window.addEventListener("online", again);
+    document.addEventListener("visibilitychange", whenVisible);
+    return () => {
+      window.removeEventListener("online", again);
+      document.removeEventListener("visibilitychange", whenVisible);
+    };
+  }, [unavailable]);
+
   const retry = useCallback(() => {
     quietTries.current = 0;
     setState({ status: "loading" });

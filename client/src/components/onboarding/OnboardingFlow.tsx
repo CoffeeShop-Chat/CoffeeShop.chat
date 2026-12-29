@@ -56,9 +56,10 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
     if (hasJoinPass(joinPass)) return;
     // The rule is read once more in case it changed since the landing page.
     // If it cannot be read, carry on: the server decides at sign-up, and a
-    // refusal there sends the newcomer back to the gate (home.tsx).
+    // refusal there sends the newcomer back to the gate (home.tsx). One read
+    // only: a late answer must not pull the newcomer back from a later step.
     let cancelled = false;
-    loadJoinPolicy().then((load) => {
+    loadJoinPolicy({ tries: 1 }).then((load) => {
       if (cancelled || !load.ok || !needsJoinStep(load, joinPass)) return;
       setPolicy(load.policy);
       setStep('invite');
