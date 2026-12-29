@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { DELETE_ACCOUNT_CONFIRM, DELETE_ACCOUNT_SUBTITLE } from "../../mobile/src/utils/deleteAccountCopy";
 
 // What the website says about what is kept must match what is kept
 // (client/public/PRIVACY.md, section 6). On 2026-12-26 the About page said
@@ -65,22 +64,30 @@ const REPORTED = "If something of yours was reported, a copy of the reported mat
 
 describe("the app's delete-account texts", () => {
   const settings = read("mobile/src/screens/main/SettingsScreen.tsx");
+  // Read as text, not imported: a file under mobile/ is compiled with
+  // mobile/tsconfig.json, which needs the app's own packages, and those are not
+  // installed where this suite runs in CI. Comments are left out so that only
+  // the words people are shown are checked.
+  const copy = read("mobile/src/utils/deleteAccountCopy.ts")
+    .split("\n")
+    .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
+    .join("\n");
 
   it("says in the Settings row that the account and its content are deleted, not all data", () => {
-    expect(DELETE_ACCOUNT_SUBTITLE).toBe("Permanently delete your account and your content");
+    expect(copy).toContain("DELETE_ACCOUNT_SUBTITLE = 'Permanently delete your account and your content'");
   });
 
   it("names in the confirm message what is deleted, the 30 days for backups and the reported material that is kept", () => {
-    expect(DELETE_ACCOUNT_CONFIRM).toContain("This permanently deletes your profile, posts, comments, chats, friends, duels and Beans.");
-    expect(DELETE_ACCOUNT_CONFIRM).toContain("Copies in our backups are gone within 30 days.");
-    expect(DELETE_ACCOUNT_CONFIRM).toContain(REPORTED);
+    expect(copy).toContain("This permanently deletes your profile, posts, comments, chats, friends, duels and Beans.");
+    expect(copy).toContain("Copies in our backups are gone within 30 days.");
+    expect(copy).toContain(REPORTED);
   });
 
   it("shows those texts on the Settings screen and no longer promises that all data is deleted", () => {
     expect(settings).toContain("subtitle={DELETE_ACCOUNT_SUBTITLE}");
     expect(settings).toMatch(/Alert\.alert\(\s*'Delete Account',\s*DELETE_ACCOUNT_CONFIRM,/);
     expect(settings).not.toMatch(/all (your )?data/i);
-    expect(`${DELETE_ACCOUNT_SUBTITLE} ${DELETE_ACCOUNT_CONFIRM}`).not.toMatch(/all (your )?data/i);
+    expect(copy).not.toMatch(/all (your )?data/i);
   });
 });
 
