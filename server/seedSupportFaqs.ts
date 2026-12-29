@@ -16,13 +16,15 @@ export const DELETION_FAQ_QUESTION = 'How do I delete my account or download my 
 export const DELETION_FAQ_ANSWERS_SHIPPED_BEFORE: string[] = [
   // until 2026-12-29 (no word about reported material)
   'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. Want to keep a copy? Export first.',
+  // from 2026-12-29 (still said the export holds "everything we hold", which it never did)
+  'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. If something of yours was reported, a copy of the reported material is kept for safety review, as the Privacy Policy describes. Want to keep a copy? Export first.',
 ];
 
 export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   // ACCOUNT CATEGORY
   {
     question: DELETION_FAQ_QUESTION,
-    answer: 'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. If something of yours was reported, a copy of the reported material is kept for safety review, as the Privacy Policy describes. Want to keep a copy? Export first.',
+    answer: 'On the website go to Profile → Settings. In the app open your Profile and tap the gear (if "Export my data" is not there, update the app). "Export my data" gives you a copy of your account as a JSON file: your profile and settings, posts, comments, likes, messages, friends, the people you ignore, duels, Beans, and the reports and support requests you sent. It does not hold what other people did, such as reports about you; for that, write to the address in the Privacy Policy. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. If something of yours was reported, a copy of the reported material is kept for safety review, as the Privacy Policy describes. Want to keep a copy? Export first.',
     category: 'account',
     keywords: ['delete', 'remove', 'erase', 'close', 'deactivate', 'export', 'download', 'my data', 'gdpr', 'privacy'],
     isActive: true
@@ -190,8 +192,9 @@ export async function seedSupportFaqs(): Promise<void> {
       await storage.updateFaqEntry(legacy.id, {answer: feed.answer});
     }
     // The same for the deletion answer, which gained the sentence about reported
-    // material on 2026-12-29: only an entry that still holds a text shipped
-    // before is brought up to date.
+    // material on 2026-12-29 and, the same day, an honest list of what the
+    // export holds: only an entry that still holds a text shipped before is
+    // brought up to date.
     const deletion = FAQ_ENTRIES.find(f => f.question === DELETION_FAQ_QUESTION)!;
     const olderDeletion = entries.find(f => f.question === DELETION_FAQ_QUESTION);
     if (olderDeletion?.isActive && DELETION_FAQ_ANSWERS_SHIPPED_BEFORE.includes(olderDeletion.answer)) {

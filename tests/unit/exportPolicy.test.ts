@@ -43,3 +43,35 @@ describe("the Privacy Policy on the data export", () => {
     expect(code).not.toMatch(/fcmToken/);
   });
 });
+
+// The help bot said the export holds "everything we hold about your account".
+// It never did: what other people did about a person is left out on purpose.
+describe("the SupportBot answer on the data export", () => {
+  const faqs = read("server/seedSupportFaqs.ts");
+  // The entry in FAQ_ENTRIES, not the list of earlier answers above it.
+  const answer = faqs.slice(faqs.indexOf("question: DELETION_FAQ_QUESTION"), faqs.indexOf("How do I create an account?"));
+
+  it("is found in the seed entries", () => {
+    expect(answer.length).toBeGreaterThan(200);
+  });
+
+  it("no longer promises everything", () => {
+    expect(answer).not.toMatch(/everything/i);
+  });
+
+  it("names what the file holds and what it leaves out", () => {
+    expect(answer).toContain("friends, the people you ignore, duels, Beans, and the reports and support requests you sent");
+    expect(answer).toContain("It does not hold what other people did, such as reports about you");
+  });
+
+  it("says where the button is on the website and in the app", () => {
+    expect(answer).toContain("On the website go to Profile → Settings.");
+    expect(answer).toContain("In the app open your Profile and tap the gear");
+  });
+
+  it("keeps the answer it replaces on record, so a database that holds it is brought up to date", () => {
+    const earlier = faqs.slice(faqs.indexOf("DELETION_FAQ_ANSWERS_SHIPPED_BEFORE: string[]"), faqs.indexOf("export const FAQ_ENTRIES"));
+    expect(earlier.match(/downloads everything we hold/g)).toHaveLength(2);
+    expect(earlier).toContain("a copy of the reported material is kept for safety review");
+  });
+});
