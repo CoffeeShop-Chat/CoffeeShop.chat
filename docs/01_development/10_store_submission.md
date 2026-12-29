@@ -62,6 +62,8 @@ This is a public beta run by a small independent project. The source code is ope
 | Feature graphic, 1024 × 500, no transparency | Required | Not used |
 | Phone screenshots | At least 2 | 6.9-inch iPhone set |
 
+The design request is in
+[`docs/design/2026-12-29-store-pictures-claude-design-prompt.md`](../design/2026-12-29-store-pictures-claude-design-prompt.md).
 Take screenshots with made-up accounts on a local server, never with real people's profiles or chats.
 
 ---
