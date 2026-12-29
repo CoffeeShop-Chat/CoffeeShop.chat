@@ -226,6 +226,71 @@ describe('UserProvider: ending a session', () => {
     expect(latestContext?.underReview).toBe(false);
   });
 
+  // A second open tab learned that the session was over only from its next
+  // request: a 401, then one more sign-out request answered 401. Each tab now
+  // tells the others through localStorage, which only other tabs hear.
+  describe('with a second tab open', () => {
+    const fromAnotherTab = (key: string, newValue: string | null) =>
+      act(async () => { window.dispatchEvent(new StorageEvent('storage', { key, newValue })); });
+
+    it('tells the other tabs when the session ends here', async () => {
+      await renderProvider();
+      expect(localStorage.getItem('session-ended')).toBeNull();
+
+      await act(async () => { await latestContext?.logout(); });
+
+      expect(localStorage.getItem('session-ended')).toMatch(/^\d+$/);
+    });
+
+    it('tells them after a deleted account too', async () => {
+      await renderProvider();
+
+      await act(async () => { latestContext?.forgetSession(); });
+
+      expect(localStorage.getItem('session-ended')).toMatch(/^\d+$/);
+    });
+
+    it('ends the session here, without a request, when another tab says it ended', async () => {
+      await renderProvider();
+      const before = sent.length;
+
+      await fromAnotherTab('session-ended', '1767000000000');
+
+      expect(latestContext?.user).toBeNull();
+      expect(localStorage.getItem('user')).toBeNull();
+      expect(queryClient.clear).toHaveBeenCalled();
+      expect(sent.slice(before)).toEqual([]);
+    });
+
+    it('does not pass the news back to the tab it came from', async () => {
+      await renderProvider();
+
+      await fromAnotherTab('session-ended', '1767000000000');
+
+      expect(localStorage.getItem('session-ended')).toBeNull();
+    });
+
+    it('does nothing when it holds no session', async () => {
+      await renderProvider({ me: () => fakeResponse(401, { message: 'Not signed in' }) });
+      expect(latestContext?.user).toBeNull();
+      vi.mocked(queryClient.clear).mockClear();
+
+      await fromAnotherTab('session-ended', '1767000000000');
+
+      expect(queryClient.clear).not.toHaveBeenCalled();
+      expect(signOutRequests()).toBe(0);
+    });
+
+    it('ignores what other tabs store under other names', async () => {
+      await renderProvider();
+
+      await fromAnotherTab('analytics-consent', 'granted');
+      await fromAnotherTab('session-ended', null);
+
+      expect(latestContext?.user).toEqual(returningUser);
+    });
+  });
+
   it('the Profile tab forgets the session after a confirmed deletion instead of signing out', () => {
     const source = readFileSync(path.resolve(__dirname, '../../client/src/components/profile/ProfileTab.tsx'), 'utf8');
     const handler = source.slice(source.indexOf('const handleDelete'), source.indexOf('// Resend verification email mutation'));
