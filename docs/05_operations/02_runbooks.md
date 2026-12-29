@@ -178,7 +178,7 @@ ALLOW_LIVE_RESTORE=yes bash scripts/restore-db.sh latest geowhisper
 
 Full procedure, off-machine location, rotation, and the periodic restore drill are documented in [../04_database/04_backup_restore.md](../04_database/04_backup_restore.md). RTO ~minutes, RPO ~24 h.
 
-**Production (single-VPS stack):** the nightly dumps written by `deploy/backup.sh` are encrypted with `age` (`geowhisper-*.sql.gz.age`) and the private key is deliberately **not on the server**. A restore is run from the machine that holds the key — the exact pipeline is step 5 of [B8 in the deployment guide](../03_hosting/06_hetzner_deployment.md). Without the key no backup can be read.
+**Production (single-VPS stack):** the nightly dumps written by `deploy/backup.sh` are encrypted with `age` (`geowhisper-*.sql.gz.age`) and the private key is deliberately **not on the server**. A restore is run from the machine that holds the key — the exact pipeline is step 5 of [B8 in the deployment guide](../03_hosting/06_hetzner_deployment.md). Without the key no backup can be read. If the server itself is gone, use the copy on the remote instead: the same guide (B8, step 5) has the commands for a restore on another machine, proven on 2026-12-29.
 
 ---
 

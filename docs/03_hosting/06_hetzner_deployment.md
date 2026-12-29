@@ -359,9 +359,31 @@ ssh $HOST "$DC psql -U geowhisper -d postgres -c 'DROP DATABASE gw_restore_test;
 is the same pipeline aimed at the live database, with the app stopped first.
 
 The steps above read the copy on the server's own disk. If the server is lost, the copy on
-the remote is all there is: prove at least once that a file **downloaded from the remote**
-(from its website, without the server) decrypts with the private key and loads into a
-scratch database on another machine.
+the remote is all there is. Prove at least once that a file **downloaded from the remote**
+(from its website, without the server) restores on another machine. That machine needs the
+private key, `age`, and a local PostgreSQL with PostGIS; a newer PostgreSQL than the
+server's is fine. The dump names the server's database role (`POSTGRES_USER`, here
+`geowhisper`) in its ownership lines, so create that role first:
+
+```bash
+psql -d postgres -c 'CREATE ROLE geowhisper NOLOGIN'
+createdb gw_restore_drill
+age -d -i coffeeshop-backup-key.txt ~/Downloads/geowhisper-YYYYMMDD-HHMMSS.sql.gz.age | gunzip \
+  | psql -X -v ON_ERROR_STOP=1 -d gw_restore_drill >/dev/null
+psql -d gw_restore_drill -c 'SELECT count(*) FROM users;'
+dropdb gw_restore_drill
+psql -d postgres -c 'DROP ROLE geowhisper'
+```
+
+Without the role the data still loads, but every ownership line fails (83 of them on
+2026-12-29) and `ON_ERROR_STOP` stops at the first. Compare the downloaded file's checksum
+with the server's copy while the server still exists (`sha256sum backups/<file>`), and the
+number of tables and a few row counts with production. Then delete the downloaded file: it
+holds everyone's data, readable by whoever holds the key.
+
+This drill was run on 2026-12-29 with that day's backup (3.7 MB, 11.9 MB of SQL): the
+checksums matched, the load took one second with no error, and the 77 tables and the row
+counts matched production. With one backup a night, up to 24 hours of data can be lost.
 
 ---
 
