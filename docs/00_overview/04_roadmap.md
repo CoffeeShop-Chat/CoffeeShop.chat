@@ -226,7 +226,7 @@ Per-category titles (e.g. "Tech Genius") earned by skill + regular play in human
 
 | Item | Status | Notes |
 |------|--------|-------|
-| Android closed-beta release | In progress | Invite-gate code is done (`mobile/src/services/inviteApi.ts`, `mobile/src/screens/auth/InviteScreen.tsx`); release signing is founder-held (`mobile/android/app/build.gradle`, versionCode 2 / versionName "1.1"). Play Console account setup, keystore generation, and the 12-tester/14-day closed-test gate are still pending — see [09 Play Store Release](../01_development/09_play_store_release.md). |
+| Android closed-beta release | In progress | Invite-gate code is done (`mobile/src/services/inviteApi.ts`, `mobile/src/screens/auth/InviteScreen.tsx`); version 1.7 (build 9) is prepared for the stores and both developer accounts are approved (2026-12-29). The upload key, the store graphics and the 12-tester/14-day closed test are still pending — see [09 Play Store Release](../01_development/09_play_store_release.md) and [10 Store Submission](../01_development/10_store_submission.md). |
 
 ### Mobile/web parity backlog
 

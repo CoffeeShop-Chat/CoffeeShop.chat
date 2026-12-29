@@ -355,7 +355,7 @@ The five bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plis
 
 ## Release build (Android)
 
-`mobile/android/app/build.gradle`'s `release` signing config is founder-held: it looks for four Gradle properties and, when absent, **falls back to debug signing** so any dev machine or CI runner can still produce a release-shaped build. Debug-signed release builds are fine for local testing but must never be uploaded to Play — Play enforces upload-key continuity across app updates, so the *first* real release must be signed with a keystore you intend to keep for the app's lifetime.
+`mobile/android/app/build.gradle`'s `release` signing config is founder-held: it looks for four Gradle properties and, when any is missing, the release build **stops with an error**. Use a debug build for local testing. Play enforces upload-key continuity across app updates, so the *first* real release must be signed with a keystore you intend to keep for the app's lifetime.
 
 **One-time setup (founder only):**
 
@@ -378,7 +378,8 @@ cd mobile/android
 ```
 
 - With the four properties set: produces a signed `.aab` at `mobile/android/app/build/outputs/bundle/release/app-release.aab`, signed with the upload keystore — this is what gets uploaded to the Play Console.
-- Without them: builds the same artifact but silently falls back to `signingConfigs.debug` (the stock `debug.keystore` / `androiddebugkey`) — useful for local sanity checks, but **not upload-eligible**.
+- Without them: the build fails in `:app:preReleaseBuild` and names the missing properties.
+- Before a store build, copy the real `google-services.json` over the tracked placeholder in `mobile/android/app/`, and `git checkout --` it afterwards. With the placeholder, notifications do not work.
 
 Verify who signed a given artifact (the tool differs by format — `apksigner` cannot parse `.aab` App Bundles, and `keytool -printcert -jarfile` cannot parse v2/v3-signed `.apk`s):
 ```bash
@@ -388,7 +389,7 @@ keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab
 # .apk (assembleRelease output):
 apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 ```
-Look for the signer's certificate DN — `CN=Android Debug` means the debug fallback fired; anything else should match the `coffeeshop-upload` identity you set at keystore generation.
+Look for the signer's certificate DN — `CN=Android Debug` means a debug build; a store build should match the `coffeeshop-upload` identity you set at keystore generation.
 
 ## Play Integrity — on-device verification (manual; not in CI)
 The Kotlin native module and the end-to-end Google handshake can only be validated on a real device — not in CI.

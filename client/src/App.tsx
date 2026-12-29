@@ -18,6 +18,7 @@ import { getNotificationSettings } from "@/lib/notificationSound";
 import { BrandedLoader } from "@/components/ui/BrandedLoader";
 import { lazyWithReload } from "@/lib/lazyWithReload";
 import Home from "@/pages/home";
+import DeleteAccount from "@/pages/delete-account";
 import About from "@/pages/about";
 import VerifyEmail from "@/pages/verifyEmail";
 import MagicLink from "@/pages/magicLink";
@@ -123,6 +124,7 @@ function Router() {
       <Route path="/terms" component={Terms} />
       <Route path="/privacy" component={Privacy} />
       <Route path="/child-safety" component={ChildSafety} />
+      <Route path="/delete-account" component={DeleteAccount} />
       <Route path="/about" component={About} />
       <Route path="/legal/archive" component={LegalArchive} />
       <Route path="/legal/archive/:name" component={LegalArchive} />

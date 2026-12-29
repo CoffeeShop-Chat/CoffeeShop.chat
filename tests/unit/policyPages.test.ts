@@ -135,7 +135,7 @@ describe("looksLikeMarkdown", () => {
 
 describe("isPolicyPage: pages that stay readable whatever the state of the account", () => {
   it("covers the policies, About and the whole archive", () => {
-    for (const path of ["/privacy", "/terms", "/child-safety", "/about", "/legal/archive", "/legal/archive/", "/legal/archive/TOS-beta-1.0_2026-06-13"]) {
+    for (const path of ["/privacy", "/terms", "/child-safety", "/delete-account", "/about", "/legal/archive", "/legal/archive/", "/legal/archive/TOS-beta-1.0_2026-06-13"]) {
       expect(isPolicyPage(path), path).toBe(true);
     }
   });

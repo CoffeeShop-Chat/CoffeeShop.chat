@@ -110,7 +110,7 @@ export function OnboardingScreen() {
             <Text
               variant="bodySmall"
               style={[styles.hint, {color: theme.colors.onSurfaceVariant}]}>
-              Create an anonymous account and start chatting
+              Create an account without your real name
             </Text>
             {!!joinNote && (
               <Text

@@ -1,20 +1,23 @@
 # Play Store Release
 
-Founder-executable checklist for getting the Android app onto the Play Store, starting from
-zero Play Console presence. Pairs with the release-signing setup in
+Founder-executable checklist for getting the Android app onto the Play Store. The words for the
+store page and the answers to Google's forms are in
+[10 Store Submission](./10_store_submission.md), which also covers Apple. Pairs with the release-signing setup in
 [`mobile/README.md`](../../mobile/README.md#release-build-android) — this document does not
 repeat the keystore/signing steps, only links to them.
 
 ---
 
-## 1. Account prelude (no account exists yet)
+## 1. Account prelude (done: a personal account, approved December 2026)
 
 - Register at [play.google.com/console](https://play.google.com/console) — **$25 one-time** registration fee.
 - Complete identity verification. This can take **several days** — start it early, it blocks everything else.
 - **Important gate for personal accounts created after November 2023:** before you can apply for
   production access, you must run a **closed test with at least 12 testers for 14 consecutive
   days**. Closed testing itself is available immediately (no gate on starting it) — only the
-  jump to production is gated.
+  jump to production is gated. The count must stay at 12 or more on every one of the 14 days:
+  invite 15 to 20.
+- **A personal account shows the owner's legal name, country and developer email on Google Play.**
 
 ## 2. Create the app
 
@@ -51,18 +54,14 @@ review:
   **Re-mint whenever the review code gets consumed** — a stale/used code is the classic
   rejection reason on a resubmission.
 - **Content rating questionnaire:** answer honestly — the app has user-generated content, chat
-  with strangers, and location sharing. Expect the result to land at **18+**.
+  with strangers, and location sharing. The rating it gives may be lower than
+  18+; the target audience below is what sets the age.
 - **Target audience:** 18+ only; not appealing to children.
-- **Data safety form:** declare —
-  - Location (approximate + precise) — required, not shared with third parties.
-  - Messages — used for app functionality (chat).
-  - Email — optional, used for account management.
-  - Deletion path exists: `DELETE /api/users/me` (GDPR erasure) + the in-app delete-account flow.
-  - News app: No. COVID-19 contact tracing/status app: No. Government app: No.
-  - Cross-check against `mobile/android/app/src/main/AndroidManifest.xml`'s declared permissions
-    before submitting — `RECORD_AUDIO` and `CAMERA` are declared but voice ships disabled, and a
-    declared-but-dormant sensitive permission with no matching Data safety disclosure (or no
-    in-app usage) is a known review friction point.
+- **Data safety form:** the answers are in [10 Store Submission](./10_store_submission.md#data-safety-google).
+- **Account deletion URL:** `https://coffeeshop.chat/delete-account` (`client/public/DELETE-ACCOUNT.md`).
+- News app: No. Government app: No. Financial features: none. Health features: none.
+- **Permissions:** the app asks for location and notifications only.
+  `mobile/src/utils/storeReadiness.test.ts` fails when another one is added.
 
 ## 5. Child safety standards
 

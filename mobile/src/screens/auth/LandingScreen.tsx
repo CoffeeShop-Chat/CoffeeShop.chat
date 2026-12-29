@@ -107,7 +107,7 @@ export function LandingScreen({onStartBrewing, onShowLogin}: LandingScreenProps)
           <Text
             variant="bodyMedium"
             style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}>
-            Connect with strangers over virtual coffee
+            Good conversation over virtual coffee
           </Text>
         </View>
 
