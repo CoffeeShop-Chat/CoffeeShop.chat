@@ -30,3 +30,28 @@ playwright-report
 test-results
 .claude
 .github
+
+# The same kinds of file in ANY folder. A pattern without a slash matches the
+# top folder only, so a settings file, key or dump one level down was copied
+# into the image (and stayed in the rollback images made from it).
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/*.age
+**/*.dump
+**/*.sql.gz
+**/*.sql.gz.*
+**/*service-account*.json
+**/*serviceAccount*.json
+**/*firebase-adminsdk*.json
+**/firebasecoffeeshopkey.json
+**/google-services.json
+**/GoogleService-Info.plist
+**/*.local.env
+**/geowhisper-review-*.json
+**/geowhisper-bd-*.json

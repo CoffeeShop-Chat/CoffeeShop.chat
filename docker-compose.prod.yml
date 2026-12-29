@@ -1,4 +1,4 @@
-# Production stack for a single VPS (Hetzner CX22). Run with:
+# Production stack for a single VPS. Run with:
 #   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
 #
 # Differences from docker-compose.yml (local dev):

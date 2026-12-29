@@ -18,6 +18,15 @@ import {SignOutDialog} from '@components/SignOutDialog';
 import {ApiError} from '@utils/apiError';
 import {signOutDeletesAccount, signOutRisk} from '@utils/signOutCopy';
 import {DELETE_ACCOUNT_CONFIRM, DELETE_ACCOUNT_SUBTITLE} from '@utils/deleteAccountCopy';
+import {exportMyData, ExportTooLargeError} from '@services/dataExport';
+import {
+  EXPORT_FAILED_ALERT,
+  EXPORT_ROW_BUSY,
+  EXPORT_ROW_SUBTITLE,
+  EXPORT_ROW_TITLE,
+  EXPORT_TOO_LARGE_ALERT,
+  exportDoneAlert,
+} from '@utils/dataExportCopy';
 
 interface EmailCredentialStatus {
   hasEmail: boolean;
@@ -121,6 +130,23 @@ export function SettingsScreen() {
     }
     navigation.setParams({openLinkEmail: undefined} as never);
   }, [route.params?.openLinkEmail, emailStatus, navigation]);
+
+  // Export my data: the person's own copy, as a file (services/dataExport.ts).
+  const [exportingData, setExportingData] = useState(false);
+  const handleExportData = async () => {
+    setExportingData(true);
+    try {
+      const done = exportDoneAlert(await exportMyData(user?.username));
+      if (done) {
+        Alert.alert(done.title, done.message);
+      }
+    } catch (error) {
+      const alert = error instanceof ExportTooLargeError ? EXPORT_TOO_LARGE_ALERT : EXPORT_FAILED_ALERT;
+      Alert.alert(alert.title, alert.message);
+    } finally {
+      setExportingData(false);
+    }
+  };
 
   // Sign out. The warning says what is lost; see SignOutDialog.
   const [signOutVisible, setSignOutVisible] = useState(false);
@@ -458,6 +484,18 @@ export function SettingsScreen() {
             title="Ignored people"
             subtitle="See who you ignore, and stop ignoring them"
             onPress={() => navigation.navigate('IgnoredUsers' as never)}
+          />
+          {rule}
+
+          {/* The same file the website gives. An account made here with no
+              email cannot sign in there, so this is its only way to a copy. */}
+          <SettingsOption
+            icon="download"
+            title={EXPORT_ROW_TITLE}
+            subtitle={exportingData ? EXPORT_ROW_BUSY : EXPORT_ROW_SUBTITLE}
+            onPress={handleExportData}
+            disabled={exportingData}
+            showChevron={false}
           />
         </Surface>
 

@@ -39,7 +39,6 @@ Open `.env` in an editor. The required and optional variables are described belo
 | `DATABASE_URL` | Full PostgreSQL connection string — `postgresql://user:pass@host:5432/db` |
 | `SESSION_SECRET` | Secret used to sign session cookies. Generate with: `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"` (must be 128 hex characters in production) |
 | `ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins — e.g. `https://coffeeshop.chat,https://www.coffeeshop.chat`. Localhost origins are added automatically in development. |
-| `TRUST_PROXY` | Set to `1` when running behind a reverse proxy (nginx, load balancer). Required for correct IP handling. |
 
 #### Optional variables
 
@@ -141,6 +140,6 @@ See [Development Workflow](./07_development_workflow.md) for the full list of np
 
 **CORS errors in browser** — `ALLOWED_ORIGINS` must exactly match the origin shown in the browser address bar (scheme, hostname, port). No trailing slash.
 
-**HTTPS redirect loop** — If you are running locally behind a proxy that terminates TLS, set `TRUST_PROXY=1` and ensure the proxy forwards the `X-Forwarded-Proto` header.
+**HTTPS redirect loop** — If you are running locally behind a proxy that terminates TLS, ensure the proxy forwards the `X-Forwarded-Proto` header (the app always trusts one proxy in front of it; there is no setting for it).
 
 **Push notifications not arriving** — Verify `FIREBASE_SERVICE_ACCOUNT_PATH` points to a valid service account file and the path has read permissions (`chmod 600`), or that `FIREBASE_SERVICE_ACCOUNT_JSON` holds the whole key on one single-quoted line. The startup log says which credentials were used, or names the setting that could not be read; `GET /api/server-info` shows `features.pushProjectId` when push is configured.

@@ -10,37 +10,80 @@ const RULES = ["open", "code", "nearby", "nearby_or_code"] as const satisfies re
 /** What the sign-up carries to prove it may create an account. */
 export type JoinPass = { inviteCode?: string; joinLatitude?: number; joinLongitude?: number };
 
-/** Used whenever the rule cannot be loaded or makes no sense: require a code. */
-export const FAIL_CLOSED_POLICY: PublicJoinPolicy = { rule: "code", venueName: null, radiusMeters: null };
-
 export const usesLocation = (rule: JoinRule): boolean => rule === "nearby" || rule === "nearby_or_code";
 export const usesCode = (rule: JoinRule): boolean => rule === "code" || rule === "nearby_or_code";
 
-export function parsePublicJoinPolicy(data: unknown): PublicJoinPolicy {
-  if (!data || typeof data !== "object") return FAIL_CLOSED_POLICY;
+/** A usable rule from the server's reply, or null when the reply is not one. */
+export function readPublicJoinPolicy(data: unknown): PublicJoinPolicy | null {
+  if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
   const rule = RULES.find((r) => r === d.rule);
-  if (!rule) return FAIL_CLOSED_POLICY;
+  if (!rule) return null;
   if (!usesLocation(rule)) return { rule, venueName: null, radiusMeters: null };
-  if (typeof d.venueName !== "string" || !d.venueName || typeof d.radiusMeters !== "number") return FAIL_CLOSED_POLICY;
+  if (typeof d.venueName !== "string" || !d.venueName || typeof d.radiusMeters !== "number") return null;
   return { rule, venueName: d.venueName, radiusMeters: d.radiusMeters };
 }
 
-/** Never rejects: any failure is the fail-closed policy. */
-export async function fetchJoinPolicy(): Promise<PublicJoinPolicy> {
+export type JoinPolicyLoad = { ok: true; policy: PublicJoinPolicy } | { ok: false };
+
+/** How long one read may take. */
+export const JOIN_POLICY_TIMEOUT_MS = 6000;
+/** Waits before the second and the third try. */
+export const JOIN_POLICY_RETRY_WAITS_MS = [1000, 2000] as const;
+/** Shown when the rule could not be read. */
+export const JOIN_UNAVAILABLE_MESSAGE = "We couldn't load the sign-up page. Check your connection and try again.";
+
+type LoadDeps = {
+  fetchFn?: typeof fetch;
+  wait?: (ms: number) => Promise<void>;
+  timeoutMs?: number;
+  /** How many reads to make before giving up (default 3). */
+  tries?: number;
+};
+
+async function readOnce(fetchFn: typeof fetch, timeoutMs: number): Promise<PublicJoinPolicy | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch("/api/join/policy", { credentials: "include" });
-    if (!res.ok) return FAIL_CLOSED_POLICY;
-    return parsePublicJoinPolicy(await res.json());
+    const res = await fetchFn("/api/join/policy", { credentials: "include", cache: "no-store", signal: controller.signal });
+    if (!res.ok) return null;
+    return readPublicJoinPolicy(await res.json());
   } catch {
-    return FAIL_CLOSED_POLICY;
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/**
+ * The server's joining rule, or { ok: false } when it could not be read: no
+ * connection, no reply in time, an error status, or a reply that is not a rule.
+ * Never rejects and never invents a rule. A guessed "code" used to show an
+ * invitation form on an open server; the server alone decides at sign-up.
+ */
+export async function loadJoinPolicy(deps: LoadDeps = {}): Promise<JoinPolicyLoad> {
+  const fetchFn = deps.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const tries = deps.tries ?? JOIN_POLICY_RETRY_WAITS_MS.length + 1;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const policy = await readOnce(fetchFn, deps.timeoutMs ?? JOIN_POLICY_TIMEOUT_MS);
+    if (policy) return { ok: true, policy };
+    if (attempt < tries - 1) {
+      await wait(JOIN_POLICY_RETRY_WAITS_MS[Math.min(attempt, JOIN_POLICY_RETRY_WAITS_MS.length - 1)]);
+    }
+  }
+  return { ok: false };
 }
 
 export function hasJoinPass(pass: JoinPass | null | undefined): boolean {
   if (!pass) return false;
   if (pass.inviteCode) return true;
   return typeof pass.joinLatitude === "number" && typeof pass.joinLongitude === "number";
+}
+
+/** After the landing page: show the join step only when the rule was read and asks for more than this pass. */
+export function needsJoinStep(load: JoinPolicyLoad, pass: JoinPass | null | undefined): boolean {
+  return load.ok && load.policy.rule !== "open" && !hasJoinPass(pass);
 }
 
 export function formatRadius(meters: number): string {
