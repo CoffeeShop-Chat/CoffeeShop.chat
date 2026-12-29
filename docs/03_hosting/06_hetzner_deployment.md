@@ -300,6 +300,14 @@ rclone ls onedrive:geowhisper-backups
    old copies are still on the remote, past the 30 days the Privacy Policy gives for
    backups if it keeps failing. Look for that line in `backups/backup.log`.
 
+   **A pruned copy is not gone on every remote.** On a personal OneDrive account a deleted
+   file goes to the recycle bin and stays there for 30 days; rclone cannot delete for good
+   there (`--onedrive-hard-delete` works on work and school accounts only). A backup is then
+   still readable by whoever holds the key for up to `RETENTION_DAYS` + 30 days. If your
+   Privacy Policy promises a shorter time, as coffeeshop.chat's does (30 days), either empty
+   the remote's recycle bin by hand at least every two weeks (14 + 14 days), or use a remote
+   that deletes for good. Found on 2026-12-29; until then nobody had looked in the bin.
+
    `backups/` sits inside the checkout but is listed in `.dockerignore`, so the dumps never
    enter an image (until 2026-12-26 the list did not name it, so nothing kept the dumps out
    of a build or of the rollback images made from it). To confirm after a build: `docker run --rm geowhisper-app ls /app/backups`

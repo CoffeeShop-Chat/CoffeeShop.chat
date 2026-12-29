@@ -72,6 +72,11 @@ every launch-critical var.
 - ☐ **Backup key:** create the `age` key pair on your own machine, set `BACKUP_AGE_RECIPIENT` in
   `.env.production`, and store the private key somewhere that outlives your laptop (never on the
   server). Without it no backup can be restored.
+- ☐ **Where do pruned backups go?** On a personal OneDrive account they sit in the recycle bin
+  for 30 more days. Empty it at least every two weeks, or use storage that deletes for good, so
+  that the time the Privacy Policy gives for backups holds (hosting guide, B8).
+- ☐ **Backup alarm:** the second cron line (`deploy/backup-check.sh`) is in place and
+  `deploy/backup-check.sh --test` reached your mailbox.
 - ☐ **Run one backup and a test restore** into a throwaway DB before accepting traffic. Backups
   aren't real until a restore is proven.
 
