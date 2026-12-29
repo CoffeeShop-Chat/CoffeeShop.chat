@@ -5,29 +5,42 @@ import type {JoinRule, PublicJoinPolicy} from '@shared/schema';
 
 const RULES: readonly JoinRule[] = ['open', 'code', 'nearby', 'nearby_or_code'];
 
-/** Used whenever the rule cannot be loaded or makes no sense: require a code. */
-export const FAIL_CLOSED_POLICY: PublicJoinPolicy = {rule: 'code', venueName: null, radiusMeters: null};
-
 export const usesLocation = (rule: JoinRule): boolean => rule === 'nearby' || rule === 'nearby_or_code';
 export const usesCode = (rule: JoinRule): boolean => rule === 'code' || rule === 'nearby_or_code';
 
-export function parsePublicJoinPolicy(data: unknown): PublicJoinPolicy {
+/** A usable rule from a server's reply, or null when the reply is not one. */
+export function readPublicJoinPolicy(data: unknown): PublicJoinPolicy | null {
   if (!data || typeof data !== 'object') {
-    return FAIL_CLOSED_POLICY;
+    return null;
   }
   const d = data as Record<string, unknown>;
   const rule = RULES.find(r => r === d.rule);
   if (!rule) {
-    return FAIL_CLOSED_POLICY;
+    return null;
   }
   if (!usesLocation(rule)) {
     return {rule, venueName: null, radiusMeters: null};
   }
   if (typeof d.venueName !== 'string' || !d.venueName || typeof d.radiusMeters !== 'number') {
-    return FAIL_CLOSED_POLICY;
+    return null;
   }
   return {rule, venueName: d.venueName, radiusMeters: d.radiusMeters};
 }
+
+/**
+ * Only for DESCRIBING a server (the Confirm screen reads `join` from
+ * /api/server-info): a description that makes no sense is shown as "code".
+ * The live rule that decides which sign-up screen appears is read with
+ * readPublicJoinPolicy and is never guessed (services/joinApi.ts).
+ */
+export const FAIL_CLOSED_POLICY: PublicJoinPolicy = {rule: 'code', venueName: null, radiusMeters: null};
+
+export function parsePublicJoinPolicy(data: unknown): PublicJoinPolicy {
+  return readPublicJoinPolicy(data) ?? FAIL_CLOSED_POLICY;
+}
+
+/** Shown when the live rule could not be read. */
+export const JOIN_UNAVAILABLE_MESSAGE = "We couldn't reach the server. Check your connection and try again.";
 
 export function formatRadius(meters: number): string {
   return meters < 1000 ? `${meters} m` : `${(meters / 1000).toFixed(1)} km`;
