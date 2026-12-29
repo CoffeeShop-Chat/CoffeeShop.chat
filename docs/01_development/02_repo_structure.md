@@ -121,6 +121,7 @@ server/
 ├── adminTwoStepSecrets.ts # ADMIN_TWO_STEP_KEY: AES-256-GCM for secrets, HMAC for backup codes, the startup line
 ├── totp.ts               # Pure TOTP (RFC 6238) + base32 + otpauth:// link
 ├── storage.ts            # DatabaseStorage class — all data-access logic via Drizzle ORM
+├── exportExtras.ts       # The data export beyond profile, posts and messages (friends, ignores, duels, Beans, reports sent…) and the four rules for what may go in
 ├── db.ts                 # Database connection (auto-detects Neon vs standard pg)
 ├── security.ts           # Rate limiters, CSRF, sanitization, IP helpers, ban check
 ├── adminPanelPath.ts     # ADMIN_PANEL_PATH: validation, startup line, the meta tag added to admin pages only
