@@ -46,6 +46,9 @@ describe("GDPR account erasure (DELETE /api/users/me)", () => {
       .set("Cookie", `sessionToken=${u.token}`)
       .set("X-CSRF-Token", csrf);
     expect(del.status).toBe(200);
+    // What is said must match what is kept: a copy of reported material stays
+    // for safety review, so the reply does not claim "all data" is gone.
+    expect(del.body.message).toBe("Account deleted. Your profile and your content have been removed.");
 
     // Session is gone → the old token no longer authenticates.
     const after = await request(app)

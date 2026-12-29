@@ -17,6 +17,7 @@ import {useServerInfo} from '@/hooks/useServerInfo';
 import {SignOutDialog} from '@components/SignOutDialog';
 import {ApiError} from '@utils/apiError';
 import {signOutDeletesAccount, signOutRisk} from '@utils/signOutCopy';
+import {DELETE_ACCOUNT_CONFIRM, DELETE_ACCOUNT_SUBTITLE} from '@utils/deleteAccountCopy';
 
 interface EmailCredentialStatus {
   hasEmail: boolean;
@@ -235,7 +236,7 @@ export function SettingsScreen() {
   const handleDeleteAccount = () => {
     Alert.alert(
       'Delete Account',
-      'This action is permanent and cannot be undone. All your data will be deleted.',
+      DELETE_ACCOUNT_CONFIRM,
       [
         {text: 'Cancel', style: 'cancel'},
         {
@@ -636,7 +637,7 @@ export function SettingsScreen() {
           <SettingsOption
             icon="delete"
             title="Delete Account"
-            subtitle="Permanently delete your account and all data"
+            subtitle={DELETE_ACCOUNT_SUBTITLE}
             type="danger"
             onPress={handleDeleteAccount}
             showChevron={false}

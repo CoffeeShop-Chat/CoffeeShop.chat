@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { resetDb, db } from "../helpers/testDb";
 import { supportFaqEntries } from "@shared/schema";
 import { storage } from "../../server/storage";
-import { seedSupportFaqs, FAQ_ENTRIES } from "../../server/seedSupportFaqs";
+import { seedSupportFaqs, FAQ_ENTRIES, DELETION_FAQ_QUESTION, DELETION_FAQ_ANSWERS_SHIPPED_BEFORE } from "../../server/seedSupportFaqs";
 
 beforeEach(async () => {
   await resetDb();
@@ -39,6 +39,46 @@ describe("seedSupportFaqs", () => {
     expect(await storage.searchFaqs("How do I?")).toEqual([]);
     const [top] = await storage.searchFaqs("How do I link my email?");
     expect(top.question).toMatch(/link my email/i);
+  });
+
+  // The seeder only adds questions that are missing, so a changed stock answer
+  // never reached a database that already had the question. The deletion
+  // answer gained a sentence on 2026-12-29 (reported material is kept).
+  describe("the deletion answer on a database that already has it", () => {
+    const deletion = FAQ_ENTRIES.find((f) => f.question === DELETION_FAQ_QUESTION)!;
+    // The answer production held on 2026-12-29, before the sentence was added.
+    const SHIPPED_BEFORE = DELETION_FAQ_ANSWERS_SHIPPED_BEFORE[0];
+    const stored = async () => (await storage.getAllFaqEntries()).find((r) => r.question === deletion.question);
+
+    it("has on record the answer production held, which said nothing about reported material", () => {
+      expect(SHIPPED_BEFORE).toMatch(/^Go to Profile → Settings\. "Export my data"/);
+      expect(SHIPPED_BEFORE).not.toMatch(/reported/);
+      expect(SHIPPED_BEFORE).not.toBe(deletion.answer);
+    });
+
+    it("replaces every stock answer shipped before with the current one", async () => {
+      for (const earlier of DELETION_FAQ_ANSWERS_SHIPPED_BEFORE) {
+        await db.delete(supportFaqEntries);
+        await storage.createFaqEntry({ ...deletion, answer: earlier });
+        await seedSupportFaqs();
+        expect((await stored())?.answer).toBe(deletion.answer);
+      }
+      expect(deletion.answer).toMatch(/reported material is kept for safety review/);
+    });
+
+    it("keeps an answer an admin has rewritten", async () => {
+      await storage.createFaqEntry({ ...deletion, answer: "Ask a host at the counter." });
+      await seedSupportFaqs();
+      expect((await stored())?.answer).toBe("Ask a host at the counter.");
+    });
+
+    it("leaves the old answer alone when an admin has switched the entry off", async () => {
+      const created = await storage.createFaqEntry({ ...deletion, answer: SHIPPED_BEFORE });
+      await storage.updateFaqEntry(created.id, { isActive: false });
+      await seedSupportFaqs();
+      expect((await stored())?.answer).toBe(SHIPPED_BEFORE);
+      expect((await stored())?.isActive).toBe(false);
+    });
   });
 
   it("answers 'How do I delete my account?' with the deletion FAQ", async () => {

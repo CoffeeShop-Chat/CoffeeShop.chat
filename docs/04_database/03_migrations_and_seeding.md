@@ -126,7 +126,9 @@ The SupportBot FAQ knowledge base is seeded by `server/seedSupportFaqs.ts`. This
 tsx server/seedSupportFaqs.ts
 ```
 
-It inserts entries into `support_faq_entries` across five categories (`account`, `features`, `privacy`, `technical`, `general`). The script is safe to run multiple times — it checks for existing entries before inserting.
+It inserts entries into `support_faq_entries` across five categories (`account`, `features`, `privacy`, `technical`, `general`). The script is safe to run multiple times — it checks for existing entries before inserting. It also runs at every app start (`server/initializeSupportbot.ts`), which is how a new question reaches production.
+
+**A changed answer does not reach an existing database by itself**: the seeder only adds questions that are missing, so that an answer an admin has rewritten is never overwritten. To change a stock answer everywhere, add the text it replaces to the list of earlier answers next to it (`DELETION_FAQ_ANSWERS_SHIPPED_BEFORE` for the deletion question; the feed question has the same rule inline). An active entry that still holds one of those texts is brought up to date; a rewritten or switched-off entry is left alone. Pinned by `tests/integration/supportFaqs.test.ts`.
 
 ---
 
