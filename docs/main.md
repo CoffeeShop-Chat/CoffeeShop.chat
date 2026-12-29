@@ -35,6 +35,7 @@ This documentation is written as docs-as-code. Keep it versioned with the reposi
 - [07 Development Workflow](./01_development/07_development_workflow.md)
 - [08 CI and Branch Protection](./01_development/08_ci_and_branch_protection.md)
 - [09 Play Store Release](./01_development/09_play_store_release.md)
+- [10 Store Submission](./01_development/10_store_submission.md)
 
 ### 02 Installation
 

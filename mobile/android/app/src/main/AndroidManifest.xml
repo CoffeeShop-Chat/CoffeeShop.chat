@@ -7,11 +7,15 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Push notifications (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Camera and image permissions -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <!-- Audio recording for voice messages -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Not asked for: the app has no camera or photo feature, and voice messages
+         are switched off (src/config/features.ts). Google Play refuses permissions
+         an app does not use, so the microphone is also removed when a library
+         brings it in. Turning voice on means asking for it here again. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <!-- react-native-fs brings these in. The app never asks for them, so on old
+         Android versions they were never granted, and newer ones ignore them. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
 
     <application
       android:name=".MainApplication"

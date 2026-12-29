@@ -19,6 +19,7 @@ import Home from "@/pages/home";
 import Terms from "@/pages/terms";
 import Privacy from "@/pages/privacy";
 import ChildSafety from "@/pages/child-safety";
+import DeleteAccount from "@/pages/delete-account";
 import About from "@/pages/about";
 import LegalArchive from "@/pages/legal-archive";
 import AdminPanel from "@/pages/admin";
@@ -114,6 +115,7 @@ function Router() {
       <Route path="/terms" component={Terms} />
       <Route path="/privacy" component={Privacy} />
       <Route path="/child-safety" component={ChildSafety} />
+      <Route path="/delete-account" component={DeleteAccount} />
       <Route path="/about" component={About} />
       <Route path="/legal/archive" component={LegalArchive} />
       <Route path="/legal/archive/:name" component={LegalArchive} />
