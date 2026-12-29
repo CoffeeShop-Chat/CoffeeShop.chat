@@ -8,6 +8,7 @@
 module.exports = {
   CachesDirectoryPath: '/tmp/caches',
   DocumentDirectoryPath: '/tmp/documents',
+  DownloadDirectoryPath: '/tmp/downloads',
   TemporaryDirectoryPath: '/tmp',
   readFile: jest.fn(() => Promise.resolve('')),
   writeFile: jest.fn(() => Promise.resolve()),

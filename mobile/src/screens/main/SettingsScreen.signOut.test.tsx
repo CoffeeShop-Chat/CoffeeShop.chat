@@ -48,6 +48,11 @@ jest.mock('@services/apiClient', () => ({
   },
 }));
 jest.mock('@/hooks/useServerInfo', () => ({useServerInfo: () => null}));
+const mockExport = jest.fn();
+jest.mock('@services/dataExport', () => ({
+  exportMyData: (...args: unknown[]) => mockExport(...args),
+  ExportTooLargeError: class ExportTooLargeError extends Error {},
+}));
 
 import {Alert} from 'react-native';
 import {SettingsScreen} from './SettingsScreen';
@@ -206,5 +211,37 @@ describe('Settings → Sign out', () => {
     await press(tree, 'sign-out-stay');
     expect(mockDelete).not.toHaveBeenCalled();
     expect(mockLogout).not.toHaveBeenCalled();
+  });
+});
+
+describe('Settings → Export my data', () => {
+  let alert: jest.SpyInstance;
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+  afterEach(() => alert.mockRestore());
+
+  it('is offered in the app, where an account with no email has no other way to a copy', async () => {
+    const tree = await mount();
+    expect(option(tree, 'Export my data').props.subtitle).toBe('Get a copy of your account as a file');
+  });
+
+  it('exports for the signed-in person and says where the file went', async () => {
+    mockExport.mockResolvedValue({kind: 'saved', fileName: 'coffeeshop-data-QuietHeron12-2026-12-29.json'});
+    const tree = await mount();
+    await act(async () => {
+      await option(tree, 'Export my data').props.onPress();
+    });
+    expect(mockExport).toHaveBeenCalledWith('QuietHeron12');
+    expect(alert).toHaveBeenCalledWith('Saved to Downloads', expect.stringContaining('coffeeshop-data-QuietHeron12-2026-12-29.json'));
+  });
+
+  it('says so when it fails, and claims nothing was saved', async () => {
+    mockExport.mockRejectedValue(new Error('Network request failed'));
+    const tree = await mount();
+    await act(async () => {
+      await option(tree, 'Export my data').props.onPress();
+    });
+    expect(alert).toHaveBeenCalledWith('Couldn’t export your data', 'Nothing was saved. Check your connection and try again.');
   });
 });
