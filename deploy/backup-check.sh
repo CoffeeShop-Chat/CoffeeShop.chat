@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # Tells the operator when the nightly backup did not finish.
 #   deploy/backup.sh writes the time of its last COMPLETE run (dump, upload,
-#   read-back, prune) to $BACKUP_DIR/.last-success. This script, run by cron a
-#   little later, sends one email when that time is missing or too old. It
-#   repeats every night until a backup completes again.
+#   read-back, prune) to $BACKUP_DIR/.last-success, and the time of a FAILED
+#   run to $BACKUP_DIR/.last-failure. This script, run by cron half an hour
+#   after the backup, sends one email when
+#     - the last run failed (a failure newer than the last complete run), or
+#     - no run completed in the last 24 hours (the job never started), or
+#     - no complete run is recorded at all.
+#   It repeats every night until a backup completes again.
 #     --test   send a test email whatever the state, to see that mail arrives
+#
+#   Schedule it LESS THAN AN HOUR after the backup starts. The 24 hours are
+#   measured when the check runs: after a night on which the backup never
+#   started, the note of the night before is then a little over 24 hours old.
 #
 # Reads RESEND_API_KEY, FROM_EMAIL and BACKUP_ALERT_EMAIL (else
 # MODERATION_ALERT_EMAIL; several addresses separated by commas) from
 # .env.production. Prints no setting's value.
-#   BACKUP_MAX_AGE_HOURS   how old the last complete run may be (default 26)
+#   BACKUP_MAX_AGE_HOURS   how old the last complete run may be (default 24)
 #
 # Exit codes: 0 fine (or test sent) · 1 alert sent · 3 alert needed but the mail
 # settings are missing · 4 alert needed but the email could not be sent.
@@ -23,7 +31,8 @@ APP_DIR="${APP_DIR:-/opt/geowhisper}"
 ENV_FILE="$APP_DIR/.env.production"
 BACKUP_DIR="${BACKUP_DIR:-$APP_DIR/backups}"
 STAMP="$BACKUP_DIR/.last-success"
-MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-26}"
+FAILED="$BACKUP_DIR/.last-failure"
+MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-24}"
 RESEND_URL="${RESEND_URL:-https://api.resend.com/emails}"
 MODE="${1:-}"
 
@@ -45,11 +54,16 @@ elif [ ! -s "$STAMP" ]; then
   problem="No completed backup is recorded on the server."
 else
   last="$(cat "$STAMP")"
+  failed=""
+  [ -s "$FAILED" ] && failed="$(cat "$FAILED")"
+  case "$failed" in ''|*[!0-9]*) failed="" ;; esac
   case "$last" in
     ''|*[!0-9]*)
       problem="The record of the last completed backup is unreadable." ;;
     *)
-      if [ $(( now - last )) -gt $(( MAX_AGE_HOURS * 3600 )) ]; then
+      if [ -n "$failed" ] && [ "$failed" -gt "$last" ]; then
+        problem="The last backup run failed. The last completed backup is $(( (now - last) / 3600 )) hours old."
+      elif [ $(( now - last )) -gt $(( MAX_AGE_HOURS * 3600 )) ]; then
         problem="The last completed backup is $(( (now - last) / 3600 )) hours old (limit: $MAX_AGE_HOURS)."
       fi ;;
   esac

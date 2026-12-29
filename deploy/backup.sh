@@ -22,6 +22,21 @@ RCLONE_REMOTE="${RCLONE_REMOTE:-onedrive:geowhisper-backups}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
 AGE_BIN="${AGE_BIN:-age}"
 
+# On any exit: remove a half-written file, and after a FAILED run note its time
+# (UTC seconds, nothing else). deploy/backup-check.sh runs half an hour after
+# the nightly backup and must hear about a failed night that same night; the
+# time of the last complete run cannot tell it (after one failed night that
+# note is only 24.5 hours old). The exit code stays the failing step's.
+PARTIAL=""
+finish() {
+  local code=$?
+  [ -z "$PARTIAL" ] || rm -f "$PARTIAL"
+  if [ "$code" -ne 0 ]; then
+    { mkdir -p "$BACKUP_DIR" && date -u +%s > "$BACKUP_DIR/.last-failure"; } 2>/dev/null || true
+  fi
+}
+trap finish EXIT
+
 # Read one KEY=value line from the env file. Nothing is executed and nothing is
 # echoed; a missing key reads as empty.
 env_value() {
@@ -56,7 +71,6 @@ mkdir -p "$BACKUP_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="$BACKUP_DIR/geowhisper-$STAMP.$SUFFIX"
 PARTIAL="$OUT.partial"
-trap 'rm -f "$PARTIAL"' EXIT
 
 dump() {
   docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T db \

@@ -330,11 +330,17 @@ Add the line:
 ```
 
    The second line is the alarm. After every **complete** run (dump, upload, read-back,
-   prune) `backup.sh` writes the time to `backups/.last-success`. Half an hour later
-   `backup-check.sh` looks at it: if it is missing or older than 26 hours
-   (`BACKUP_MAX_AGE_HOURS`) it sends one email saying so, and it does that every night until a
-   backup completes again. Before this check (added 2026-12-29) a failed night left only a
-   line in `backup.log`.
+   prune) `backup.sh` writes the time to `backups/.last-success`; after a **failed** run it
+   writes the time to `backups/.last-failure`. Half an hour later `backup-check.sh` sends one
+   email when the last run failed, when no run completed in the last 24 hours
+   (`BACKUP_MAX_AGE_HOURS`; the job never started), or when no complete run is recorded at
+   all. It does that every night until a backup completes again. Before this check (added
+   2026-12-29) a failed night left only a line in `backup.log`.
+
+   Keep the check **less than an hour after the backup**. The 24 hours are measured when the
+   check runs: after a night on which the backup never started, the note of the night before
+   is then a little over 24 hours old. (The first version allowed 26 hours and did not look
+   at failed runs, so one failed night would have gone unreported.)
 
    The email goes through the mail service the app already uses (`RESEND_API_KEY`,
    `FROM_EMAIL`) to `BACKUP_ALERT_EMAIL`, or to `MODERATION_ALERT_EMAIL` when that is unset;

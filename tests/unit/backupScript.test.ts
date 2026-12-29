@@ -44,9 +44,12 @@ function run(extraEnv: Record<string, string> = {}) {
 const calls = () =>
   fs.existsSync(path.join(dir, "calls.log")) ? fs.readFileSync(path.join(dir, "calls.log"), "utf8") : "";
 const STAMP = ".last-success";
-/** Everything in the backup folder except the note of the last complete run. */
-const files = () => (fs.existsSync(backups) ? fs.readdirSync(backups).filter((name) => name !== STAMP).sort() : []);
-const stamp = () => (fs.existsSync(path.join(backups, STAMP)) ? fs.readFileSync(path.join(backups, STAMP), "utf8") : null);
+const FAILED = ".last-failure";
+/** Everything in the backup folder except the two notes (last complete run, last failed run). */
+const files = () => (fs.existsSync(backups) ? fs.readdirSync(backups).filter((name) => name !== STAMP && name !== FAILED).sort() : []);
+const note = (name: string) => (fs.existsSync(path.join(backups, name)) ? fs.readFileSync(path.join(backups, name), "utf8") : null);
+const stamp = () => note(STAMP);
+const failure = () => note(FAILED);
 
 // One step can be made to fail: FAKE_COPY_FAILS, FAKE_DELETE_FAILS,
 // FAKE_MISSING_REMOTE (the copy cannot be fetched), FAKE_CORRUPT_REMOTE (it
@@ -291,3 +294,56 @@ describe("deploy/backup.sh — the note of the last complete run", () => {
     expect(stamp()).toBe("1000\n");
   });
 });
+
+// The check that watches the backup must hear about a failed night that same
+// night. The time of the last COMPLETE run cannot tell it: half an hour after a
+// failed run, the note of the night before is only 24.5 hours old. So a failed
+// run leaves its own note.
+describe("deploy/backup.sh — the note of the last failed run", () => {
+  it.each([
+    ["the upload fails", { FAKE_COPY_FAILS: "1" }],
+    ["the copy read back is different", { FAKE_CORRUPT_REMOTE: "1" }],
+    ["the copy cannot be fetched", { FAKE_MISSING_REMOTE: "1" }],
+    ["pruning the remote fails", { FAKE_DELETE_FAILS: "1" }],
+    ["the dump is empty", { FAKE_EMPTY_DUMP: "1" }],
+    ["age is not installed", { AGE_BIN: "age-is-not-installed-here" }],
+  ])("is written when %s: the time in UTC seconds and nothing else", (_name, env) => {
+    const before = Math.floor(Date.now() / 1000);
+    const result = run(env);
+    expect(result.status).not.toBe(0);
+    expect(failure()).toMatch(/^\d+\n$/);
+    expect(Number(failure())).toBeGreaterThanOrEqual(before - 1);
+    expect(Number(failure())).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 1);
+    expect(fs.statSync(path.join(backups, FAILED)).mode & 0o077).toBe(0);
+  });
+
+  it("is written when no encryption key is configured, the mistake a new server makes first", () => {
+    writeEnv([]);
+    const result = run();
+    expect(result.status).not.toBe(0);
+    expect(failure()).toMatch(/^\d+\n$/);
+    expect(files()).toEqual([]);
+  });
+
+  it("is not written by a complete run, and an older one is left for the check to compare", () => {
+    expect(run().status).toBe(0);
+    expect(failure()).toBeNull();
+
+    fs.writeFileSync(path.join(backups, FAILED), "1000\n");
+    expect(run().status).toBe(0);
+    expect(failure()).toBe("1000\n");
+    expect(Number(stamp())).toBeGreaterThan(1000);
+  });
+
+  it("keeps the exit code of the step that failed", () => {
+    expect(run({ FAKE_DELETE_FAILS: "1" }).status).toBe(2);
+    expect(run({ FAKE_CORRUPT_REMOTE: "1" }).status).toBe(1);
+  });
+
+  it("still removes the half-written file of a failed run", () => {
+    run({ AGE_BIN: "age-is-not-installed-here" });
+    run({ FAKE_EMPTY_DUMP: "1" });
+    expect(fs.readdirSync(backups).filter((name) => name.endsWith(".partial"))).toEqual([]);
+  });
+});
+
