@@ -20,6 +20,9 @@ describe("what the first script carries", () => {
     "privacy",
     "child-safety",
     "legal-archive",
+    // Shows a Markdown document too: imported statically, it alone brought the
+    // whole Markdown library back into the first script (2026-12-29).
+    "delete-account",
   ];
 
   it.each(onDemand)("loads the %s page on demand, not with the first script", (page) => {
