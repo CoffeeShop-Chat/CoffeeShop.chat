@@ -26,6 +26,18 @@ interface Answers {
   duelStatus: number;
   /** A server that pairs the duel with a person whatever the request asks for. */
   duelPairsPerson: boolean;
+  /**
+   * The sign-up human check (Cloudflare Turnstile). "absent" is a server from
+   * before the check existed; "broken" is one whose keys are wrong, which
+   * refuses every sign-up.
+   */
+  humanCheck: "off" | "on" | "broken" | "absent";
+  /** With the check on: whether the page the apps show is served. */
+  humanCheckPage: boolean;
+  /** With the check on: whether the page policy lets Cloudflare's script and frame load. */
+  humanCheckPolicy: boolean;
+  /** A server that says the check is on but lets a sign-up without a token through. */
+  humanCheckEnforced: boolean;
 }
 
 const working = (): Answers => ({
@@ -39,6 +51,10 @@ const working = (): Answers => ({
   adminTag: true,
   duelStatus: 200,
   duelPairsPerson: false,
+  humanCheck: "off",
+  humanCheckPage: true,
+  humanCheckPolicy: true,
+  humanCheckEnforced: true,
 });
 
 let answers: Answers;
@@ -49,6 +65,11 @@ let deleted: boolean;
 let duelRequests: Record<string, unknown>[];
 /** How many real people got a challenge from the throwaway account. */
 let peopleChallenged: number;
+/** Every sign-up request's body, in order. */
+let signUps: Record<string, unknown>[];
+/** The one token the stand-in's human check accepts, once. */
+const GOOD_TOKEN = "0.good-token_from.a-person";
+let tokenUsed: boolean;
 
 function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
@@ -66,6 +87,8 @@ beforeEach(async () => {
   deleted = false;
   duelRequests = [];
   peopleChallenged = 0;
+  signUps = [];
+  tokenUsed = false;
   server = http.createServer(async (req, res) => {
     // The script reads headers with HEAD requests; answer them like GET.
     const route = `${req.method === "HEAD" ? "GET" : req.method} ${req.url}`;
@@ -79,14 +102,37 @@ beforeEach(async () => {
 
     if (route === "GET /api/health") return json(200, { status: "ok", db: "up" });
     if (route === "GET /") {
-      if (answers.nonce) res.setHeader("Content-Security-Policy", "default-src 'self';script-src 'self' 'nonce-abc123'");
+      const cloudflare = answers.humanCheck === "on" && answers.humanCheckPolicy;
+      if (answers.nonce) {
+        res.setHeader("Content-Security-Policy", cloudflare
+          ? "default-src 'self';script-src 'self' 'nonce-abc123' https://challenges.cloudflare.com;frame-src https://challenges.cloudflare.com"
+          : "default-src 'self';script-src 'self' 'nonce-abc123';frame-src 'none'");
+      }
       res.writeHead(200, { "content-type": "text/html" });
       return res.end("<html></html>");
     }
     if (route === "GET /api/does-not-exist-xyz") return json(404, { message: "Not found" });
     if (route === "GET /api/join/policy") return json(200, { rule: answers.rule, venueName: null, radiusMeters: null });
+    if (route === "GET /api/signup/check") {
+      if (answers.humanCheck === "absent") return json(404, { message: "Not found" });
+      if (answers.humanCheck === "broken") return json(503, { code: "HUMAN_CHECK_UNAVAILABLE", message: "We can't check new sign-ups right now." });
+      return json(200, { siteKey: answers.humanCheck === "on" ? "0x4AAAAAAAstand-in-key_00" : null });
+    }
+    if (route === "GET /human-check") {
+      if (answers.humanCheck !== "on" || !answers.humanCheckPage) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("Not found"); }
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end("<html><div id=check></div></html>");
+    }
     if (route === "POST /api/users/anonymous") {
       const sent = await body(req);
+      signUps.push(sent);
+      // Like the real server: the human check answers before the joining rule.
+      if (answers.humanCheck === "broken") return json(503, { code: "HUMAN_CHECK_UNAVAILABLE", message: "We can't check new sign-ups right now." });
+      if (answers.humanCheck === "on" && answers.humanCheckEnforced) {
+        if (!sent.turnstileToken) return json(403, { code: "HUMAN_CHECK_REQUIRED", message: "We need to check that you're a person." });
+        if (sent.turnstileToken !== GOOD_TOKEN || tokenUsed) return json(403, { code: "HUMAN_CHECK_FAILED", message: "We couldn't confirm that you're a person." });
+        tokenUsed = true;
+      }
       if (answers.rule !== "open" && !sent.inviteCode) return json(answers.noCodeStatus, answers.noCodeBody);
       return json(200, { user: { id: "user-smoke-1" } }, { "set-cookie": "sessionToken=smoke-session; Path=/; HttpOnly" });
     }
@@ -280,5 +326,180 @@ describe("scripts/prod-smoke.sh", () => {
 
     expect(result.status).toBe(1);
     expect(result.output).toMatch(/health/);
+  });
+
+  // The sign-up human check (#82). The server asks for its token before it
+  // looks at the invite code, so with the check on the old script failed on a
+  // healthy server: its "no code" sign-up was refused for the wrong reason, and
+  // its own sign-up carried no token. Found 2026-12-27; the real check goes on
+  // on 31 December.
+  describe("with the sign-up human check", () => {
+    const sentToken = () => signUps.map((sent) => sent.turnstileToken ?? null);
+    const sentCode = () => signUps.map((sent) => sent.inviteCode ?? null);
+
+    it("says that the check is off and runs as before", async () => {
+      const result = await smoke(RELEASE);
+
+      expect(result.output).toMatch(/sign-up human check is off/);
+      expect(result.status).toBe(0);
+    });
+
+    it("takes a server from before the check as having none", async () => {
+      answers.humanCheck = "absent";
+      const result = await smoke(RELEASE);
+
+      expect(result.output).toMatch(/sign-up human check is off \(this server has none\)/);
+      expect(result.status).toBe(0);
+    });
+
+    it("with the check on and no token: expects the check's own refusal, runs no signed-in check, and is incomplete", async () => {
+      answers.humanCheck = "on";
+      const result = await smoke(RELEASE);
+
+      expect(result.output).toMatch(/sign-up human check is on/);
+      expect(result.output).toMatch(/sign-up without a human-check token refused \(403 HUMAN_CHECK_REQUIRED\)/);
+      expect(result.output).toMatch(/NOT RUN: .*HUMAN_CHECK_TOKEN/);
+      expect(result.output).toContain("0 failed");
+      expect(result.status).toBe(2);
+      // One sign-up request only (the one that must be refused), and the invite
+      // code was not spent on a sign-up that could not succeed.
+      expect(sentCode()).toEqual([null]);
+      expect(seen).not.toContain("GET /api/csrf-token");
+    });
+
+    it("with the check on and a token: signs up with it and runs every signed-in check", async () => {
+      answers.humanCheck = "on";
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.output).toContain("0 failed");
+      expect(result.output).toContain("0 incomplete");
+      expect(result.status).toBe(0);
+      // The token works once: it must not be spent on the request that is meant to be refused.
+      expect(sentToken()).toEqual([null, GOOD_TOKEN]);
+      expect(sentCode()).toEqual([null, "ABCD-1234"]);
+      expect(seen).toContain("DELETE /api/users/me");
+    });
+
+    it("fails, and says a token works once for five minutes, when the token is refused", async () => {
+      answers.humanCheck = "on";
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: "0.an-old-token" });
+
+      expect(result.status).toBe(1);
+      expect(result.output).toMatch(/works once, for five minutes/);
+      expect(seen).not.toContain("GET /api/csrf-token");
+    });
+
+    it("does not send the token to a server whose check is off", async () => {
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.status).toBe(0);
+      expect(sentToken()).toEqual([null, null]);
+    });
+
+    it("fails when the check is expected on and is off", async () => {
+      const result = await smoke({ ...RELEASE, EXPECT_HUMAN_CHECK: "on" });
+
+      expect(result.output).toMatch(/sign-up human check is off, expected on/);
+      expect(result.status).toBe(1);
+    });
+
+    it("fails when the check is expected off and is on", async () => {
+      answers.humanCheck = "on";
+      const result = await smoke({ ...RELEASE, EXPECT_HUMAN_CHECK: "off", HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.output).toMatch(/sign-up human check is on, expected off/);
+      expect(result.status).toBe(1);
+    });
+
+    it("passes when the check is expected on, is on, and a token is given", async () => {
+      answers.humanCheck = "on";
+      const result = await smoke({ ...RELEASE, EXPECT_HUMAN_CHECK: "on", HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.status).toBe(0);
+    });
+
+    it("refuses to start with an EXPECT_HUMAN_CHECK that is neither on nor off", async () => {
+      const result = await smoke({ ...RELEASE, EXPECT_HUMAN_CHECK: "yes" });
+
+      expect(result.status).toBe(2);
+      expect(result.output).toContain("EXPECT_HUMAN_CHECK");
+      expect(seen).toEqual([]);
+    });
+
+    it("refuses to start with a token that holds characters a token never has", async () => {
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: 'x","inviteCode":"other' });
+
+      expect(result.status).toBe(2);
+      expect(result.output).toContain("HUMAN_CHECK_TOKEN");
+      expect(seen).toEqual([]);
+    });
+
+    it("fails, naming the cause, when the check is misconfigured and refuses every sign-up", async () => {
+      answers.humanCheck = "broken";
+      const result = await smoke(RELEASE);
+
+      expect(result.output).toMatch(/MISCONFIGURED/);
+      expect(result.output).toMatch(/refuses every sign-up/);
+      expect(result.status).toBe(1);
+      expect(seen).not.toContain("POST /api/users/anonymous");
+    });
+
+    it("on an open server with the check on, still makes sure a sign-up without a token is refused", async () => {
+      answers.rule = "open";
+      answers.humanCheck = "on";
+      const result = await smoke({ PROFILE: "release", EXPECT_RULE: "open" });
+
+      expect(result.output).toMatch(/sign-up without a human-check token refused \(403 HUMAN_CHECK_REQUIRED\)/);
+      expect(result.status).toBe(2);
+      expect(signUps).toHaveLength(1);
+      // Nothing about invite codes on a server that does not use them.
+      expect(result.output).toMatch(/By hand.*one sign-up on the website/s);
+      expect(result.output).not.toMatch(/wrong invite code/);
+    });
+
+    it("fails when the check is on but a sign-up without a token gets through, and erases that account", async () => {
+      answers.rule = "open";
+      answers.humanCheck = "on";
+      answers.humanCheckEnforced = false;
+      const result = await smoke({ PROFILE: "release", EXPECT_RULE: "open" });
+
+      expect(result.output).toMatch(/sign-up without a human-check token SUCCEEDED/);
+      expect(result.status).toBe(1);
+      expect(seen).toContain("DELETE /api/users/me");
+    });
+
+    it("fails when the check is on but the joining rule answered first", async () => {
+      answers.humanCheck = "on";
+      answers.humanCheckEnforced = false;
+      const result = await smoke(RELEASE);
+
+      expect(result.output).toMatch(/expected 403 HUMAN_CHECK_REQUIRED/);
+      expect(result.status).toBe(1);
+    });
+
+    it("fails when the check is on and the page the apps show is not served", async () => {
+      answers.humanCheck = "on";
+      answers.humanCheckPage = false;
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.output).toMatch(/check page answered 404/);
+      expect(result.status).toBe(1);
+    });
+
+    it("fails a release run when the check is on and the page policy keeps Cloudflare out", async () => {
+      answers.humanCheck = "on";
+      answers.humanCheckPolicy = false;
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.output).toMatch(/challenges\.cloudflare\.com/);
+      expect(result.status).toBe(1);
+    });
+
+    it("names what is left to do by hand when the check is on", async () => {
+      answers.humanCheck = "on";
+      const result = await smoke({ ...RELEASE, HUMAN_CHECK_TOKEN: GOOD_TOKEN });
+
+      expect(result.output).toMatch(/By hand.*wrong invite code/s);
+    });
   });
 });

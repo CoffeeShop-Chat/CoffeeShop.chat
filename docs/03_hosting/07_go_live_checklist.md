@@ -21,7 +21,7 @@ every launch-critical var.
 
 - ☐ **Joining rule:** set `INVITE_GATE_ENABLED=true` for the first boot and mint invite codes (`scripts/mintInviteCodes.ts --count N`) — distribute one per invitee. Without it, signup is open to anyone with the URL. The rule can later be changed in the admin panel's Joining tab (or `PUT /api/admin/join-policy` for scripting), which then overrides this variable. **After boot, confirm the startup log line reads `Joining rule: CODE — signup is restricted` and `GET /api/join/policy` returns `"rule":"code"`** — the variable matches truthy values but a typo still fails open, so verify it (audit A3). If you choose a nearby rule for a venue, note that sign-up is limited per IP address to `SIGNUP_LIMIT_PER_HOUR` attempts an hour (default 50, see the next item) and per browser to five an hour (and 10 location checks per minute), refused attempts included; people on one venue Wi-Fi usually share an address, so no more than that many can join per hour from it. Known limit, not yet tuned for venues.
 - ☐ **Sign-up limit (`SIGNUP_LIMIT_PER_HOUR`)** — confirm the startup log shows the intended shared IP ceiling (default 50 attempts per hour). Check for an old explicit value of 5. Each signup cookie also has a five-attempt hourly budget. Test several clients behind one network and monitor 429s before adjusting limits.
-- ☐ **Sign-up human check (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`)** — before the joining rule goes `open`. In the Cloudflare dashboard: Turnstile → Add widget → hostname `coffeeshop.chat`, mode **Managed**; copy both keys into `.env.production` and restart. The site does not have to be moved to Cloudflare. **Release the apps first:** versions without the check cannot create accounts once it is on. After boot, confirm the log line `Sign-up human check: on` (not `MISCONFIGURED`), then make one account on the website and one in each app.
+- ☐ **Sign-up human check (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`)** — before the joining rule goes `open`. In the Cloudflare dashboard: Turnstile → Add widget → hostname `coffeeshop.chat`, mode **Managed**; copy both keys into `.env.production` and restart. The site does not have to be moved to Cloudflare. **Release the apps first:** versions without the check cannot create accounts once it is on. After boot, confirm the log line `Sign-up human check: on` (not `MISCONFIGURED`), run the smoke script with `EXPECT_HUMAN_CHECK=on` (§7), then make one account on the website (in a private window) and one in each app. Most people see no box on the website: it appears only when Cloudflare wants a click.
 - ☐ **Admin second sign-in step (`ADMIN_TWO_STEP_KEY`)** — **required.** `openssl rand -hex 32`. Without a valid key nobody can sign in to the admin panel (503). After boot, confirm the startup log line reads `Admin two-step sign-in: key set (ADMIN_TWO_STEP_KEY)`. Keep a copy somewhere safe: if it is lost, every admin sets the step up again (`scripts/resetAdminTwoStep.ts`).
 - ☐ **Admin panel address (`ADMIN_PANEL_PATH`)** — optional. Unset, the panel is at `/admin`. Set one path segment of your own (letters, digits, `-`, `_`) to keep scanners off the obvious address; it is a hurdle, not protection. After boot, confirm the startup log line reads `Admin panel: custom address set (ADMIN_PANEL_PATH)` — a value that is not one plain segment is ignored and the line says so. The value itself is never logged, so keep a note of it.
 - ☐ **`VITE_GA4_MEASUREMENT_ID`** — optional; decide it before the build. Unset, nothing is loaded from Google. Set (your own GA4 property's `G-…` ID), the website asks each visitor first and loads Google Analytics only after **Allow** (the consent prompt, since 2026-12-26), reports public pages only, and sends country and account type but no age, gender or interests. The Privacy Policy must describe it (the current one does). The value is baked into the page at build time, so changing it needs a rebuild, not a restart. `.env.production.example` leaves it empty.
@@ -115,7 +115,31 @@ account erased **and its session dead** · the admin page.
 Exit code 0 = every check ran and passed. 1 = a check failed. 2 = incomplete: an input was missing
 (for example no `INVITE_CODE` on a server that needs one), so a required check did not run. Only 0
 counts. Against a local server use `EXPECT_RULE=open PROFILE=local` (no TLS, header or admin-page
-requirement). Then tick the remaining manual items:
+requirement).
+
+**With the sign-up human check on**, add `EXPECT_HUMAN_CHECK=on` (the run then fails if the check is
+off; `off` works the other way, and left out the script only reports the state). The script reads the
+state from `GET /api/signup/check` and then also checks that the apps' page (`/human-check`) is served,
+that the page policy lets Cloudflare load, and that a sign-up **without a token** is refused with
+`403 HUMAN_CHECK_REQUIRED` (the server asks for the token before it looks at an invite code, so the
+joining rule's own refusal is not reached). A misconfigured check (`503 HUMAN_CHECK_UNAVAILABLE`) fails
+the run and names the cause. The script cannot pass the check itself, so the signed-in checks are
+**not run** (exit 2) unless a person hands it a token:
+
+```bash
+# 1. Open https://coffeeshop.chat/human-check in a browser and wait for the check to pass.
+# 2. In the browser's developer console:  document.querySelector('[name="cf-turnstile-response"]').value
+# 3. Within five minutes (a token works once):
+BASE_URL=https://coffeeshop.chat EXPECT_RULE=code EXPECT_HUMAN_CHECK=on INVITE_CODE=<a-minted-code> \
+  HUMAN_CHECK_TOKEN=<the token> bash scripts/prod-smoke.sh
+```
+
+Without a token, do the signed-in items below by hand, plus the two the script names at its end: one
+sign-up on the website and one in each app, and (on a server that uses invite codes) a sign-up with a
+wrong code being refused. Do the website sign-up in a private window: in a normal one it replaces your
+own session, and an account without an email is then gone.
+
+Then tick the remaining manual items:
 
 - ☐ **Invite gate live:** signup with a valid minted code succeeds; signup with no/invalid code is refused.
 - ☐ Create an anonymous user; set a location; see nearby users (proves **PostGIS** works).
