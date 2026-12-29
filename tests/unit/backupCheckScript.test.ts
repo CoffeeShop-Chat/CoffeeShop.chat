@@ -34,10 +34,16 @@ const read = (name: string) => (fs.existsSync(path.join(dir, name)) ? fs.readFil
 const calls = () => read("calls.log");
 const curlCalls = () => calls().split("\n").filter((line) => line.startsWith("curl "));
 const body = () => JSON.parse(read("curl.body")) as { from: string; to: string[]; subject: string; text: string };
+const hoursAgo = (hours: number) => `${Math.floor(Date.now() / 1000) - Math.round(hours * 3600)}\n`;
 /** Notes a complete run that ended this many hours ago. */
-const lastRun = (hoursAgo: number) => {
+const lastRun = (hours: number) => {
   fs.mkdirSync(backups, { recursive: true });
-  fs.writeFileSync(path.join(backups, ".last-success"), `${Math.floor(Date.now() / 1000) - Math.round(hoursAgo * 3600)}\n`);
+  fs.writeFileSync(path.join(backups, ".last-success"), hoursAgo(hours));
+};
+/** Notes a failed run that ended this many hours ago. */
+const lastFailure = (hours: number) => {
+  fs.mkdirSync(backups, { recursive: true });
+  fs.writeFileSync(path.join(backups, ".last-failure"), hoursAgo(hours));
 };
 
 beforeEach(() => {
@@ -74,10 +80,62 @@ describe("deploy/backup-check.sh — a recent complete backup", () => {
     expect(curlCalls()).toEqual([]);
   });
 
-  it("allows 26 hours by default, so a run that starts a little late is not an alarm", () => {
-    lastRun(25);
+  it("is quiet right before the nightly run, when last night's backup is almost a day old", () => {
+    lastRun(23.9);
     expect(run().status).toBe(0);
     expect(curlCalls()).toEqual([]);
+  });
+
+  it("is quiet when a failed run was followed by a complete one", () => {
+    lastFailure(5);
+    lastRun(1);
+    expect(run().status).toBe(0);
+    expect(curlCalls()).toEqual([]);
+  });
+
+  it("ignores a note of a failed run that it cannot read", () => {
+    lastRun(1);
+    fs.writeFileSync(path.join(backups, ".last-failure"), "oops\n");
+    expect(run().status).toBe(0);
+    expect(curlCalls()).toEqual([]);
+  });
+});
+
+// The check runs half an hour after the nightly backup. After ONE failed
+// night the note of the night before is 24 hours and 29 minutes old. The first
+// version of this script allowed 26 hours and looked at nothing else, so it
+// would have stayed quiet until the second failed night.
+describe("deploy/backup-check.sh — one failed night is reported that night", () => {
+  it("alerts when the last run failed, however recent the last complete backup is", () => {
+    lastRun(24.49);
+    lastFailure(0.49);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(curlCalls()).toHaveLength(1);
+    expect(body().text).toContain("The last backup run failed");
+    expect(body().text).toContain("The last completed backup is 24 hours old.");
+  });
+
+  it("alerts for a failed run even when a backup completed earlier the same day", () => {
+    lastRun(9);
+    lastFailure(0.5);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(body().text).toContain("The last backup run failed");
+  });
+
+  it("alerts that same night when the run never started: nothing completed in 24 hours", () => {
+    lastRun(24.49);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(body().text).toContain("The last completed backup is 24 hours old (limit: 24).");
+  });
+
+  it("alerts when a run failed and no backup has ever completed", () => {
+    lastFailure(0.5);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(body().text).toContain("No completed backup is recorded on the server.");
   });
 });
 
@@ -99,7 +157,7 @@ describe("deploy/backup-check.sh — a missed backup", () => {
     lastRun(27);
     const result = run();
     expect(result.status).toBe(1);
-    expect(body().text).toContain("The last completed backup is 27 hours old (limit: 26).");
+    expect(body().text).toContain("The last completed backup is 27 hours old (limit: 24).");
   });
 
   it("treats a note it cannot read as a missed backup", () => {

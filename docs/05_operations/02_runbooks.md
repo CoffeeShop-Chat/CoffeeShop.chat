@@ -237,7 +237,7 @@ Check the number of pending reviews that would be blocked, upcoming tasks losing
 
 ## RB-12: The Backup Alert Arrived
 
-**When to use:** an email "CoffeeShop backup problem" arrived. `deploy/backup-check.sh` sends it when no **complete** nightly backup (dump, upload, read-back from the remote, prune) was recorded in the last 26 hours, and repeats it every night until one completes.
+**When to use:** an email "CoffeeShop backup problem" arrived. `deploy/backup-check.sh` sends it when the last backup run failed, or when no **complete** backup (dump, upload, read-back from the remote, prune) was recorded in the last 24 hours, and repeats it every night until one completes.
 
 1. Read the last run in the log on the server:
 
