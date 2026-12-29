@@ -51,7 +51,7 @@ const asFetch = (fn: unknown) => fn as typeof fetch;
 
 describe("loadJoinPolicy", () => {
   it("returns the server's rule from the first good reply, asking for a fresh one", async () => {
-    const fetchFn = vi.fn(async (..._args: unknown[]) => reply(200, OPEN));
+    const fetchFn = vi.fn<(...args: unknown[]) => Promise<Response>>(async () => reply(200, OPEN));
     expect(await loadJoinPolicy({ fetchFn: asFetch(fetchFn), wait: noWait })).toEqual({ ok: true, policy: OPEN });
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(fetchFn.mock.calls[0][0]).toBe("/api/join/policy");

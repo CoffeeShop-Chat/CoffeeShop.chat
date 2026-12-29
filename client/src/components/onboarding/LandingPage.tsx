@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Code, Trophy, Brain, Gamepad2, Music, Palette, BookOpen, Plane, UtensilsCrossed, Dumbbell, Landmark, Film, Camera, Tv, Atom, LogIn, RefreshCw, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -13,8 +13,8 @@ import { AGE_RANGES, GENDERS } from '@shared/constants';
 import { LoginModal } from '@/components/auth/LoginModal';
 import { TablesFullNotice } from '@/components/onboarding/TablesFullNotice';
 import { PasswordResetModal } from '@/components/auth/PasswordResetModal';
-import type { PublicJoinPolicy } from '@shared/schema';
-import { fetchJoinPolicy, hasJoinPass, joinIntro, type JoinPass } from '@/lib/joinPolicy';
+import { hasJoinPass, joinIntro, JOIN_UNAVAILABLE_MESSAGE, type JoinPass } from '@/lib/joinPolicy';
+import { useJoinPolicy } from '@/hooks/useJoinPolicy';
 import { JoinGate } from './JoinGate';
 
 const INTERESTS = [
@@ -75,13 +75,11 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showPasswordResetModal, setShowPasswordResetModal] = useState(false);
   const [ageAttested, setAgeAttested] = useState(false);
-  // null = still loading. fetchJoinPolicy fails CLOSED (to "code") on any error.
-  const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
+  // The server's joining rule. "unavailable" = it could not be read: the page
+  // says so and offers another try. It never guesses a rule: a guessed "code"
+  // showed an invitation form on an open server. The server decides at sign-up.
+  const { state: join, retry: retryJoinPolicy } = useJoinPolicy();
   const [joinPass, setJoinPass] = useState<JoinPass | null>(initialJoinPass ?? null);
-
-  useEffect(() => {
-    fetchJoinPolicy().then(setPolicy);
-  }, []);
 
   const charCount = lookingFor.length;
 
@@ -139,7 +137,7 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
           <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
             —— anonymous café ——
           </div>
-          {policy?.rule === 'code' && (
+          {join.status === 'ready' && join.policy.rule === 'code' && (
             <div className="mt-1 font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">
               invite only
             </div>
@@ -156,16 +154,23 @@ export function LandingPage({ onStartBrewing, initialJoinPass, onJoinPass }: Lan
           </p>
         </div>
 
-        {policy === null ? (
+        {join.status === 'loading' ? (
           <div className="mt-10 flex justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : policy.rule !== 'open' && !hasJoinPass(joinPass) ? (
+        ) : join.status === 'unavailable' ? (
+          <div className="mt-10 text-center" role="status" data-testid="join-unavailable">
+            <p className="text-sm text-muted-foreground">{JOIN_UNAVAILABLE_MESSAGE}</p>
+            <Button variant="outline" className="mt-4" onClick={retryJoinPolicy} data-testid="button-join-retry">
+              Try again
+            </Button>
+          </div>
+        ) : join.policy.rule !== 'open' && !hasJoinPass(joinPass) ? (
           <div className="mt-8">
-            <p className="text-sm text-muted-foreground">{joinIntro(policy)}</p>
+            <p className="text-sm text-muted-foreground">{joinIntro(join.policy)}</p>
             <div className="mt-4">
               <JoinGate
-                policy={policy}
+                policy={join.policy}
                 onPass={(pass) => {
                   setJoinPass(pass);
                   onJoinPass?.(pass);
