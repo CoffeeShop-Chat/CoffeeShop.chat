@@ -10,6 +10,7 @@ import type {PublicJoinPolicy} from '@shared/schema';
 import {joinApi, JoinCheckRateLimitError} from '@services/joinApi';
 import {getDevicePosition, DeviceLocationError} from '@services/deviceLocation';
 import {
+  JOIN_UNAVAILABLE_MESSAGE,
   joinIntro,
   joinTitle,
   locationProblemMessage,
@@ -23,13 +24,17 @@ import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 /**
  * Join gate, first screen of the signup flow (mirrors the web JoinGate). Renders
  * by the server's joining rule: a code entry, an "I'm here" location check, or
- * both. Fail-closed: joinApi.policyCached() reports "code" on any error. When
- * the rule is "open" it replaces itself with Landing.
+ * both. When the rule is "open" it replaces itself with Landing. When the rule
+ * cannot be read (joinApi.policyCached() resolves null) it says so and offers
+ * another try; it never guesses a rule. The server decides at account creation.
  */
 export function InviteScreen() {
   const navigation = useNavigation();
   const theme = useAppTheme();
   const [policy, setPolicy] = useState<PublicJoinPolicy | null>(null);
+  // The rule could not be read (no connection, the server restarting).
+  const [unavailable, setUnavailable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // "I'm here" state
   const [checkingLocation, setCheckingLocation] = useState(false);
@@ -52,11 +57,14 @@ export function InviteScreen() {
 
   useEffect(() => {
     let cancelled = false;
+    setUnavailable(false);
     joinApi.policyCached().then(p => {
       if (cancelled) {
         return;
       }
-      if (p.rule === 'open') {
+      if (!p) {
+        setUnavailable(true);
+      } else if (p.rule === 'open') {
         // Open sign-up -> this screen has no job; replace so back doesn't return here.
         // @ts-ignore - navigation types
         navigation.replace('Landing', {});
@@ -67,7 +75,7 @@ export function InviteScreen() {
     return () => {
       cancelled = true;
     };
-  }, [navigation]);
+  }, [navigation, attempt]);
 
   const checkLocation = async () => {
     if (!policy || checkingLocation) {
@@ -150,6 +158,20 @@ export function InviteScreen() {
       setSubmitting(false);
     }
   };
+
+  if (unavailable) {
+    return (
+      <View
+        testID="join-unavailable"
+        accessibilityLiveRegion="polite"
+        style={[styles.loading, styles.unavailable, {backgroundColor: theme.colors.background}]}>
+        <WarnCallout textColor={theme.colors.onSurface}>{JOIN_UNAVAILABLE_MESSAGE}</WarnCallout>
+        <Button mode="outlined" testID="join-retry" style={styles.retry} onPress={() => setAttempt(n => n + 1)}>
+          Try again
+        </Button>
+      </View>
+    );
+  }
 
   if (!policy) {
     return (
@@ -341,6 +363,8 @@ export function InviteScreen() {
 const styles = StyleSheet.create({
   container: {flex: 1},
   loading: {flex: 1, alignItems: 'center', justifyContent: 'center'},
+  unavailable: {paddingHorizontal: 24},
+  retry: {marginTop: 16},
   content: {flexGrow: 1, justifyContent: 'center', padding: 20},
   surface: {borderRadius: 18, padding: 24},
   title: {marginBottom: 8},

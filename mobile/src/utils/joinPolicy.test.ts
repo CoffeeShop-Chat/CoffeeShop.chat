@@ -1,6 +1,8 @@
 import {
   FAIL_CLOSED_POLICY,
+  JOIN_UNAVAILABLE_MESSAGE,
   parsePublicJoinPolicy,
+  readPublicJoinPolicy,
   usesLocation,
   usesCode,
   formatRadius,
@@ -33,6 +35,33 @@ describe('parsePublicJoinPolicy', () => {
   it('fails closed when a nearby rule arrives without its venue', () => {
     expect(parsePublicJoinPolicy({rule: 'nearby', venueName: null, radiusMeters: null})).toEqual(FAIL_CLOSED_POLICY);
     expect(parsePublicJoinPolicy({rule: 'nearby_or_code', venueName: 'X', radiusMeters: '500'})).toEqual(FAIL_CLOSED_POLICY);
+  });
+});
+
+// The live rule is read with readPublicJoinPolicy: anything that is not a rule
+// is null, never a guessed "code". (parsePublicJoinPolicy keeps its fallback
+// for the description of an unknown server on the Confirm screen.)
+describe('readPublicJoinPolicy', () => {
+  it('passes a well-formed rule through', () => {
+    expect(readPublicJoinPolicy({rule: 'nearby', venueName: 'Riverside Café', radiusMeters: 500, extra: 1})).toEqual(cafe('nearby'));
+    expect(readPublicJoinPolicy({rule: 'open', venueName: null, radiusMeters: null})).toEqual(open);
+    expect(readPublicJoinPolicy({rule: 'code', venueName: null, radiusMeters: null})).toEqual(codeOnly);
+  });
+  it('answers null, never a made-up rule, for anything that is not a rule', () => {
+    for (const bad of [null, undefined, 'open', {}, {rule: 'both'}, {rule: 1}, {data: '<html>Sign in to Wi-Fi</html>'}]) {
+      expect(readPublicJoinPolicy(bad)).toBeNull();
+    }
+  });
+  it('answers null when a nearby rule arrives without its venue', () => {
+    expect(readPublicJoinPolicy({rule: 'nearby', venueName: null, radiusMeters: null})).toBeNull();
+    expect(readPublicJoinPolicy({rule: 'nearby_or_code', venueName: 'X', radiusMeters: '500'})).toBeNull();
+  });
+});
+
+describe('the words shown when the rule cannot be read', () => {
+  it('say what happened and what to do, and do not mention invitations', () => {
+    expect(JOIN_UNAVAILABLE_MESSAGE).toBe("We couldn't reach the server. Check your connection and try again.");
+    expect(JOIN_UNAVAILABLE_MESSAGE).not.toMatch(/invit|code/i);
   });
 });
 

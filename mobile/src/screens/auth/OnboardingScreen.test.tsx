@@ -28,7 +28,7 @@ jest.mock('@contexts/ServerContext', () => ({
   useServer: () => ({server: mockServer, isDefault: true, switchServer: jest.fn()}),
 }));
 
-const mount = async (policy: object) => {
+const mount = async (policy: object | null) => {
   mockPolicyCached.mockResolvedValue(policy);
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {
@@ -67,6 +67,21 @@ describe('OnboardingScreen — joining-rule signal', () => {
     expect(text(nearby)).toContain('Join when you are at Riverside Café.');
     const either = await mount({rule: 'nearby_or_code', venueName: 'Riverside Café', radiusMeters: 500});
     expect(text(either)).toContain('Join when you are at Riverside Café, or with a code.');
+  });
+});
+
+describe('OnboardingScreen — when the joining rule cannot be read', () => {
+  beforeEach(() => {
+    mockPolicyCached.mockReset();
+  });
+
+  // Until 2026-12-29 a failed read counted as "code", so an open server's
+  // welcome screen said "invite only" during any hiccup.
+  it('shows neither the "invite only" eyebrow nor a joining note', async () => {
+    const tree = await mount(null);
+    expect(inviteOnlyEyebrow(tree)).toBe(false);
+    expect(text(tree)).not.toContain('invitation-only');
+    expect(text(tree)).not.toContain('Join when you are at');
   });
 });
 

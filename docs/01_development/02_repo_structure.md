@@ -255,7 +255,8 @@ mobile/
                       #     note for every rule except `open` (joinApi.policyCached())
                       #   auth/InviteScreen.tsx — join gate, first gating screen of signup; renders by
                       #     joining rule (code entry + request-an-invitation form / "I'm here" location
-                      #     check / both); fail-closed rule via joinApi.policyCached() (shared with the
+                      #     check / both; a "couldn't reach the server" state with Try again when the rule cannot be read);
+                      #     rule via joinApi.policyCached() (shared with the
                       #     welcome screen)
                       #   onboarding/TermsOfServiceScreen.tsx — renders the LIVE canonical ToS
                       #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
@@ -293,7 +294,7 @@ mobile/
                       #   duelApi.ts — typed fetch helpers for the /api/duels endpoints (mobile)
                       #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints (mobile)
                       #   badgesApi.ts — typed fetch helper for GET /api/me/badges
-                      #   joinApi.ts — the server's joining rule: fail-closed policy(), module-cached
+                      #   joinApi.ts — the server's joining rule: policy() (null when it cannot be read, never a guess), module-cached
                       #     policyCached() (a failed load is not cached), checkNearby(lat, lng); copy lives in utils/joinPolicy.ts
                       #   deviceLocation.ts — getDevicePosition(): permission + one fresh fix, no UI
                       #   inviteApi.ts — closed-beta invite gate: fail-closed required() + its module-cached
@@ -312,7 +313,7 @@ mobile/
                       #     the "On this server" lines
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
                       #   signupHold.ts / apiError.ts — refused-as-full helpers (refusalKind, countdown text) and the ApiError the client throws
-                      #   joinPolicy.ts — pure joining-rule helpers: fail-closed parsing, rule-dependent copy,
+                      #   joinPolicy.ts — pure joining-rule helpers: readPublicJoinPolicy (null for anything that is not a rule), rule-dependent copy,
                       #     joinRefusalAlert (no native imports, so screens can use it under Jest)
 ```
 
