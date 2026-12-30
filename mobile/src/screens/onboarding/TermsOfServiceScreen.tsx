@@ -9,7 +9,7 @@ import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {TablesFullNotice} from '@components/TablesFullNotice';
 import {useServer} from '@contexts/ServerContext';
-import {serverHost} from '@utils/serverAddress';
+import {readablePolicyPath, serverHost} from '@utils/serverAddress';
 import {TERMS_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
 
 // The selected server supplies the document. Keep its punctuation literal
@@ -130,7 +130,9 @@ export function TermsOfServiceScreen() {
                   }}
                   onLinkPress={url => {
                     if (/^\/(?!\/)/.test(url)) {
-                      Linking.openURL(`${server}${url}`);
+                      // The Terms link to the other policies as files (/PRIVACY.md);
+                      // open the page that draws the policy instead.
+                      Linking.openURL(`${server}${readablePolicyPath(url)}`);
                     } else if (/^(https?:\/\/|mailto:)/i.test(url)) {
                       Linking.openURL(url);
                     }

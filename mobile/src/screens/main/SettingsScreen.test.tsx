@@ -174,7 +174,8 @@ it('opens legal documents on the selected server and reports the app version', a
     expect(option(tree, 'Version').props.value).toBe(require('../../../app.json').version);
     await option(tree, 'Terms of Service').props.onPress();
     await option(tree, 'Privacy Policy').props.onPress();
-    expect(open.mock.calls).toEqual([[mockServer + '/TOS.md'], [mockServer + '/PRIVACY.md']]);
+    // The readable pages, never the Markdown files: a browser shows a file as raw text.
+    expect(open.mock.calls).toEqual([[mockServer + '/terms'], [mockServer + '/privacy']]);
   } finally {
     open.mockRestore();
   }

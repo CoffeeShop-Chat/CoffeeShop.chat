@@ -101,7 +101,9 @@ export function SettingsScreen() {
   // Where this server says its source code is (the code is AGPL).
   const sourceRow = sourceCodeRow(useServerInfo());
 
-  const openDocument = async (path: '/TOS.md' | '/PRIVACY.md') => {
+  // The pages that draw the documents, not the Markdown files: a browser shows
+  // a file as raw text whose lines break in odd places on a phone.
+  const openDocument = async (path: '/terms' | '/privacy') => {
     try {
       await Linking.openURL(server + path);
     } catch {
@@ -625,14 +627,14 @@ export function SettingsScreen() {
           <SettingsOption
             icon="file-document"
             title="Terms of Service"
-            onPress={() => openDocument('/TOS.md')}
+            onPress={() => openDocument('/terms')}
           />
           {rule}
 
           <SettingsOption
             icon="shield-lock"
             title="Privacy Policy"
-            onPress={() => openDocument('/PRIVACY.md')}
+            onPress={() => openDocument('/privacy')}
           />
           {sourceRow && (
             <>

@@ -6,6 +6,7 @@ import {
   csrfKeychainService,
   webSocketUrl,
   parseServerInfo,
+  readablePolicyPath,
 } from './serverAddress';
 
 const url = (input: string, allowHttp = false) => {
@@ -220,6 +221,28 @@ describe('sourceLink', () => {
       `https://github.com/${'a'.repeat(300)}`,
     ]) {
       expect(sourceLink(info(bad))).toBeNull();
+    }
+  });
+});
+
+// The policy documents are Markdown FILES (/TOS.md …), which the app fetches
+// and draws. A person must never be sent to a file: a browser shows it as raw
+// text whose lines break in odd places on a phone (found by the founder on an
+// iPhone, 2026-12-30). Each file has a page on the same server that draws it.
+describe('readablePolicyPath', () => {
+  it('turns each policy file into the page that draws it', () => {
+    expect(readablePolicyPath('/TOS.md')).toBe('/terms');
+    expect(readablePolicyPath('/PRIVACY.md')).toBe('/privacy');
+    expect(readablePolicyPath('/CHILD-SAFETY.md')).toBe('/child-safety');
+    expect(readablePolicyPath('/DELETE-ACCOUNT.md')).toBe('/delete-account');
+  });
+  it('does the same for the archive and its versions', () => {
+    expect(readablePolicyPath('/legal/archive/index.md')).toBe('/legal/archive');
+    expect(readablePolicyPath('/legal/archive/TOS-beta-1.3_2026-12-31.md')).toBe('/legal/archive/TOS-beta-1.3_2026-12-31');
+  });
+  it('leaves every other path as it is', () => {
+    for (const path of ['/terms', '/about', '/notes.md', '/legal/archive', '/legal/archive/a/b.md', '/legal/archive/.md', '/tos.md']) {
+      expect(readablePolicyPath(path)).toBe(path);
     }
   });
 });
