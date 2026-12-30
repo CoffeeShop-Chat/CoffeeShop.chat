@@ -144,7 +144,8 @@ describe("TermsOfServiceScreen — another server's Terms", () => {
       link.props.onPress();
     };
     tapLink('Local');
-    expect(openURL).toHaveBeenLastCalledWith('https://chat.example.org/PRIVACY.md');
+    // The page that draws the policy, on the same server: never the Markdown file.
+    expect(openURL).toHaveBeenLastCalledWith('https://chat.example.org/privacy');
     tapLink('External');
     expect(openURL).toHaveBeenLastCalledWith('https://elsewhere.example/page');
 
