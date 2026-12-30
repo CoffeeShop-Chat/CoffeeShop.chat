@@ -95,6 +95,8 @@ The three documents in `client/public/` — `TOS.md`, `PRIVACY.md`, `CHILD-SAFET
 **CoffeeShop.chat's**. They name its operator, its jurisdiction and its promises. Replace all
 three with your own before you let anyone in, then rebuild (`up -d --build`).
 
+Someone who opens one of these files in a browser is sent to the page that draws it (`/terms`, `/privacy`, `/child-safety`); the apps and the website fetch the file itself.
+
 The app shows your `TOS.md` at sign-up and will not let anyone create an account on your server
 if it cannot load that file.
 
