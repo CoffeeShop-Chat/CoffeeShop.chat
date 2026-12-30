@@ -1302,14 +1302,17 @@ Moving to ${newDifficulty} difficulty.`);
 
     // Commands typed while a question is open. They come before the answer
     // below, which used to mark "restart" and "play science" as wrong answers.
-    const midGame = session?.currentQuestionId
-      ? midGameCommand(userMessage, session.currentAnswerOrder ?? [])
+    // A game without an open question (loading the first one failed) starts
+    // again on either.
+    const openQuestion = !!session?.currentQuestionId;
+    const midGame = session
+      ? midGameCommand(userMessage, openQuestion ? session.currentAnswerOrder ?? [] : [])
       : null;
-    if (midGame === 'play') {
+    if (midGame === 'play' && openQuestion) {
       await sendBotMessage(ws, userId, triviaBot, 'You are already in a game. Answer the question above, or type "restart" for a new game or "set <interest>" to change the topic.');
       return;
     }
-    if (midGame === 'restart' && session) {
+    if (midGame && session) {
       const oldScore = session.score || 0;
       await storage.endGameSession(session.id);
       await sendBotMessage(ws, userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);

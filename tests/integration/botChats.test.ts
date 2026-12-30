@@ -94,6 +94,18 @@ describe("TriviaBot", () => {
     expect((await storage.getActiveGameSession(user.id))!.id).not.toBe(first);
   });
 
+  it("starts again on restart or play when the game has no open question", async () => {
+    // createGameSession worked and loading the first question failed.
+    for (const command of ["restart", "play"]) {
+      const stuck = await storage.createGameSession(user.id);
+      const replies = await say("triviabot", command);
+      expect(replies.at(-1), command).toMatch(/question about/);
+      const active = (await storage.getActiveGameSession(user.id))!;
+      expect(active.id).not.toBe(stuck.id);
+      await storage.endGameSession(active.id);
+    }
+  });
+
   it("still scores an answer", async () => {
     await say("triviabot", "play");
     const replies = await say("triviabot", "1");

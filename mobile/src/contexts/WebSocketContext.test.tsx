@@ -588,4 +588,24 @@ describe('catching up after a lost connection', () => {
     const keys = mockInvalidate.mock.calls.map(([arg]) => arg.queryKey[0]);
     expect(keys.sort()).toEqual(['conversations', 'messages', 'unread-count']);
   });
+
+  it('does so at most once in 15 seconds, however often the connection drops', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const reconnect = async () => {
+      await driveCloseLast();
+      await advance(3000);
+      await driveOpenLast();
+      await driveMessageLast({type: 'authenticated'});
+    };
+    const reloads = () => mockInvalidate.mock.calls.filter(([arg]) => arg.queryKey[0] === 'messages').length;
+    await reconnect();
+    await reconnect();
+    await reconnect();
+    expect(reloads()).toBe(1);
+    await advance(15_000);
+    await reconnect();
+    expect(reloads()).toBe(2);
+  });
 });
