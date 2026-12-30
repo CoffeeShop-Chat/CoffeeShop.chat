@@ -2,9 +2,10 @@ import React, {useEffect, useState} from 'react';
 import {View, StyleSheet, FlatList, RefreshControl, Alert} from 'react-native';
 import {Appbar, ActivityIndicator, Text, FAB, SegmentedButtons, Surface} from 'react-native-paper';
 import {useQuery, useQueryClient, useMutation} from '@tanstack/react-query';
-import {useNavigation} from '@react-navigation/native';
+import {useIsFocused, useNavigation} from '@react-navigation/native';
 import type {Conversation} from '@shared/schema';
 import apiClient from '@services/apiClient';
+import {refreshChatLists} from '@services/chatLists';
 import {useWebSocket} from '@contexts/WebSocketContext';
 import {ConversationCard} from '@components/ConversationCard';
 import {EmailVerificationBanner} from '@components/EmailVerificationBanner';
@@ -16,6 +17,7 @@ type ConversationsResponse = Conversation[];
 export function ConversationsScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
   const queryClient = useQueryClient();
   const {onMessage} = useWebSocket();
 
@@ -34,13 +36,18 @@ export function ConversationsScreen() {
       return await apiClient.get<ConversationsResponse>('/api/conversations');
     },
     staleTime: 30000, // 30 seconds
+    // This screen stays mounted under an open chat and behind the other tabs.
+    // While hidden it does not reload with every message; it catches up when
+    // shown again, and keeps its list meanwhile however long that takes.
+    subscribed: isFocused,
+    gcTime: Infinity,
   });
 
   // WebSocket: Listen for new messages to update conversation list
   useEffect(() => {
     const unsubscribe = onMessage(() => {
       // Refetch conversations to update last message and unread count
-      queryClient.invalidateQueries({queryKey: ['conversations']});
+      refreshChatLists(queryClient);
     });
 
     return unsubscribe;
@@ -167,8 +174,8 @@ export function ConversationsScreen() {
     );
   };
 
-  // Error state
-  if (isError) {
+  // Error state. A refresh that fails keeps the list already on screen.
+  if (isError && !conversationsData) {
     return (
       <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
         <Appbar.Header elevated>

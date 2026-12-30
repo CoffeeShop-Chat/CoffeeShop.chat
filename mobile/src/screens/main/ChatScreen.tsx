@@ -13,6 +13,8 @@ import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
 import type {Message} from '../../types/schema';
 import apiClient from '@services/apiClient';
+import {refreshChatLists} from '@services/chatLists';
+import {coalesce} from '@utils/coalesce';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {useWebSocket} from '@contexts/WebSocketContext'; // For receiving messages
 import {useUser} from '@contexts/UserContext';
@@ -49,6 +51,9 @@ import {
   quoteText,
   replyBarLabel,
 } from '@utils/messageReply';
+
+// Long enough for TriviaBot's two messages (the result and the next question).
+const MARK_READ_DELAY_MS = 500;
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -352,18 +357,20 @@ export function ChatScreen() {
     },
   });
 
-  // Mark messages as read mutation
-  const markAsReadMutation = useMutation({
-    mutationFn: async () => {
-      return await apiClient.post(`/api/messages/${userId}/read`);
-    },
-    onSuccess: () => {
-      // Invalidate conversations query to update unread count
-      queryClient.invalidateQueries({queryKey: ['conversations']});
-      // ...and the Chats tab's dot.
-      queryClient.invalidateQueries({queryKey: ['unread-count']});
-    },
-  });
+  // Mark this person's messages as read: one request for a burst of them (the
+  // server marks the whole chat), then the list and the tab's dot follow.
+  const readMarker = useMemo(
+    () =>
+      coalesce(() => {
+        apiClient
+          .post(`/api/messages/${userId}/read`)
+          .then(() => refreshChatLists(queryClient))
+          .catch(error => console.error('Mark as read failed:', error?.message));
+      }, MARK_READ_DELAY_MS),
+    [userId, queryClient],
+  );
+  // Leaving within that moment must not lose it.
+  useEffect(() => () => readMarker.flush(), [readMarker]);
 
   // Delete conversation mutation
   const deleteConversationMutation = useMutation({
@@ -401,16 +408,15 @@ export function ChatScreen() {
           flatListRef.current?.scrollToEnd({animated: true});
         }, 100);
 
-        // Mark as read if received
+        // It is marked read by the effect below, once it is in the list.
         if (message.senderId === userId) {
           typingWatch.signal(false);
-          markAsReadMutation.mutate();
         }
       }
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage, typingWatch]);
+  }, [userId, user?.id, queryClient, onMessage, typingWatch]);
 
   // WebSocket: the person in this chat has just read my messages. Without this
   // the ticks changed only after leaving the chat and coming back.
@@ -452,13 +458,16 @@ export function ChatScreen() {
     };
   }, [userId, onTyping, typingWatch]);
 
-  // Mark messages as read when entering chat
+  // Mark as read when the chat opens with unread messages from this person, and
+  // whenever a new one arrives. Not on every change of the list: my own message
+  // changes it too.
+  const newestUnreadId = useMemo(
+    () => messagesData?.filter(m => m.senderId === userId && !m.isRead).at(-1)?.id,
+    [messagesData, userId],
+  );
   useEffect(() => {
-    if (messagesData && messagesData.length > 0) {
-      markAsReadMutation.mutate();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messagesData?.length]);
+    if (newestUnreadId) readMarker.schedule();
+  }, [newestUnreadId, readMarker]);
 
   // Render list in chronological order regardless of WS-vs-HTTP arrival order.
   // Must run before any early return so hook order stays stable.
@@ -657,7 +666,7 @@ export function ChatScreen() {
   };
 
   // Error state
-  if (isError) {
+  if (isError && !messagesData) {
     return (
       <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
         <Appbar.Header

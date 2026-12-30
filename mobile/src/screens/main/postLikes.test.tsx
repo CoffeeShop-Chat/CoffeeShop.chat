@@ -40,6 +40,7 @@ jest.mock('@react-navigation/native', () => {
   return {
     useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
     useRoute: () => ({params: {postId: 'post-1'}}),
+    useIsFocused: () => true,
     // FeedScreen's real dependency: fire the focus effect once on mount, the
     // same as a screen that's focused as soon as it appears. `effect` is a
     // stable useCallback in the screen, so keying the deps on it runs it once.

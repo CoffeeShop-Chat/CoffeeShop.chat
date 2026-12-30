@@ -156,7 +156,11 @@ export function ChatTab() {
       return response.json() as Promise<Conversation[]>;
     },
     enabled: authReady && !!user,
-    refetchInterval: 90000, // Fallback only, every 90 s: MainApp invalidates this on every WebSocket message
+    refetchInterval: 90000, // Fallback only, every 90 s: MainApp refreshes this on WebSocket messages
+    // An open chat covers the list: it catches up when the chat is closed,
+    // instead of reloading behind it with every message.
+    subscribed: !selectedConversation,
+    gcTime: Infinity,
   });
 
   const formatTimeAgo = (date: Date) => {

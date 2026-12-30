@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AppHeader } from './AppHeader';
 import { TabNavigation } from './TabNavigation';
 import { useWebSocket } from '@/contexts/WebSocketContext';
+import { refreshChatLists } from '@/lib/chatLists';
 import { Loader2 } from 'lucide-react';
 import { IncomingVoiceNoteBanner } from '../chat/voiceNote/IncomingVoiceNoteBanner';
 import { isVoiceNotesEnabled } from '@/lib/voiceNote/voiceFeature';
@@ -40,8 +41,7 @@ export function MainApp() {
   useEffect(() => {
     if (!onMessage) return;
     return onMessage(() => {
-      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+      refreshChatLists(queryClient);
     });
   }, [onMessage, queryClient]);
 
