@@ -39,7 +39,7 @@ import {InviteScreen} from './InviteScreen';
 const cafe = (rule: 'nearby' | 'nearby_or_code') => ({rule, venueName: 'Riverside Café', radiusMeters: 500});
 
 const mounted: renderer.ReactTestRenderer[] = [];
-const mount = async (policy: object) => {
+const mount = async (policy: object | null) => {
   mockPolicyCached.mockResolvedValue(policy);
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {
@@ -100,6 +100,44 @@ describe('InviteScreen — what each rule shows', () => {
     const tree = await mount(cafe('nearby_or_code'));
     expect(has(tree, 'button-check-location')).toBe(true);
     expect(has(tree, 'input-invite-code')).toBe(true);
+  });
+});
+
+// joinApi.policyCached() resolves null when the rule could not be read. Until
+// 2026-12-29 it resolved "code", so an open server showed this screen's code
+// entry during any hiccup.
+describe('InviteScreen — when the rule cannot be read', () => {
+  it('says so and offers another try: no code entry, no location check, no navigation', async () => {
+    const tree = await mount(null);
+    expect(has(tree, 'join-unavailable')).toBe(true);
+    expect(text(tree)).toContain("We couldn't reach the server. Check your connection and try again.");
+    expect(has(tree, 'join-retry')).toBe(true);
+    expect(has(tree, 'input-invite-code')).toBe(false);
+    expect(has(tree, 'button-check-location')).toBe(false);
+    expect(text(tree)).not.toMatch(/invit/i);
+    expect(mockNavigation.replace).not.toHaveBeenCalled();
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+  });
+  it('Try again reads the rule afresh: an open server lets the newcomer straight through', async () => {
+    const tree = await mount(null);
+    mockPolicyCached.mockResolvedValue({rule: 'open', venueName: null, radiusMeters: null});
+    await press(tree, 'join-retry');
+    expect(mockPolicyCached).toHaveBeenCalledTimes(2);
+    expect(mockNavigation.replace).toHaveBeenCalledWith('Landing', {});
+  });
+  it('Try again on a server that needs a code shows the code entry', async () => {
+    const tree = await mount(null);
+    mockPolicyCached.mockResolvedValue({rule: 'code', venueName: null, radiusMeters: null});
+    await press(tree, 'join-retry');
+    expect(has(tree, 'input-invite-code')).toBe(true);
+    expect(has(tree, 'join-unavailable')).toBe(false);
+  });
+  it('keeps the message when the rule still cannot be read', async () => {
+    const tree = await mount(null);
+    await press(tree, 'join-retry');
+    expect(mockPolicyCached).toHaveBeenCalledTimes(2);
+    expect(has(tree, 'join-unavailable')).toBe(true);
+    expect(has(tree, 'input-invite-code')).toBe(false);
   });
 });
 

@@ -1,6 +1,6 @@
 import {apiClient} from './apiClient';
 import type {PublicJoinPolicy} from '@shared/schema';
-import {FAIL_CLOSED_POLICY, parsePublicJoinPolicy} from '../utils/joinPolicy';
+import {readPublicJoinPolicy} from '../utils/joinPolicy';
 
 /** Thrown when POST /api/join/check is rate-limited (10/minute/IP). */
 export class JoinCheckRateLimitError extends Error {
@@ -10,39 +10,56 @@ export class JoinCheckRateLimitError extends Error {
   }
 }
 
-/**
- * The server's joining rule. FAIL-CLOSED: any error (network, malformed body)
- * reports "code required" — sign-up must never silently open because the rule
- * was unreadable. Enforcement is server-side at account creation regardless.
- */
-async function loadPolicy(): Promise<{policy: PublicJoinPolicy; ok: boolean}> {
+/** How long one read may take, and the waits before the second and third try. */
+const POLICY_TIMEOUT_MS = 6000;
+const POLICY_RETRY_WAITS_MS = [1000, 2000];
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+async function readOnce(): Promise<PublicJoinPolicy | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), POLICY_TIMEOUT_MS);
   try {
-    const parsed = parsePublicJoinPolicy(await apiClient.get<unknown>('/api/join/policy'));
-    // parsePublicJoinPolicy returns the shared fallback object for anything unusable.
-    return {policy: parsed, ok: parsed !== FAIL_CLOSED_POLICY};
+    return readPublicJoinPolicy(await apiClient.get<unknown>('/api/join/policy', undefined, controller.signal));
   } catch {
-    return {policy: FAIL_CLOSED_POLICY, ok: false};
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function policy(): Promise<PublicJoinPolicy> {
-  return (await loadPolicy()).policy;
+/**
+ * The server's joining rule, or null when it could not be read (no connection,
+ * no answer in time, an error status, a body that is not a rule). Three tries.
+ * Never a made-up rule: a guessed "code" showed the invitation screen on an
+ * open server. The server alone decides at account creation.
+ */
+async function policy(): Promise<PublicJoinPolicy | null> {
+  for (let attempt = 0; ; attempt++) {
+    const found = await readOnce();
+    if (found) {
+      return found;
+    }
+    if (attempt >= POLICY_RETRY_WAITS_MS.length) {
+      return null;
+    }
+    await sleep(POLICY_RETRY_WAITS_MS[attempt]);
+  }
 }
 
-let policyPromise: Promise<PublicJoinPolicy> | null = null;
+let policyPromise: Promise<PublicJoinPolicy | null> | null = null;
 
 /**
  * One fetch per app run, shared by the welcome screen and InviteScreen. Only a
- * SUCCESSFUL load is kept: a failed one resolves fail-closed but the next call
- * fetches again, so one bad request at launch cannot pin the app to "code".
+ * SUCCESSFUL load is kept: a failed one resolves null and the next call reads
+ * again, so one bad moment at launch cannot pin the app to "couldn't reach".
  */
-async function policyCached(): Promise<PublicJoinPolicy> {
+async function policyCached(): Promise<PublicJoinPolicy | null> {
   if (!policyPromise) {
-    const shared = loadPolicy().then(r => {
-      if (!r.ok && policyPromise === shared) {
+    const shared = policy().then(found => {
+      if (!found && policyPromise === shared) {
         policyPromise = null;
       }
-      return r.policy;
+      return found;
     });
     policyPromise = shared;
   }
