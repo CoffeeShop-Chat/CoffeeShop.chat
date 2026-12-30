@@ -177,7 +177,7 @@ Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom t
 | `serverStore.ts` | The one place that knows the server address: `DEFAULT_SERVER`, `getActiveServer()` / `setActiveServer()`, `knownServers()`, `fetchServerInfo()`, `loadActiveServerInfo()`; see "Choosing a server" below |
 | `legacySignInMigration.ts` | One-time move of the pre-server-choice keys (`user`, Keychain `csrf_token`) to the default server's per-server keys, so an update signs nobody out |
 | `queryClient.ts` | TanStack Query client configured for mobile (appropriate stale times and retry behaviour) |
-| `joinApi.ts` | The server's joining rule: fail-closed `policy()`, `policyCached()` (one fetch per app run; only a successful load is cached, a failed one is retried on the next call), `checkNearby(lat, lng)`; see "Joining rules" below |
+| `joinApi.ts` | The server's joining rule: `policy()` and `policyCached()` return the rule, or `null` when it could not be read (three tries, 6 s each; never a guessed rule). One fetch per app run; only a successful load is cached, a failed one is read again on the next call. `checkNearby(lat, lng)`; see "Joining rules" below |
 | `deviceLocation.ts` | `getDevicePosition()`: location permission + one fresh fix, no UI; rejects `DeviceLocationError` `denied` / `imprecise` (Android: only Approximate allowed) / `unavailable` |
 | `inviteApi.ts` | Closed-beta invite gate: fail-closed `required()`, its module-cached wrapper `requiredCached()` (one fetch per app run; no screen calls it now — the welcome and join screens use `joinApi.policyCached()`), `validate(code)`, `request({email, message?, ageAttested})`; see "Closed-beta invite gate" below |
 | `tosApi.ts` | `fetchTos()` GETs the active server's `/TOS.md` — the same static asset that server's web client renders; throws on a non-200, network failure, or empty body so the Terms screen owns the summary fallback |
@@ -237,8 +237,12 @@ and `open` skips the screen. The location check takes one fresh position (`servi
 asks `POST /api/join/check` for a yes/no, and on yes carries the position to account creation as
 `joinLatitude` / `joinLongitude`. That position is proof of presence only: the server discards it after the
 check, and the profile location is still chosen separately on the Location step. If the rule cannot be
-loaded the app behaves as `code` (fail closed); that failure is not cached, so the next screen asks
-the server again. On Android the permission request asks for fine and coarse location together: if
+read (no connection, the server restarting) the screen says "We couldn't reach the server. Check your
+connection and try again." with a **Try again** button, and the welcome screen shows neither the
+"invite only" eyebrow nor a joining note. The app never guesses a rule: until 2026-12-29 a failed read
+counted as `code`, so an open server showed the code entry during any hiccup. The server enforces the
+rule at account creation whatever the app showed. A failed read is not cached, so the next screen (or
+the button) asks the server again. On Android the permission request asks for fine and coarse location together: if
 the user chooses Approximate (coarse only) the screen asks for precise location instead of saying
 permission was denied. **iOS:** wired, and run on the simulator on 2026-12-02 (see below for what was and was not checked). `mobile/ios/Podfile` calls
 `setup_permissions(['LocationAccuracy', 'LocationWhenInUse'])` (`react-native-permissions` compiles in
