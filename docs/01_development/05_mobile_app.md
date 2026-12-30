@@ -121,7 +121,7 @@ Screens are organised into three sub-directories that mirror the navigation flow
 |------|-------------|
 | `OnboardingScreen.tsx` | First-run onboarding flow |
 | `ProfileSetupScreen.tsx` | Profile creation (username, age, gender, interests, location) |
-| `TermsOfServiceScreen.tsx` | Terms of service — renders the LIVE canonical ToS (via `tosApi.fetchTos()` + `react-native-markdown-display`), falling back to a built-in summary + visible notice if the fetch fails; on accept, pre-auth signups navigate to `LocationScreen` |
+| `TermsOfServiceScreen.tsx` | Terms of service — renders the LIVE canonical ToS (via `tosApi.fetchTos()` + `react-native-markdown-display`); a `softbreak` rule draws a single line break inside a paragraph as a space, as the website does, because the library's default draws a new line and broke the hand-wrapped Terms in mid-sentence), falling back to a built-in summary + visible notice if the fetch fails; on accept, pre-auth signups navigate to `LocationScreen` |
 | `LocationScreen.tsx` | Final pre-auth signup step (mirrors web). Runs the server's human check first when it has one (`components/HumanCheck.tsx`, a web view on `/human-check`): choose GPS / a city / anywhere via `LocationSelector`, then create the account — "anywhere" omits location fields |
 
 **`screens/server/`**
