@@ -82,6 +82,28 @@ export const csrfKeychainService = (url: string): string => `csrf_token:${server
 /** `https://host` → `wss://host/ws` (and `http://` → `ws://`, dev only). */
 export const webSocketUrl = (url: string): string => `${url.replace(/^http/, 'ws')}/ws`;
 
+const POLICY_PAGES: Record<string, string> = {
+  '/TOS.md': '/terms',
+  '/PRIVACY.md': '/privacy',
+  '/CHILD-SAFETY.md': '/child-safety',
+  '/DELETE-ACCOUNT.md': '/delete-account',
+  '/legal/archive/index.md': '/legal/archive',
+};
+
+/**
+ * The page on a server that draws a policy document, for a path that names the
+ * document's Markdown FILE. Open the page, never the file: a browser shows the
+ * file as raw text whose lines break in odd places on a phone. Any other path
+ * is returned as it is. The same pairs as the server's `readablePageFor`.
+ */
+export function readablePolicyPath(path: string): string {
+  if (POLICY_PAGES[path]) {
+    return POLICY_PAGES[path];
+  }
+  const archived = path.match(/^\/legal\/archive\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\.md$/);
+  return archived ? `/legal/archive/${archived[1]}` : path;
+}
+
 export type ServerInfoProblem = 'not_a_server' | 'too_new';
 export type ParsedServerInfo = {ok: true; info: ServerInfo} | {ok: false; problem: ServerInfoProblem};
 
