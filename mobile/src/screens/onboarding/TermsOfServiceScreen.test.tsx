@@ -43,6 +43,21 @@ const node = (tree: renderer.ReactTestRenderer, testID: string) =>
 const has = (tree: renderer.ReactTestRenderer, testID: string) =>
   tree.root.findAll(n => n.props.testID === testID).length > 0;
 const text = (tree: renderer.ReactTestRenderer) => JSON.stringify(tree.toJSON());
+/** Every piece of text on the screen, in order and exactly as drawn: a "\n" is a new line on the phone. */
+const drawn = (tree: renderer.ReactTestRenderer) => {
+  const out: string[] = [];
+  const walk = (n: unknown): void => {
+    if (typeof n === 'string') {
+      out.push(n);
+    } else if (Array.isArray(n)) {
+      n.forEach(walk);
+    } else if (n && typeof n === 'object') {
+      walk((n as {children?: unknown}).children);
+    }
+  };
+  walk(tree.toJSON());
+  return out.join('');
+};
 const press = async (tree: renderer.ReactTestRenderer, testID: string) => {
   await act(async () => {
     await node(tree, testID).props.onPress();
@@ -148,3 +163,39 @@ describe("TermsOfServiceScreen — another server's Terms", () => {
     expect(JSON.stringify(openURL.mock.calls)).not.toContain('coffeeshop.chat');
   });
 });
+
+// The Terms file is written with a line break about every 100 characters.
+// Inside a paragraph that is only a space, and the website shows it so. The
+// renderer's default draws each one as a real new line, so on a phone a
+// sentence wrapped at the edge of the screen and then broke again in the
+// middle (seen by the founder on an iPhone, 2026-12-30).
+describe('TermsOfServiceScreen — line breaks inside a paragraph', () => {
+  it('draws a paragraph that is wrapped in the file as one flowing paragraph', async () => {
+    mockFetchTos.mockResolvedValue(
+      '# Terms\n\nThese Terms govern your participation in the public beta of the service (the\n' +
+        '"Service"). By creating an account and using the Service you agree to these Terms, the\n' +
+        'Privacy Policy, and the Child Safety Policy.\n\nSecond paragraph.',
+    );
+    const tree = await mount();
+    expect(drawn(tree)).toContain('of the service (the "Service"). By creating');
+    expect(drawn(tree)).toContain('agree to these Terms, the Privacy Policy, and');
+    expect(drawn(tree)).not.toContain('(the\n');
+    expect(drawn(tree)).not.toContain('Terms, the\n');
+  });
+
+  it('still starts a new line where the file asks for one on purpose', async () => {
+    // Two spaces, or a backslash, at the end of a line are a deliberate line break in Markdown.
+    mockFetchTos.mockResolvedValue('Line one  \nLine two\\\nLine three');
+    const tree = await mount();
+    expect(drawn(tree)).toContain('Line one\nLine two\nLine three');
+  });
+
+  it('keeps list items on their own lines', async () => {
+    mockFetchTos.mockResolvedValue('Rules:\n\n- first rule, which is long enough to be wrapped\n  in the file\n- second rule');
+    const tree = await mount();
+    expect(drawn(tree)).toContain('first rule, which is long enough to be wrapped in the file');
+    // Two items, each with its own bullet.
+    expect(drawn(tree).match(/·/g)).toHaveLength(2);
+  });
+});
+
