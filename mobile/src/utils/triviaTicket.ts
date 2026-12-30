@@ -45,3 +45,26 @@ export function parseTriviaQuestion(
 
   return {difficulty, interest, question, options};
 }
+
+/**
+ * Where the question that can still be answered is, or -1. Not simply the last
+ * message: "help", "score" and the like get a reply without closing the
+ * question. An answer closes it at once. Same rule as the website's
+ * `activeTriviaIndex` (client/src/components/chat/TriviaTicket.tsx).
+ */
+export function activeTriviaIndex(
+  messages: readonly {senderId: string; content: string}[],
+  botId: string,
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const {senderId, content} = messages[i];
+    if (senderId === botId) {
+      if (parseTriviaQuestion(content)) return i;
+    } else if (
+      !/^(?:help|\?|score|stats|interests|set .+|start|yes|play(?: .+)?)$/i.test(content.trim())
+    ) {
+      return -1;
+    }
+  }
+  return -1;
+}

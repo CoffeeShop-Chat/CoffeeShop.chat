@@ -39,6 +39,11 @@ jest.mock('@services/serverStore', () => ({
   getActiveServer: () => mockServer,
 }));
 
+const mockInvalidate = jest.fn();
+jest.mock('@services/queryClient', () => ({
+  queryClient: {invalidateQueries: (...args: unknown[]) => mockInvalidate(...args)},
+}));
+
 import {WebSocketProvider, useWebSocket} from './WebSocketContext';
 
 // ── Controllable fake WebSocket ─────────────────────────────────────────────
@@ -131,6 +136,7 @@ beforeEach(() => {
   (globalThis as unknown as {WebSocket: typeof FakeWS}).WebSocket = FakeWS;
   mockUser = {id: 'u1', username: 'tester', interests: []};
   mockLogout.mockClear();
+  mockInvalidate.mockClear();
   mockAppStateRemove.mockClear();
   mockAppStateListener = null;
   mockAppStateCurrent = 'active';
@@ -564,3 +570,22 @@ describe('WebSocketContext carries "is typing" both ways', () => {
   });
 });
 
+describe('catching up after a lost connection', () => {
+  // A message that arrived while the connection was down never reached the open
+  // chat: only coming back to the app loaded it.
+  it('reloads the chats on a reconnect, not on the first connection', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await advance(2000);
+    expect(mockInvalidate).not.toHaveBeenCalled();
+
+    await driveCloseLast();
+    await advance(5000);
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await advance(2000);
+    const keys = mockInvalidate.mock.calls.map(([arg]) => arg.queryKey[0]);
+    expect(keys.sort()).toEqual(['conversations', 'messages', 'unread-count']);
+  });
+});

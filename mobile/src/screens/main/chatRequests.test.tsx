@@ -50,9 +50,13 @@ jest.mock('@react-navigation/native', () => ({
 }));
 
 // Stable functions, as in the real context (useCallback).
+const mockConnected = {now: true};
 const mockHandlers = new Set<(m: unknown) => void>();
 jest.mock('@contexts/WebSocketContext', () => {
   const value = {
+    get isConnected() {
+      return mockConnected.now;
+    },
     onMessage: (cb: (m: unknown) => void) => {
       mockHandlers.add(cb);
       return () => mockHandlers.delete(cb);
@@ -154,6 +158,7 @@ const openChat = async () => {
 beforeEach(() => {
   jest.useFakeTimers();
   mockFocus.list = true;
+  mockConnected.now = true;
   history = [incoming('old', true)];
   mockHandlers.clear();
   mockGet.mockReset().mockImplementation((url: string) => {
@@ -221,6 +226,15 @@ describe('requests a chat makes', () => {
         .map(([u], i) => (u === '/api/conversations' ? mockGet.mock.invocationCallOrder[i] : 0)),
     );
     expect(lastList).toBeGreaterThan(readAt);
+  });
+
+  it('loads a bot chat again after sending while the live connection is down', async () => {
+    mockConnected.now = false;
+    await openChat();
+    const before = gets('/api/messages/bot-1');
+    await act(async () => mockInput.onSend('help'));
+    await advance(1000);
+    expect(gets('/api/messages/bot-1')).toBe(before + 1);
   });
 
   it('opening a chat with nothing unread sends no read request', async () => {

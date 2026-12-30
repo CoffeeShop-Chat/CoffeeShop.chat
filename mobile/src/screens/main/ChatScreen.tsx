@@ -32,7 +32,7 @@ import {duelApi} from '@services/duelApi';
 import {ratingText} from '@utils/chatPerson';
 import {TriviaTicket} from '@components/TriviaTicket';
 import {isBot, isTriviaBot} from '@utils/botUtils';
-import {parseTriviaQuestion} from '@utils/triviaTicket';
+import {activeTriviaIndex, parseTriviaQuestion} from '@utils/triviaTicket';
 import {useAudioPlayer} from '../../hooks/useAudioPlayer';
 import {
   trackScreenView,
@@ -133,7 +133,7 @@ export function ChatScreen() {
   const [reportOpen, setReportOpen] = useState(false);
   const [personOpen, setPersonOpen] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
-  const {onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
+  const {isConnected, onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
@@ -305,6 +305,12 @@ export function ChatScreen() {
         flatListRef.current?.scrollToEnd({animated: true});
       }, 100);
 
+      // A bot answers over the live connection. While that is down, load the
+      // chat again to show the reply the server has saved.
+      if (isBot(username) && !isConnected) {
+        queryClient.invalidateQueries({queryKey: ['messages', userId]});
+      }
+
       // Note: REST endpoint handles WebSocket delivery to online receivers
       // and push notifications for offline receivers - no need to call wsSendMessage
     },
@@ -475,6 +481,7 @@ export function ChatScreen() {
     () => sortByCreatedAt(messagesData ?? []),
     [messagesData],
   );
+  const activeQuestion = isTriviaBot(username) ? activeTriviaIndex(messages, userId) : -1;
   const cues = messages.filter(m => {
     if (m.senderId !== userId || m.receiverId !== user?.id || !m.safetyPrompt) return false;
     if (!quietAfter) return true;
@@ -586,7 +593,7 @@ export function ChatScreen() {
     const isOwnMessage = item.senderId === user?.id;
 
     // TriviaBot questions render as a tappable "perforated ticket"; the
-    // active question is the last message (older ones lock once answered).
+    // active one is found by activeTriviaIndex (older ones lock once answered).
     // Gated on isTriviaBot(username) (this chat's other party) for tighter
     // matching than the web parser alone.
     const trivia =
@@ -595,12 +602,11 @@ export function ChatScreen() {
         : null;
 
     if (trivia) {
-      const isLast = index === messages.length - 1;
       return (
         <View style={styles.triviaContainer}>
           <TriviaTicket
             data={trivia}
-            disabled={!isLast || !!contact.data?.paused}
+            disabled={index !== activeQuestion || !!contact.data?.paused}
             onAnswer={n => handleSendMessage(String(n))}
           />
         </View>

@@ -284,6 +284,16 @@ Any message that does not match a named command is routed to `storage.searchFaqs
 
 ## Shared Bot Behaviour
 
+**Replies do not need a live connection.** The app sends over HTTP, also while its WebSocket is down. The bot answers and saves its reply either way; without a connection the app loads the chat again to show it. Until 2026-12-31 such a message was saved and then ignored, so a bug report sent at that moment was never filed.
+
+**Commands** are read by `server/botCommands.ts` (pure, `tests/unit/botCommands.test.ts`; both bots end to end in `tests/integration/botChats.test.ts`):
+
+- During a trivia game, `restart` starts a new game and `play …`, `start` or `yes` say that a game is running. They used to be marked as wrong answers. A message that is one of the offered answers is always an answer, and a number counts as a place only on its own ("2 Fast 2 Furious" is not option 2).
+- The website and the app keep a question open after commands that do not answer it (`activeTriviaIndex` in `client/src/components/chat/TriviaTicket.tsx` and `mobile/src/utils/triviaTicket.ts`). A new command of that kind goes into both.
+- SupportBot answers must never recommend signing out, clearing cookies or deleting the app as a fix: an account without an email is lost for good.
+
+**Changing a stock FAQ answer:** the seeder only adds missing questions. Put the old text in `FAQ_ANSWERS_SHIPPED_BEFORE` (`server/seedSupportFaqs.ts`) so existing databases get the new one; an answer an admin has rewritten is left alone.
+
 - Both bots set `latitude: null`, `longitude: null`, `country: null`, `city: null` — they have no location and are matched to every user regardless of geography.
 - Both bots receive all interests (`INTERESTS` from `@shared/schema`) so they appear in every user's chat list.
 - Bot users are identified via the `bot_users` table. The `storage.isBotUser()` / `storage.getBotUser()` functions gate bot-specific dispatch logic in the WebSocket handler.

@@ -20,6 +20,20 @@ export const DELETION_FAQ_ANSWERS_SHIPPED_BEFORE: string[] = [
   'Go to Profile → Settings. "Export my data" downloads everything we hold about your account as a JSON file. "Delete my account" permanently deletes your profile, posts, comments, chats, friends, duels and Beans after you confirm — it can\'t be undone, and copies in our rotating backups are gone within 30 days. If something of yours was reported, a copy of the reported material is kept for safety review, as the Privacy Policy describes. Want to keep a copy? Export first.',
 ];
 
+/**
+ * The same for other stock answers, by question. These two recommended signing
+ * out and clearing cookies until 2026-12-31, which loses an account that has no
+ * email for good.
+ */
+export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
+  'The app won\'t load. What should I do?': [
+    'Try these troubleshooting steps: 1) Refresh the page (Ctrl+R or Cmd+R). 2) Clear your browser cache and cookies. 3) Try a different browser (we support Chrome, Firefox, Safari, Edge). 4) Check your internet connection. 5) Disable browser extensions that might block scripts. If the problem persists, contact support with your browser and device info.',
+  ],
+  'I can\'t send messages. Help!': [
+    'If message sending isn\'t working: 1) Check that you\'re logged in and your session hasn\'t expired. 2) Refresh the page to reconnect. 3) Make sure your message isn\'t empty and is under the character limit. 4) Check if the recipient has blocked you. 5) Try logging out and back in. If the send button stays greyed out, refresh the page.',
+  ],
+};
+
 export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   // ACCOUNT CATEGORY
   {
@@ -149,14 +163,14 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   // TECHNICAL CATEGORY (2 FAQs)
   {
     question: 'The app won\'t load. What should I do?',
-    answer: 'Try these troubleshooting steps: 1) Refresh the page (Ctrl+R or Cmd+R). 2) Clear your browser cache and cookies. 3) Try a different browser (we support Chrome, Firefox, Safari, Edge). 4) Check your internet connection. 5) Disable browser extensions that might block scripts. If the problem persists, contact support with your browser and device info.',
+    answer: 'In the app: 1) Check your internet connection. 2) Close the app fully and open it again. 3) Install the latest update. In a browser: 1) Refresh the page. 2) Check your internet connection. 3) Turn off extensions that might block scripts. Do not sign out, delete the app or clear your cookies to fix this unless you have linked an email: an account without one cannot be recovered. If the problem persists, write to support@coffeeshop.chat with your device and your browser or app version.',
     category: 'technical',
     keywords: ['loading', 'broken', 'error', 'fix', 'not working', 'crash', 'troubleshooting'],
     isActive: true
   },
   {
     question: 'I can\'t send messages. Help!',
-    answer: 'If message sending isn\'t working: 1) Check that you\'re logged in and your session hasn\'t expired. 2) Refresh the page to reconnect. 3) Make sure your message isn\'t empty and is under the character limit. 4) Check if the recipient has blocked you. 5) Try logging out and back in. If the send button stays greyed out, refresh the page.',
+    answer: '1) Check your internet connection. 2) In a browser, refresh the page. In the app, close it fully and open it again. 3) Make sure your message isn\'t empty and is under the character limit. 4) New accounts can start a limited number of new chats a day and cannot send links yet. 5) The other person may not be accepting messages from you. Do not sign out to fix this unless you have linked an email: an account without one cannot be recovered.',
     category: 'technical',
     keywords: ['message', 'send', 'chat', 'not working', 'greyed out', 'disabled', 'button'],
     isActive: true
@@ -178,7 +192,8 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
  * "only if empty" seeder never did). Admins can only edit entries, not delete
  * them, so an entry switched off stays off; rewording a question here adds a
  * new entry rather than changing the old one. A changed ANSWER does not reach
- * an existing database by itself: it needs an upgrade rule like the two below.
+ * an existing database by itself: it needs an upgrade rule: see
+ * FAQ_ANSWERS_SHIPPED_BEFORE.
  */
 export async function seedSupportFaqs(): Promise<void> {
   try {
@@ -199,6 +214,13 @@ export async function seedSupportFaqs(): Promise<void> {
     const olderDeletion = entries.find(f => f.question === DELETION_FAQ_QUESTION);
     if (olderDeletion?.isActive && DELETION_FAQ_ANSWERS_SHIPPED_BEFORE.includes(olderDeletion.answer)) {
       await storage.updateFaqEntry(olderDeletion.id, {answer: deletion.answer});
+    }
+    for (const [question, earlier] of Object.entries(FAQ_ANSWERS_SHIPPED_BEFORE)) {
+      const current = FAQ_ENTRIES.find(f => f.question === question)!;
+      const stored = entries.find(f => f.question === question);
+      if (stored?.isActive && earlier.includes(stored.answer)) {
+        await storage.updateFaqEntry(stored.id, {answer: current.answer});
+      }
     }
     const missing = FAQ_ENTRIES.filter((f) => !existing.has(f.question));
     for (const faq of missing) {
