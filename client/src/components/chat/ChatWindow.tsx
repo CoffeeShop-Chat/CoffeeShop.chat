@@ -21,6 +21,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
+import { refreshChatLists } from '@/lib/chatLists';
+import { coalesce } from '@/lib/coalesce';
 import { markOwnMessagesRead } from '@/lib/readReceipts';
 import { useUser } from '@/contexts/UserContext';
 import { useWebSocket } from '@/contexts/WebSocketContext';
@@ -75,6 +77,9 @@ function DayDivider({ label }: { label: string }) {
     </div>
   );
 }
+
+// Long enough for TriviaBot's two messages (the result and the next question).
+const MARK_READ_DELAY_MS = 500;
 
 export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [messageInput, setMessageInput] = useState('');
@@ -186,6 +191,26 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     setNotice(event.message);
   }), [onSignal, userId]);
 
+  // Mark this person's messages as read: one request for a burst of them (the
+  // server marks the whole chat), then the list and the tab's dot follow.
+  const readMarker = useMemo(() => coalesce(() => {
+    apiRequest('POST', `/api/messages/${userId}/read`, undefined)
+      .then(() => refreshChatLists(queryClient))
+      .catch(error => console.error('Failed to mark messages as read:', error));
+  }, MARK_READ_DELAY_MS), [userId, queryClient]);
+  const readMarkerRef = useRef(readMarker);
+  useEffect(() => {
+    readMarkerRef.current = readMarker;
+    // Leaving within that moment must not lose it.
+    return () => readMarker.flush();
+  }, [readMarker]);
+
+  // Loading a chat marks it read on the server, so the tab's dot can go.
+  const openedUnread = conversationMessages.some(m => m.senderId === userId && !m.isRead);
+  useEffect(() => {
+    if (openedUnread) refreshChatLists(queryClient);
+  }, [openedUnread, userId, queryClient]);
+
   // Set up WebSocket message handler
   useEffect(() => {
     if (!onMessage || !user) return;
@@ -211,19 +236,11 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           return [...prev, newMessage];
         });
         
-        // Mark incoming messages as read and invalidate queries
+        // The person is viewing this chat, so an incoming message is read.
         // Using setTimeout to avoid state update during render
         if (newMessage.senderId === currentUserId) {
-          setTimeout(async () => {
-            // Mark this message as read since user is viewing the chat
-            try {
-              await apiRequest('PUT', `/api/messages/${newMessage.id}/read`, undefined);
-            } catch (error) {
-              console.error('Failed to mark message as read:', error);
-            }
-            
-            queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
-            queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+          readMarkerRef.current.schedule();
+          setTimeout(() => {
             // Invalidate rating eligibility - user may now be able to rate the conversation partner
             queryClient.invalidateQueries({ queryKey: ['/api/ratings/can-rate', userIdRef.current] });
           }, 0);
@@ -255,7 +272,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
       
       // Refresh the chat list so a brand-new (sent-only) conversation appears immediately,
       // without waiting for the recipient to reply or the 60s fallback refetch.
-      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      refreshChatLists(queryClient);
 
       // Invalidate rating eligibility when we send a message - may now meet criteria to rate
       // userIdRef contains the conversation partner ID which matches ClickableStarRating's queryKey

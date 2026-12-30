@@ -610,7 +610,11 @@ Since 2026-12-16 the web chat (`client/src/components/chat/ChatWindow.tsx`, rule
 
 ### Unread count
 
-Unread message counts are not pushed over WebSocket in real time. The client polls `GET /api/messages/unread/count` and marks conversations as read by calling `POST /api/messages/:userId/read` when a chat is opened.
+Unread message counts are not pushed over WebSocket. Both clients ask `GET /api/messages/unread/count` again after a message arrives (the website also every 60 s), and mark an open chat read with `POST /api/messages/:userId/read`, which covers every message from that person.
+
+**Keep this cheap.** These calls share the account's 400 requests per 15 minutes (`apiLimiter`) with almost everything else, so a busy chat that wastes them locks every tab. Until 2026-12-30 one TriviaBot answer cost about 20 requests in the app and 11 on the website, and about 20 answers were enough. Now it costs 2 (plus the message itself): one read for a burst of messages (500 ms), then one refresh of the lists (1 s), and a conversation list hidden under a chat reloads only when it is shown again. On a message, call `refreshChatLists(queryClient)` (`services/chatLists.ts` in the app, `lib/chatLists.ts` on the website); do not invalidate the two lists directly. Pinned by `mobile/src/screens/main/chatRequests.test.tsx` and `tests/unit/chatRequestsWeb.test.ts`.
+
+**Keep this cheap.** These calls share the account's 400 requests per 15 minutes (`apiLimiter`) with almost everything else, so a busy chat that wastes them locks every tab. Until 2026-12-30 one TriviaBot answer cost about 20 requests in the app and 11 on the website, and about 20 answers were enough. Now it costs 2 (plus the message itself): one read for a burst of messages (500 ms), then one refresh of the lists (1 s), and a conversation list hidden under a chat reloads only when it is shown again. On a message, call `refreshChatLists(queryClient)` (`services/chatLists.ts` in the app, `lib/chatLists.ts` on the website); do not invalidate the two lists directly. Pinned by `mobile/src/screens/main/chatRequests.test.tsx` and `tests/unit/chatRequestsWeb.test.ts`.
 
 ---
 

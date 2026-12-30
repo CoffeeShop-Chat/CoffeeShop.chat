@@ -2,7 +2,7 @@ import React, {useState, useEffect, useCallback} from 'react';
 import {View, StyleSheet, FlatList, RefreshControl, Alert} from 'react-native';
 import {Appbar, FAB, ActivityIndicator, Text} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
-import {useNavigation, useFocusEffect} from '@react-navigation/native';
+import {useNavigation, useFocusEffect, useIsFocused} from '@react-navigation/native';
 import type {PostWithAuthor} from '@shared/schema';
 import apiClient from '@services/apiClient';
 import {useUser} from '@contexts/UserContext';
@@ -45,6 +45,7 @@ interface LikeVars {
 export function FeedScreen() {
   const theme = useAppTheme();
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
   const queryClient = useQueryClient();
   const {user} = useUser();
 
@@ -86,7 +87,8 @@ export function FeedScreen() {
       return Array.isArray(response) ? response : [];
     },
     staleTime: 30000, // 30 seconds
-    refetchInterval: 20000, // Poll for other users' new posts (mirrors web's FeedTab)
+    // Poll for other users' new posts (mirrors web's FeedTab), only while shown.
+    refetchInterval: isFocused ? 20000 : false,
   });
 
   // FeedScreen stays mounted across tab switches, so without this, posts

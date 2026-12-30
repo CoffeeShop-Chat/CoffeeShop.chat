@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+/**
+ * How many requests a chat makes. On 2026-12-30 a game of trivia used up an
+ * account's 400 requests per 15 minutes and every tab but Duels answered 429.
+ * The website made 11 requests per TriviaBot answer (the app about 20).
+ */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ChatTab } from "@/components/chat/ChatTab";
+import { refreshChatLists } from "@/lib/chatLists";
+
+const { api, handlers, socket, me } = vi.hoisted(() => {
+  const handlers = { message: new Set<(m: any) => void>(), sent: new Set<(m: any) => void>() };
+  const on = (set: Set<(m: any) => void>) => (cb: (m: any) => void) => {
+    set.add(cb);
+    return () => set.delete(cb);
+  };
+  return {
+    handlers,
+    api: vi.fn(),
+    me: { id: "me", username: "self" },
+    socket: {
+      isConnected: true, sendMessage: vi.fn(), onSignal: () => () => {},
+      onMessage: on(handlers.message), onMessageSent: on(handlers.sent),
+    },
+  };
+});
+vi.mock("@/lib/queryClient", () => ({ apiRequest: api, ApiError: class extends Error {} }));
+vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: me, authReady: true }) }));
+vi.mock("@/contexts/WebSocketContext", () => ({ useWebSocket: () => socket }));
+vi.mock("@/lib/analytics", () => ({ trackChatSessionStart: vi.fn(), trackChatMessage: vi.fn() }));
+vi.mock("@/components/clickable-star-rating", () => ({ ClickableStarRating: () => null }));
+vi.mock("@/components/friends/AddFriend", () => ({ AddFriend: () => null }));
+vi.mock("@/components/chat/voiceNote/VoiceNoteComposerButton", () => ({ VoiceNoteComposerButton: () => null }));
+
+let root: Root;
+let client: QueryClient;
+let history: any[];
+
+const incoming = (id: string, isRead = false) => ({
+  id, senderId: "bot", receiverId: "me", content: id, messageType: "text", isRead,
+  createdAt: new Date().toISOString(),
+});
+const advance = async (ms: number) => {
+  for (let t = 0; t < ms; t += 50) await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+};
+const count = (method: string, url: string) => api.mock.calls.filter(([m, u]) => m === method && u === url).length;
+const arrive = async (message: any) => {
+  await act(async () => {
+    handlers.message.forEach(h => h(message));
+    refreshChatLists(client); // MainApp does this for every message
+  });
+};
+const openChat = async () => {
+  localStorage.setItem("selectedChatUser", "bot");
+  await act(async () => {
+    root.render(React.createElement(QueryClientProvider, { client }, React.createElement(ChatTab)));
+  });
+  await advance(2000);
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => stored.get(k) ?? null,
+    setItem: (k: string, v: string) => stored.set(k, v),
+    removeItem: (k: string) => stored.delete(k),
+  });
+  history = [incoming("old", true)];
+  api.mockReset().mockImplementation(async (_method: string, url: string) => Response.json(
+    url === "/api/conversations" || url.endsWith("/interests") ? [] :
+    url === "/api/messages/bot" ? history :
+    url === "/api/users/bot" ? { id: "bot", username: "TriviaBot", lastActive: new Date().toISOString() } : {}));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client.clear();
+  document.body.innerHTML = "";
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("marks a burst of messages read once and leaves the hidden list alone", async () => {
+  await openChat();
+  api.mockClear();
+  await act(async () => handlers.sent.forEach(h => h({ ...incoming("mine"), senderId: "me", receiverId: "bot" })));
+  await arrive(incoming("result"));
+  await advance(100);
+  await arrive(incoming("next question"));
+  await advance(3000);
+  expect(count("POST", "/api/messages/bot/read")).toBe(1);
+  expect(count("GET", "/api/conversations")).toBe(0);
+  expect(api.mock.calls.filter(([, url]) => !url.startsWith("/api/messages/bot"))).toEqual([]);
+});
+
+it("marks the message read when the chat is left at once", async () => {
+  await openChat();
+  await arrive(incoming("just in time"));
+  expect(count("POST", "/api/messages/bot/read")).toBe(0);
+  await act(async () => root.render(null));
+  expect(count("POST", "/api/messages/bot/read")).toBe(1);
+});
+
+it("refreshes the unread count after opening a chat with unread messages", async () => {
+  history = [incoming("waiting")];
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  await openChat();
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/messages/unread/count"] });
+});

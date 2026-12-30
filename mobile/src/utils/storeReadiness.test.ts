@@ -76,8 +76,8 @@ describe('iOS privacy details', () => {
 describe('first screens', () => {
   // Apple may remove apps used primarily for "random or anonymous chat"
   // (guideline 1.2), so the first words a reviewer reads do not promise that.
-  it.each(['LandingScreen', 'OnboardingScreen'])('%s does not advertise anonymous chat with strangers', screen => {
-    const shown = read(`src/screens/auth/${screen}.tsx`).replace(/\{?\/\*[\s\S]*?\*\/\}?|\/\/.*$/gm, '');
-    expect(shown).not.toMatch(/with strangers|anonymous account/i);
+  it.each(['auth/LandingScreen', 'auth/OnboardingScreen', 'onboarding/LocationScreen'])('%s does not advertise anonymous chat with strangers', screen => {
+    const shown = read(`src/screens/${screen}.tsx`).replace(/\{?\/\*[\s\S]*?\*\/\}?|\/\/.*$/gm, '');
+    expect(shown).not.toMatch(/strangers|anonymous account/i);
   });
 });

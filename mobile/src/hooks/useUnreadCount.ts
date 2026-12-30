@@ -3,8 +3,8 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import apiClient from '@services/apiClient';
 import {useUser} from '@contexts/UserContext';
 import {useWebSocket} from '@contexts/WebSocketContext';
+import {refreshChatLists, UNREAD_COUNT_KEY} from '@services/chatLists';
 
-export const UNREAD_COUNT_KEY = ['unread-count'];
 
 /**
  * How many messages this person has not read, for the Chats tab's dot.
@@ -29,7 +29,7 @@ export function useUnreadCount(): number {
   useEffect(
     () =>
       onMessage(() => {
-        queryClient.invalidateQueries({queryKey: UNREAD_COUNT_KEY});
+        refreshChatLists(queryClient);
       }),
     [onMessage, queryClient],
   );
