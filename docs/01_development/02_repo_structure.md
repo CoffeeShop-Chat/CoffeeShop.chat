@@ -139,6 +139,7 @@ server/
 ├── loadEnv.ts            # Loads .env before any module is imported
 ├── initializeTriviabot.ts# Seeds and warms the TriviaBot bot user on startup
 ├── initializeSupportbot.ts# Seeds and warms the SupportBot bot user on startup
+├── botCommands.ts        # What a message to TriviaBot or SupportBot asks for (pure)
 ├── initializeDuelBot.ts  # Seeds the rating-neutral DuelBot used as async fallback opponent
 ├── duelConfig.ts         # Tunable duel constants (question count, timer, scoring weights, etc.)
 ├── duelScoring.ts        # Speed-weighted point calculation for duel answers

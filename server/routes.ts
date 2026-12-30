@@ -32,6 +32,7 @@ import { eq, sql } from "drizzle-orm";
 import { userCredentials, users, ruleUsesCode } from "@shared/schema";
 import { hashWebSocketIp, hashIpAddress as hashIpShared } from "./ipPseudonymization";
 import { TriviaGameEngine } from "./triviaGameEngine";
+import { midGameCommand, parseSupportCommand } from './botCommands';
 import { isLateAnswerToExpiredRound, expiredRoundReply } from "./triviaBotSession";
 import { setAppActive, wantsPush } from "./pushPresence";
 import { runtimeOrigins } from "./app";
@@ -1008,13 +1009,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Helper function to send bot messages
-  async function sendBotMessage(ws: WebSocket, userId: string, botUser: User, content: string) {
+  // `ws` may be missing or closed: the app sends messages over HTTP, also while
+  // its live connection is down. The reply is saved either way and shows when
+  // the chat is loaded again.
+  async function sendBotMessage(ws: WebSocket | undefined, userId: string, botUser: User, content: string) {
     const message = await storage.createMessage({
       senderId: botUser.id,
       receiverId: userId,
       content
     });
 
+    if (ws?.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
       type: 'newMessage',
       message: {
@@ -1025,7 +1030,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   // Handle TriviaBot messages
-  async function handleTriviaBotMessage(userId: string, userMessage: string, ws: WebSocket, authenticatedUser: User) {
+  async function handleTriviaBotMessage(userId: string, userMessage: string, ws: WebSocket | undefined, authenticatedUser: User) {
     const triviaBot = await storage.getBotUser('triviabot');
     if (!triviaBot) {
       console.error('TriviaBot not found');
@@ -1295,6 +1300,42 @@ Moving to ${newDifficulty} difficulty.`);
       return;
     }
 
+    // Commands typed while a question is open. They come before the answer
+    // below, which used to mark "restart" and "play science" as wrong answers.
+    // A game without an open question (loading the first one failed) starts
+    // again on either.
+    const openQuestion = !!session?.currentQuestionId;
+    const midGame = session
+      ? midGameCommand(userMessage, openQuestion ? session.currentAnswerOrder ?? [] : [])
+      : null;
+    if (midGame === 'play' && openQuestion) {
+      await sendBotMessage(ws, userId, triviaBot, 'You are already in a game. Answer the question above, or type "restart" for a new game or "set <interest>" to change the topic.');
+      return;
+    }
+    if (midGame && session) {
+      const oldScore = session.score || 0;
+      await storage.endGameSession(session.id);
+      await sendBotMessage(ws, userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);
+
+      // Start new game immediately
+      try {
+        const newSession = await storage.createGameSession(userId);
+        const question = await TriviaGameEngine.getNextQuestion(userId, newSession);
+        const formatted = TriviaGameEngine.formatQuestion(question);
+        const questionMessage = TriviaGameEngine.formatQuestionMessage(formatted);
+
+        await storage.updateGameSession(newSession.id, {
+          currentAnswerOrder: formatted.answers
+        });
+
+        await sendBotMessage(ws, userId, triviaBot, questionMessage);
+      } catch (error: any) {
+        console.error('Error restarting game:', error);
+        await sendBotMessage(ws, userId, triviaBot, `Sorry, there was an error starting a new game: ${error.message}`);
+      }
+      return;
+    }
+
     // Handle answer during active game
     if (session && session.currentQuestionId) {
       try {
@@ -1341,31 +1382,6 @@ Moving to ${newDifficulty} difficulty.`);
       return;
     }
 
-    // Handle restart game when already playing
-    if ((messageContent === 'restart' || messageContent === 'new game') && session) {
-      const oldScore = session.score || 0;
-      await storage.endGameSession(session.id);
-      await sendBotMessage(ws, userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);
-
-      // Start new game immediately
-      try {
-        const newSession = await storage.createGameSession(userId);
-        const question = await TriviaGameEngine.getNextQuestion(userId, newSession);
-        const formatted = TriviaGameEngine.formatQuestion(question);
-        const questionMessage = TriviaGameEngine.formatQuestionMessage(formatted);
-
-        await storage.updateGameSession(newSession.id, {
-          currentAnswerOrder: formatted.answers
-        });
-
-        await sendBotMessage(ws, userId, triviaBot, questionMessage);
-      } catch (error: any) {
-        console.error('Error restarting game:', error);
-        await sendBotMessage(ws, userId, triviaBot, `Sorry, there was an error starting a new game: ${error.message}`);
-      }
-      return;
-    }
-
     // Default response if no active session and not saying yes/no
     if (!session) {
       // A bare answer digit with no active game is almost certainly a late
@@ -1386,17 +1402,17 @@ Moving to ${newDifficulty} difficulty.`);
   }
 
   // Handle SupportBot messages
-  async function handleSupportBotMessage(userId: string, userMessage: string, ws: WebSocket, authenticatedUser: User) {
+  async function handleSupportBotMessage(userId: string, userMessage: string, ws: WebSocket | undefined, authenticatedUser: User) {
     const supportBot = await storage.getBotUser('supportbot');
     if (!supportBot) {
       console.error('SupportBot not found');
       return;
     }
 
-    const messageContent = userMessage.toLowerCase().trim();
+    const command = parseSupportCommand(userMessage);
 
     // Command 1: Help
-    if (messageContent === 'help' || messageContent === '?') {
+    if (command.kind === 'help') {
       const helpMessage = `🤝 SupportBot - I'm here to help!
 
 📖 Available Commands:
@@ -1417,7 +1433,7 @@ Ask me anything about the app!`;
     }
 
     // Command 2: FAQ List
-    if (messageContent === 'faq' || messageContent === 'faqs') {
+    if (command.kind === 'faq') {
       const faqMessage = `📚 FAQ Categories:
 
 🔐 Account
@@ -1443,14 +1459,37 @@ Ask me anything about the app!`;
       return;
     }
 
+    // A topic from that list: its questions, each of which finds its answer
+    if (command.kind === 'topic') {
+      const entries = await storage.getFaqsByCategory(command.category);
+      if (entries.length > 0) {
+        await sendBotMessage(ws, userId, supportBot, `📚 ${command.category[0].toUpperCase()}${command.category.slice(1)}
+
+${entries.map(entry => `• ${entry.question}`).join('\n')}
+
+💬 Type any of these questions to see the answer.`);
+        return;
+      }
+    }
+
+    if (command.kind === 'thanks') {
+      await sendBotMessage(ws, userId, supportBot, `You're welcome! Ask me anything about the app, or type "help" to see what I can do.`);
+      return;
+    }
+
+    if (command.kind === 'howToReport') {
+      await sendBotMessage(ws, userId, supportBot, `🐞 To report a bug, send it here in one message, for example:
+
+report bug: The send button is greyed out`);
+      return;
+    }
+
     // Command 3: Report Bug
-    if (messageContent.startsWith('report bug:') || messageContent.startsWith('bug:')) {
-      const description = userMessage
-        .replace(/^(report\s+)?bug:\s*/i, '')
-        .trim();
+    if (command.kind === 'bug') {
+      const { description } = command;
 
       if (description.length < 10) {
-        await sendBotMessage(ws, userId, supportBot, '⚠️ Please provide more details about the bug (at least 10 characters).');
+        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the bug in the same message (at least 10 characters). For example: "report bug: The send button is greyed out"');
         return;
       }
 
@@ -1473,13 +1512,11 @@ Our team will investigate this issue. Thank you for helping us improve!`);
     }
 
     // Command 4: Feature Request
-    if (messageContent.startsWith('request feature:') || messageContent.startsWith('feature:')) {
-      const description = userMessage
-        .replace(/^(request\s+)?feature:\s*/i, '')
-        .trim();
+    if (command.kind === 'feature') {
+      const { description } = command;
 
       if (description.length < 10) {
-        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the feature in more detail (at least 10 characters).');
+        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the feature in the same message (at least 10 characters). For example: "request feature: Pin favourite chats to the top"');
         return;
       }
 
@@ -3821,9 +3858,9 @@ I'm always learning! Your feedback helps me improve.`;
 
         // Route to appropriate bot handler based on bot type
         const botType = await storage.getBotType(receiverId);
-        if (botType === 'triviabot' && senderWs) {
+        if (botType === 'triviabot') {
           await handleTriviaBotMessage(user.id, content, senderWs, user);
-        } else if (botType === 'supportbot' && senderWs) {
+        } else if (botType === 'supportbot') {
           await handleSupportBotMessage(user.id, content, senderWs, user);
         }
 

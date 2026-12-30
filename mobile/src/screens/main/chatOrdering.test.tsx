@@ -61,6 +61,7 @@ const mockWs = {
 };
 jest.mock('@contexts/WebSocketContext', () => ({
   useWebSocket: () => ({
+    isConnected: true,
     onMessage: (cb: (m: unknown) => void) => {
       mockWs.handlers.add(cb);
       return () => mockWs.handlers.delete(cb);

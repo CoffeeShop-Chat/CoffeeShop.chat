@@ -105,8 +105,8 @@ See: [Backend](../01_development/03_backend.md)
 
 SupportBot is a second in-chat bot initialized by `server/initializeSupportbot.ts`. It provides user support without leaving the app:
 
-- **FAQ matching** — keyword search across `supportFaqEntries`, organized by categories: `account`, `features`, `privacy`, `technical`, `general`.
-- **Bug reports** — users can file a bug report in chat; the entry lands in `supportBugReports` with statuses `pending` / `in_progress` / `resolved` / `dismissed`.
+- **FAQ matching** — keyword search across `supportFaqEntries`, organized by categories: `account`, `features`, `safety`, `privacy`, `technical`, `general`. Typing a category lists its questions.
+- **Bug reports** — users can file a bug report in chat; with or without a colon (`report bug: …`, `Report a bug …`); the entry lands in `supportBugReports` with statuses `pending` / `in_progress` / `resolved` / `dismissed`.
 - **Feature requests** — tracked in `supportFeatureRequests` with vote counts and admin review states.
 
 FAQ entries are seeded with `server/seedSupportFaqs.ts`.

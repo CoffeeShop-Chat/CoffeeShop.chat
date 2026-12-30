@@ -222,12 +222,14 @@ export class TriviaGameEngine {
    */
   static parseAnswer(userMessage: string, formattedAnswers: string[]): string {
     const trimmed = userMessage.trim();
-    const answerNum = parseInt(trimmed);
 
-    // If user typed a number 1-4, map it to the answer
-    if (!isNaN(answerNum) && answerNum >= 1 && answerNum <= 4) {
-      return formattedAnswers[answerNum - 1];
-    }
+    // A number on its own ("2", "2.", "2)") names the option in that place.
+    // Only on its own: "2 Fast 2 Furious" used to count as option 2.
+    const place = /^([1-4])[.)]?$/.exec(trimmed);
+    if (place) return formattedAnswers[Number(place[1]) - 1] ?? trimmed;
+
+    const typed = formattedAnswers.find(answer => answer.toLowerCase().trim() === trimmed.toLowerCase());
+    if (typed) return typed;
 
     // Otherwise, return the text as-is
     return trimmed;

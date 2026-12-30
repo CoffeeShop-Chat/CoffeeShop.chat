@@ -9,6 +9,8 @@ import React, {
 } from 'react';
 import {AppState} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
+import {queryClient} from '@services/queryClient';
+import {refreshChatLists} from '@services/chatLists';
 import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
 import {
@@ -45,6 +47,8 @@ const WebSocketContext = createContext<WebSocketContextType | undefined>(
   undefined,
 );
 
+const CATCH_UP_INTERVAL_MS = 15_000;
+
 export function WebSocketProvider({children}: {children: ReactNode}) {
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -74,6 +78,10 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   // counter — the socket retries forever so it recovers whenever the network
   // returns.
   const reconnectAttempts = useRef(0);
+  // Whether this session has had a live connection before (so the next one is a
+  // reconnect).
+  const hasBeenConnectedRef = useRef(false);
+  const caughtUpAtRef = useRef(0);
   const missedHeartbeats = useRef(0);
   const maxMissedHeartbeats = 3;
   // Set when the server tells us the session token itself is dead
@@ -282,6 +290,20 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               // an established connection that later drops and reconnects starts
               // its next backoff fresh from ~1s.
               reconnectAttempts.current = 0;
+              // Messages sent while the connection was down were never handed
+              // to the open chat. The first connection has nothing to catch up on.
+              // At most once in 15 s, or a connection that keeps dropping would
+              // use up the account's requests.
+              const now = Date.now();
+              if (
+                hasBeenConnectedRef.current &&
+                now - caughtUpAtRef.current >= CATCH_UP_INTERVAL_MS
+              ) {
+                caughtUpAtRef.current = now;
+                queryClient.invalidateQueries({queryKey: ['messages']});
+                refreshChatLists(queryClient);
+              }
+              hasBeenConnectedRef.current = true;
               // A fresh connection: the server takes it as on screen.
               admittedSocketRef.current = ws;
               reportedOnScreenRef.current = true;
