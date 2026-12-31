@@ -54,7 +54,7 @@ run_cell Philosophy  "ancient Greek philosophy" "ethics" "famous philosophers" "
 run_cell Photography "camera basics" "famous photographers" "photography techniques" "lighting" "photo composition" "film vs digital" "portrait photography" "landscape photography" "camera equipment" "photography history"
 run_cell Politics    "world governments" "famous world leaders" "elections" "political systems" "international organizations" "constitutions" "diplomacy" "political terms" "branches of government" "historical politics"
 run_cell Science     "astronomy" "chemistry basics" "biology" "physics basics" "the human body" "earth science" "chemical elements" "animals" "plants" "famous scientific discoveries"
-run_cell Sports      "soccer" "basketball" "the Olympics" "tennis" "baseball" "American football" "cricket" "swimming" "track and field" "winter sports"
+run_cell Sports      "football (association football)" "cricket" "the Olympic Games" "football World Cups" "athletics" "tennis" "badminton and table tennis" "rugby and field hockey" "motorsport and cycling" "boxing and martial arts" "volleyball and swimming" "basketball around the world"
 run_cell Technology  "computers" "the internet" "smartphones" "programming basics" "famous tech companies" "gadgets" "social media" "artificial intelligence basics" "computer history" "digital media"
 run_cell Travel      "world capitals" "famous landmarks" "countries and continents" "natural wonders" "major world cities" "national flags" "tourist attractions" "geography basics" "transport and travel" "world cultures"
 

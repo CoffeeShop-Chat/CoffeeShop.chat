@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makeClaudeProvider, makeCodexProvider, DIFFICULTY_AUDIENCE, type CliRunner } from "../../server/ai/cliProviders";
+import { makeClaudeProvider, makeCodexProvider, DIFFICULTY_AUDIENCE, WORLD_AUDIENCE, type CliRunner } from "../../server/ai/cliProviders";
 
 function fakeRunner(outputs: string[]): CliRunner {
   let i = 0;
@@ -61,5 +61,17 @@ describe("CLI providers", () => {
     expect(v.approve).toBe(false);
     expect(v.confidence).toBe(0);
     expect(Array.isArray(v.issues)).toBe(true);
+  });
+});
+
+describe("prompts say the players are all over the world (2026-12-31)", () => {
+  it("tells the author and the checker", async () => {
+    const prompts: string[] = [];
+    await makeClaudeProvider(recordingRunner(candidates, prompts)).generate({ interest: "Sports", difficulty: "easy", count: 5 });
+    await makeClaudeProvider(recordingRunner(verdict, prompts)).verify({ interest: "Sports", difficulty: "easy", question: "q", correctAnswer: "a", wrongAnswers: ["b", "c", "d"] });
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) expect(prompt).toContain(WORLD_AUDIENCE);
+    expect(prompts[0]).toContain('"football", never "soccer"');
+    expect(prompts[1]).toMatch(/Do not approve a question that is fair only for people from one country/);
   });
 });

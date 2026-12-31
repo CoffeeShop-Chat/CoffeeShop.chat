@@ -59,11 +59,23 @@ export const DIFFICULTY_AUDIENCE: Record<string, string> = {
 };
 const audience = (difficulty: string) => DIFFICULTY_AUDIENCE[difficulty] ?? "";
 
+/**
+ * The players are everywhere. Without this the models wrote for people in the
+ * United States: on 2026-12-31 about a quarter of Sports was baseball, American
+ * football, basketball and ice hockey against 4% cricket, and 29% of Politics
+ * was about the United States.
+ */
+export const WORLD_AUDIENCE =
+  "The players live all over the world, for example in Dhaka, Lagos, London, São Paulo, Manila and Chicago. Judge the difficulty for all of them, not for people in one country. Ask about things known beyond one country, take examples from different continents, and avoid knowledge that needs having grown up in one country (its domestic politics, laws, schools, shops, local leagues or local geography) unless the subject is famous around the world.";
+const NAMING = 'Call association football "football", never "soccer", and call the American sport "American football".';
+
 function genPrompt(spec: GenSpec): string {
   return [
     `You are a trivia question author for a quiz game.`,
     `Write ${spec.count} multiple-choice trivia questions about ${spec.interest} at ${spec.difficulty} difficulty${spec.theme ? `, themed around ${spec.theme}` : ""}.`,
     audience(spec.difficulty),
+    WORLD_AUDIENCE,
+    NAMING,
     `Respond with a JSON array of ${spec.count} objects. Each object must have exactly these fields:`,
     `"interest" set to the exact string "${spec.interest}";`,
     `"difficulty" set to the exact string "${spec.difficulty}";`,
@@ -83,7 +95,8 @@ function verifyPrompt(c: RawCandidate): string {
     `Other options offered: ${c.wrongAnswers.join(", ")}.`,
     `Assess whether the proposed correct answer is factually correct and the only correct option, the other options are clearly incorrect and are not silly or joke options, and the item fits the ${c.interest} category at ${c.difficulty} difficulty.`,
     audience(c.difficulty),
-    `Respond with a JSON array containing one object with these fields: "approve" (boolean), "confidence" (a number from 0 to 1), and "issues" (an array of strings describing any problems you found).`,
+    WORLD_AUDIENCE,
+    `Do not approve a question that is fair only for people from one country. Respond with a JSON array containing one object with these fields: "approve" (boolean), "confidence" (a number from 0 to 1), and "issues" (an array of strings describing any problems you found).`,
   ].join(" ");
 }
 
