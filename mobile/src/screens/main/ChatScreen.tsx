@@ -15,6 +15,7 @@ import type {Message} from '../../types/schema';
 import apiClient from '@services/apiClient';
 import {refreshChatLists} from '@services/chatLists';
 import {coalesce} from '@utils/coalesce';
+import {followEnd} from '@utils/followEnd';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {useWebSocket} from '@contexts/WebSocketContext'; // For receiving messages
 import {useUser} from '@contexts/UserContext';
@@ -54,6 +55,10 @@ import {
 
 // Long enough for TriviaBot's two messages (the result and the next question).
 const MARK_READ_DELAY_MS = 500;
+
+// After the last "go to the newest message" of a burst, go once more: longer
+// than a scroll animation, short enough to pass for part of the same movement.
+const END_SETTLE_MS = 350;
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -104,17 +109,32 @@ function mergeMessage(
 // Stable on exact-timestamp ties and on missing/invalid dates: both fall back to
 // the original insertion order via a decorated index, so ordering never depends on
 // a NaN comparison.
+//
+// A message that is still being sent has only the phone's clock, which need not
+// agree with the server's. Ordered by it, the row sat below a bot's reply
+// whenever the phone ran ahead, then moved up when the server's copy took its
+// place: the last rows changed places on every answer. So it is ordered by where
+// it was added instead: just after the newest message already in the list.
 function sortByCreatedAt(list: MessagesResponse): MessagesResponse {
   const timeOf = (m: Message): number | null => {
     if (m.createdAt == null) return null;
     const t = new Date(m.createdAt).getTime();
     return Number.isNaN(t) ? null : t;
   };
+  let newest = Number.NEGATIVE_INFINITY;
   return list
-    .map((message, index) => ({message, index}))
+    .map((message, index) => {
+      const sending =
+        typeof message.id === 'string' && message.id.startsWith('temp-');
+      const time = sending ? newest : timeOf(message);
+      if (!sending && time !== null && time > newest) {
+        newest = time;
+      }
+      return {message, index, time};
+    })
     .sort((a, b) => {
-      const ta = timeOf(a.message);
-      const tb = timeOf(b.message);
+      const ta = a.time;
+      const tb = b.time;
       if (ta === null || tb === null || ta === tb) {
         return a.index - b.index;
       }
@@ -188,6 +208,28 @@ export function ChatScreen() {
     );
   };
   const flatListRef = useRef<FlatList>(null);
+
+  // Going to the newest message. The list's own scrollToEnd works from where it
+  // believes its end is: exact only while the last row's measured place is still
+  // valid, otherwise the average row height times the row count, which in a long
+  // chat can be many screens short. The scroll view underneath knows its real end.
+  const toNewest = useMemo(
+    () =>
+      followEnd(animated => {
+        const list = flatListRef.current;
+        const view = list?.getScrollResponder?.() as
+          | {scrollToEnd?: (options: {animated: boolean}) => void}
+          | null
+          | undefined;
+        if (view?.scrollToEnd) {
+          view.scrollToEnd({animated});
+        } else {
+          list?.scrollToEnd({animated});
+        }
+      }, END_SETTLE_MS),
+    [],
+  );
+  useEffect(() => () => toNewest.stop(), [toNewest]);
 
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
   const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
@@ -289,7 +331,7 @@ export function ChatScreen() {
 
       // Scroll to bottom
       setTimeout(() => {
-        flatListRef.current?.scrollToEnd({animated: true});
+        toNewest.go(true);
       }, 100);
 
       return {tempId};
@@ -302,7 +344,7 @@ export function ChatScreen() {
 
       // Scroll to bottom
       setTimeout(() => {
-        flatListRef.current?.scrollToEnd({animated: true});
+        toNewest.go(true);
       }, 100);
 
       // A bot answers over the live connection. While that is down, load the
@@ -354,7 +396,7 @@ export function ChatScreen() {
 
       // Scroll to bottom
       setTimeout(() => {
-        flatListRef.current?.scrollToEnd({animated: true});
+        toNewest.go(true);
       }, 100);
     },
     onError: (error: any) => {
@@ -411,7 +453,7 @@ export function ChatScreen() {
 
         // Scroll to bottom
         setTimeout(() => {
-          flatListRef.current?.scrollToEnd({animated: true});
+          toNewest.go(true);
         }, 100);
 
         // It is marked read by the effect below, once it is in the list.
@@ -422,7 +464,7 @@ export function ChatScreen() {
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, onMessage, typingWatch]);
+  }, [userId, user?.id, queryClient, onMessage, typingWatch, toNewest]);
 
   // WebSocket: the person in this chat has just read my messages. Without this
   // the ticks changed only after leaving the chat and coming back.
@@ -530,6 +572,8 @@ export function ChatScreen() {
   const showOriginal = (messageId: string) => {
     const index = messages.findIndex(m => m.id === messageId);
     if (index < 0) return;
+    // A pass to the newest message that is still due must not undo this.
+    toNewest.cancel();
     try {
       flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
     } catch {
@@ -789,12 +833,8 @@ export function ChatScreen() {
               renderItem={renderMessage}
               contentContainerStyle={styles.messagesList}
               ListEmptyComponent={renderEmptyState}
-              onContentSizeChange={() =>
-                flatListRef.current?.scrollToEnd({animated: false})
-              }
-              onLayout={() =>
-                flatListRef.current?.scrollToEnd({animated: false})
-              }
+              onContentSizeChange={() => toNewest.go(false)}
+              onLayout={() => toNewest.go(false)}
               onScrollToIndexFailed={info => {
                 // The row has not been measured yet: go near it, then to it.
                 flatListRef.current?.scrollToOffset({

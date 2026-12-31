@@ -314,6 +314,88 @@ describe('ChatScreen message ordering', () => {
     expect(order.map(b => b.senderId)).toEqual(['user-1', 'bot-1']);
   });
 
+  // Found 2026-12-31 in a two-hour TriviaBot game on a phone whose clock ran a
+  // little ahead of the server's. The row being sent carried the phone's time,
+  // so it sat BELOW the bot's reply until the server's copy took its place: the
+  // last rows changed places on every answer, and the list lost track of its end.
+  it('keeps a message that is still being sent above a reply the server stamped earlier', async () => {
+    const t0 = Date.now();
+    mockGet.mockResolvedValue([
+      {
+        id: 'old-1',
+        senderId: 'bot-1',
+        receiverId: 'user-1',
+        content: 'earlier',
+        createdAt: new Date(t0 - 60000).toISOString(),
+      },
+    ]);
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) => {
+      if (String(url).endsWith('/read')) return Promise.resolve({});
+      if (url === '/api/messages') return send.promise;
+      return Promise.resolve({});
+    });
+
+    const tree = await renderScreen();
+    await act(async () => {
+      mockInput.onSend('my answer');
+    });
+
+    // The server's clock is behind the phone's: its reply carries an earlier
+    // time than the row the phone has just added.
+    await emitWs({
+      id: 'bot-msg-1',
+      senderId: 'bot-1',
+      receiverId: 'user-1',
+      content: 'bot reply',
+      createdAt: new Date(t0 - 300).toISOString(),
+    });
+
+    // Still being sent, and already where it will stay.
+    expect(bubbles(tree).map(b => b.content)).toEqual([
+      'earlier',
+      'my answer',
+      'bot reply',
+    ]);
+    expect(bubbles(tree)[1].id.startsWith('temp-')).toBe(true);
+
+    send.resolve({
+      id: 'srv-1',
+      senderId: 'user-1',
+      receiverId: 'bot-1',
+      content: 'my answer',
+      createdAt: new Date(t0 - 400).toISOString(),
+    });
+    await flushUntil(() => bubbles(tree).some(b => b.id === 'srv-1'));
+
+    expect(bubbles(tree).map(b => b.id)).toEqual(['old-1', 'srv-1', 'bot-msg-1']);
+  });
+
+  it('puts a message sent into an empty chat first, whatever the two clocks say', async () => {
+    const t0 = Date.now();
+    mockGet.mockResolvedValue([]);
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) => {
+      if (String(url).endsWith('/read')) return Promise.resolve({});
+      if (url === '/api/messages') return send.promise;
+      return Promise.resolve({});
+    });
+
+    const tree = await renderScreen();
+    await act(async () => {
+      mockInput.onSend('start');
+    });
+    await emitWs({
+      id: 'bot-msg-1',
+      senderId: 'bot-1',
+      receiverId: 'user-1',
+      content: 'bot reply',
+      createdAt: new Date(t0 - 300).toISOString(),
+    });
+
+    expect(bubbles(tree).map(b => b.content)).toEqual(['start', 'bot reply']);
+  });
+
   it('echoes the user message immediately on send, before the server responds', async () => {
     mockGet.mockResolvedValue([]);
     const send = deferred<any>();
