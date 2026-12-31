@@ -47,6 +47,8 @@ import {
 import { formatCode } from './inviteCodes';
 import { getJoinPolicy, setJoinPolicy } from './joinPolicy';
 import { getServerIdentity, setServerIdentity } from './serverInfo';
+import { getSupportQuestionCounts } from './supportCounts';
+import { describeDbError } from './pgErrors';
 import type { AdminAction } from '@shared/schema';
 import {
   insertTriviaQuestionSchema,
@@ -1577,6 +1579,16 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
       res.json(updated);
     } catch (error) {
       console.error('Error updating feature request:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  // How often SupportBot was asked a question and how often it had no answer
+  app.get('/api/admin/support/question-counts', requireAccess("support"), apiLimiter, async (_req, res) => {
+    try {
+      res.json(await getSupportQuestionCounts());
+    } catch (error) {
+      console.error('Error fetching SupportBot question counts:', describeDbError(error));
       res.status(500).json({ message: 'Internal server error' });
     }
   });

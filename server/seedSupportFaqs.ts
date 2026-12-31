@@ -21,9 +21,12 @@ export const DELETION_FAQ_ANSWERS_SHIPPED_BEFORE: string[] = [
 ];
 
 /**
- * The same for other stock answers, by question. These two recommended signing
- * out and clearing cookies until 2026-12-31, which loses an account that has no
- * email for good.
+ * The same for other stock answers, by question. The first two recommended
+ * signing out and clearing cookies until 2026-12-31, which loses an account
+ * that has no email for good. The other five were corrected against the code
+ * when the answer set grew to 43: no word about invitations or the 18+
+ * confirmation, a distance filter that does not exist, no word about the
+ * length of a post, and a ranked mode that is not switched on.
  */
 export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   'The app won\'t load. What should I do?': [
@@ -31,6 +34,26 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   ],
   'I can\'t send messages. Help!': [
     'If message sending isn\'t working: 1) Check that you\'re logged in and your session hasn\'t expired. 2) Refresh the page to reconnect. 3) Make sure your message isn\'t empty and is under the character limit. 4) Check if the recipient has blocked you. 5) Try logging out and back in. If the send button stays greyed out, refresh the page.',
+  ],
+  // until the answer set grew to 43 (written 2026-12-31)
+  "How do I create an account?": [
+    'Creating an account is easy! When you first visit, you\'ll create an anonymous account by choosing your username, age range, gender, bio, and interests (select 2-5 interests). Optionally enable location to find nearby people. You can later link an email address in Settings to enable cross-device login using either password or magic link authentication.',
+  ],
+  // until the answer set grew to 43 (written 2026-12-31)
+  "Why can’t I post again?": [
+    "New accounts can publish 3 posts every 15 minutes. After the new account period the limit is 10 per 15 minutes. Wait for the time shown and try again. Check that your location is confirmed.",
+  ],
+  // until the answer set grew to 43 (written 2026-12-31)
+  "How does location-based matching work?": [
+    'Our app uses your GPS location to find people nearby who share your interests. In Settings, you can choose your city from supported locations worldwide. The app calculates distance between you and other users, showing nearby matches first. You can filter users by distance and shared interests to find the best connections.',
+  ],
+  // until the answer set grew to 43 (written 2026-12-31)
+  "What is the posts feed and how do I use it?": [
+    'Choose a city to see posts from that city only. GPS mode shows nearby posts within 50 km, including posts in nearby cities. Choose Anywhere for the global feed. You can like, reply to or report a post, and delete your own posts.',
+  ],
+  // until the answer set grew to 43 (written 2026-12-31)
+  "How do ranked trivia duels and Beans work?": [
+    'Both players must choose ranked in the official mobile app and pass verification throughout the duel. Otherwise the match is casual with no Beans or rating change. Answer on your own without AI, lookups or outside help. Correct answers earn a small speed bonus. You get the full bonus for the first few seconds.',
   ],
 };
 
@@ -45,9 +68,9 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: 'How do I create an account?',
-    answer: 'Creating an account is easy! When you first visit, you\'ll create an anonymous account by choosing your username, age range, gender, bio, and interests (select 2-5 interests). Optionally enable location to find nearby people. You can later link an email address in Settings to enable cross-device login using either password or magic link authentication.',
+    answer: "On the welcome page choose a username (or keep the one suggested), and if you like your age range, gender and a short line about what you are looking for. Pick 2 to 5 interests. You confirm that you are 18 or older and accept the Terms. If this server asks for an invitation code, you enter it first, or request one on the same screen. Last, you choose GPS, a city or Anywhere. The account needs no email and exists only on that device until you link one (Profile on the website, Profile → Settings in the app). Link an email soon, so you can sign in again on another device.",
     category: 'account',
-    keywords: ['account', 'register', 'sign up', 'create', 'new user', 'join', 'anonymous'],
+    keywords: ['account', 'register', 'sign up', 'create', 'new user', 'join', 'anonymous', 'invite code', 'invitation code', 'invitation', 'invite'],
     isActive: true
   },
   {
@@ -81,7 +104,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: "Why can’t I post again?",
-    answer: "New accounts can publish 3 posts every 15 minutes. After the new account period the limit is 10 per 15 minutes. Wait for the time shown and try again. Check that your location is confirmed.",
+    answer: "New accounts can publish 3 posts every 15 minutes. After the new account period the limit is 10 per 15 minutes. Wait for the time shown and try again. A post can be up to 200 characters, and the website also keeps it to 20 words. Check that your location is confirmed.",
     category: "features",
     keywords: ["post", "posting", "post limit", "posting limit", "posts per", "new account limit"],
     isActive: true
@@ -103,7 +126,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   // FEATURES CATEGORY
   {
     question: 'How does location-based matching work?',
-    answer: 'Our app uses your GPS location to find people nearby who share your interests. In Settings, you can choose your city from supported locations worldwide. The app calculates distance between you and other users, showing nearby matches first. You can filter users by distance and shared interests to find the best connections.',
+    answer: "The people list (Active on the website, Discover in the app) shows who is near you: within 50 km if you use GPS, or in your city if you chose one. When few people are nearby, it also shows people further away. People who share more of your interests come first, and the mix changes daily. Nobody is shown your position: others see your city if you chose one, or only a rough distance range. You can switch between GPS, a city and Anywhere in your Profile.",
     category: 'features',
     keywords: ['location', 'gps', 'nearby', 'distance', 'matching', 'how it works', 'find people'],
     isActive: true
@@ -117,7 +140,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: 'What is the posts feed and how do I use it?',
-    answer: 'Choose a city to see posts from that city only. GPS mode shows nearby posts within 50 km, including posts in nearby cities. Choose Anywhere for the global feed. You can like, reply to or report a post, and delete your own posts.',
+    answer: "Choose a city to see posts from that city only. GPS mode shows nearby posts within 50 km, including posts in nearby cities. Choose Anywhere for the global feed. A post is short: up to 200 characters, and on the website up to 20 words. You can like, reply to or report a post, and delete your own posts.",
     category: 'features',
     keywords: ['posts', 'feed', 'share', 'community', 'updates', 'social', 'local', 'global'],
     isActive: true
@@ -147,7 +170,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: 'How do ranked trivia duels and Beans work?',
-    answer: 'Both players must choose ranked in the official mobile app and pass verification throughout the duel. Otherwise the match is casual with no Beans or rating change. Answer on your own without AI, lookups or outside help. Correct answers earn a small speed bonus. You get the full bonus for the first few seconds.',
+    answer: "Ranked duels change your rating and earn Beans. Both players must use the official mobile app and pass device verification through the whole duel. That verification is not switched on yet, so for now every duel is casual: no rating change and no Beans. Beans cannot be bought. Play on your own, without AI, lookups or outside help. For how a duel is played, ask “How do duels work?”",
     category: 'features',
     keywords: ['ranked', 'trivia', 'duel', 'beans', 'rating', 'casual'],
     isActive: true
@@ -183,6 +206,171 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
     category: 'general',
     keywords: ['rules', 'guidelines', 'conduct', 'behavior', 'terms', 'policy', 'community'],
     isActive: true
+  },
+
+  // ADDED WHEN THE SET GREW TO 43 (written 2026-12-31). Every fact was checked
+  // against the code at the time: when a limit, a label or a screen changes,
+  // change the answer here too (and record the old text above).
+  {
+    question: "What happens if I sign out?",
+    answer: "It depends on whether an email is linked. With a verified email, signing out is safe: you can sign in again with that email on any device. Without an email, the account exists only on that device, and signing out deletes it for good, with its chats, friends and duels. You are warned first and can link an email instead. If you linked an email but have not verified it yet, verify it before you sign out, or you may not get back in. Sign out is in Profile on the website, and in Profile → Settings in the app.",
+    category: 'account',
+    keywords: ["sign out", "signing out", "signed out", "log out", "logout", "logging out", "logged out"],
+    isActive: true
+  },
+  {
+    question: "How do I get my account back on a new phone or browser?",
+    answer: "You can get back into an account only if it has a verified email. On the website choose Sign in and use your password or a magic link. In the app choose Send Magic Link on the welcome screen, enter your email and open the link we send you; it works for 15 minutes. An account without an email exists only on the device where it was created: if that phone is lost, the app is removed or the browser data is cleared, it cannot be recovered. To be safe, link an email now: Profile on the website, Profile → Settings in the app.",
+    category: 'account',
+    keywords: ["new phone", "new device", "another device", "another phone", "different phone", "lost my account", "lost my phone", "get my account back", "recover", "recovery", "reinstall", "reinstalled", "sign in", "log in", "sign back in"],
+    isActive: true
+  },
+  {
+    question: "Why didn’t I get the email?",
+    answer: "Our emails come from “Coffee Shop” and can take a few minutes. Check your spam or junk folder, and that the address you entered is right. Links expire: the verification link after 24 hours, a magic sign-in link after 15 minutes and a password reset link after 1 hour, so ask for a new one if yours is old. To send the verification email again: Profile → Email on the website, or Profile → Settings → Email Not Verified in the app. Magic links and password resets are sent only to an email that is already verified. Still nothing? Write to support@coffeeshop.chat.",
+    category: 'account',
+    keywords: ["didn't get the email", "did not get the email", "no email", "email not received", "not received", "never arrived", "verification email", "resend", "spam folder", "junk", "email not arriving", "no verification"],
+    isActive: true
+  },
+  {
+    question: "What limits does a new account have?",
+    answer: "For its first 24 hours an account has a few limits. It can start up to 10 new conversations a day; replies, and chats with friends, do not count. It cannot send or post links. It can publish 3 posts every 15 minutes. After the first day: up to 40 new conversations a day, links are allowed, and 10 posts every 15 minutes. Linking an email does not remove these limits.",
+    category: 'account',
+    keywords: ["new account limits", "account limits", "limits", "new accounts", "first day", "first 24 hours"],
+    isActive: true
+  },
+  {
+    question: "Why is my account limited or banned, and how do I appeal?",
+    answer: "A moderator can limit an account after a report or a broken rule. A warning limits nothing. A restriction is temporary, normally 72 hours: you cannot post, comment, send friend requests or challenge people to duels, and you can message only people who wrote to you first. “Account under review” is a pause while a moderator looks at a safety concern; no decision has been made yet. A ban ends your access for a set time or for good, and the ban screen says which. To appeal a ban, use the appeal form on that screen (one appeal per ban). For a restriction or removed content, write to appeals@coffeeshop.chat and ask for the reasons. For a pause you think is a mistake, write to safety@coffeeshop.chat. Bans under the child safety policy cannot be appealed. Never send ID documents.",
+    category: 'safety',
+    keywords: ["banned", "ban", "restricted", "restriction", "suspended", "suspension", "appeal", "appeals", "limited", "under review", "warning", "unban", "account limited"],
+    isActive: true
+  },
+  {
+    question: "What happens after I report someone?",
+    answer: "Your report goes to a moderator. Reports about someone’s safety (a minor, sexual exploitation, threats or violence) are reviewed promptly; child-safety reports within 24 hours, other reports within 5 days. The person is not told who reported them, and you do not get a message about the outcome. A report made from a chat attaches up to 20 recent messages from both of you, so the moderator can see what happened. Reporting alone does not stop their messages: tick “Also block” in the report, or use Ignore.",
+    category: 'safety',
+    keywords: ["after i report", "happens after", "reported someone", "report outcome", "who reported me", "know i reported", "will they know"],
+    isActive: true
+  },
+  {
+    question: "What should I do if someone threatens me?",
+    answer: "If you are in immediate danger, contact your local police or emergency services first. In CoffeeShop: do not reply. Open the person’s profile or the chat menu, choose Report, pick “Threats of violence or harm” and tick “Also block”, so they can no longer message you. Reports about threats are reviewed promptly. You can also write to safety@coffeeshop.chat. Do not meet the person, and do not move the conversation to another app.",
+    category: 'safety',
+    keywords: ["threat", "threats", "threatens", "threatening", "threatened", "danger", "scared", "afraid", "unsafe", "violence", "blackmail", "stalking", "stalker", "emergency", "police", "harassing"],
+    isActive: true
+  },
+  {
+    question: "How old do I have to be to use CoffeeShop?",
+    answer: "You must be 18 or older. Everyone confirms this when they create an account, and giving a false age breaks the Terms. If you think someone is under 18, stop chatting and report them with “Suspected underage account”, or write to safety@coffeeshop.chat.",
+    category: 'safety',
+    keywords: ["age", "how old", "old enough", "minimum age", "age limit", "18", "adult", "adults", "teen", "teenager", "kids", "children"],
+    isActive: true
+  },
+  {
+    question: "How do duels work?",
+    answer: "Open the Duels tab. “Find a duel” matches you with a person, or with DuelBot when nobody is free; “Play DuelBot” is practice. To challenge one person, use “Challenge to duel” in the menu on their row in the Active tab (website) or on their profile sheet (app). Both players answer the same 7 questions, with 15 seconds for each. A correct answer scores 100 points plus up to 25 for speed; the full bonus applies in the first 3 seconds. You each play when you have time, within 24 hours; a duel that is not finished by then expires. For ratings and Beans, ask “How do ranked duels work?”",
+    category: 'features',
+    keywords: ["duels", "duel", "challenge", "duelbot", "find a duel", "play a duel", "opponent", "play against"],
+    isActive: true
+  },
+  {
+    question: "How do I add a friend?",
+    answer: "Use “Add friend” on a person. Website: in the menu on their row in the Active tab, or at the top of your chat with them. App: on their card in Discover, or on their profile sheet. They get a request, and you are friends once they accept. Your friends and requests: Profile → Friends on the website, Profile → Settings → Friends in the app. Without a verified email you can have up to 20 friends; with one, up to 500. Being friends does not show them where you are or when you are online. Ignoring someone ends the friendship.",
+    category: 'features',
+    keywords: ["friend", "friends", "add friend", "friend request", "unfriend", "remove friend", "friends list"],
+    isActive: true
+  },
+  {
+    question: "What can I type to TriviaBot?",
+    answer: "Open your chat with TriviaBot and type one of these. start or play: begin a game. play science: questions on one of your interests (“play all” goes back to all of them). skip: pass a question. score: your score. interests: your topics. set science: change topic during a game. restart: a new game. stop: end the game. help: the full list. To answer, tap an option or type its number. A right answer moves you up from easy to medium to hard; a wrong answer or a skip takes you back to easy. A game left alone for 24 hours ends by itself. TriviaBot is practice; to play against people, open the Duels tab.",
+    category: 'features',
+    keywords: ["commands", "triviabot commands", "trivia commands", "skip question", "new game", "restart game", "change topic", "trivia topic", "stop game", "stop trivia", "type to triviabot"],
+    isActive: true
+  },
+  {
+    question: "Can I send photos, links or voice messages?",
+    answer: "Chats and posts are text only: there are no photos, files or voice messages. Emoji work. Links: an account cannot send or post links during its first day. After that, links are allowed in chats, posts, comments and your bio, but sending the same message to many people who have not replied is blocked.",
+    category: 'features',
+    keywords: ["photo", "photos", "picture", "pictures", "image", "images", "pic", "pics", "voice", "voice message", "voice note", "audio", "links", "send a link", "url", "attachment", "file", "files", "gif", "video", "emoji"],
+    isActive: true
+  },
+  {
+    question: "How do trivia badges work?",
+    answer: "A badge shows you are strong in one trivia topic, for example “Science Guru”. You earn it in duels against people (DuelBot and TriviaBot do not count): at least 100 answers in that topic, with 80% or more correct. It stays active while you have played a duel in that topic in the last 30 days; after that it is dormant until you play one again. Your progress appears in your Profile once you have played a duel against a person. Other people see your badge only if your account has a verified email.",
+    category: 'features',
+    keywords: ["badge", "badges", "trivia badge", "science guru", "dormant", "earn a badge"],
+    isActive: true
+  },
+  {
+    question: "How do I delete a chat?",
+    answer: "Website: open the conversation’s menu, in the chat list or in the open chat, and choose Delete. App: press and hold the conversation in the Chats list, or tap the bin icon at the top of the chat. This deletes the whole conversation for both of you, for good; it cannot be undone. A single message cannot be deleted or edited. To stop someone from writing again, use Ignore on their profile.",
+    category: 'features',
+    keywords: ["delete chat", "delete conversation", "delete message", "delete messages", "clear chat", "remove chat", "remove conversation", "unsend", "edit message"],
+    isActive: true
+  },
+  {
+    question: "How do ratings work?",
+    answer: "Once you have chatted with someone you can give them 1 to 5 stars. Website: click the stars at the top of your chat with them. App: open their profile sheet and choose Rate. You can rate someone when you have both written in the chat, or when they wrote to you first. Rating the same person again replaces your earlier rating. Everyone can see a person’s average and how many ratings they have. The person is not told who rated them.",
+    category: 'features',
+    keywords: ["rating", "ratings", "rate", "stars", "star", "rate someone", "rated me", "review"],
+    isActive: true
+  },
+  {
+    question: "What are Pro and Ghost Mode?",
+    answer: "There is no Pro plan or Ghost Mode to switch on in the website or the apps at the moment. CoffeeShop takes no payments: nothing is for sale, and Beans cannot be bought.",
+    category: 'features',
+    keywords: ["pro", "ghost", "ghost mode", "premium", "subscription", "upgrade", "paid", "buy pro"],
+    isActive: true
+  },
+  {
+    question: "Who can message me?",
+    answer: "By default anyone can start a chat with you, except people you ignore. To stop new chats, turn off “Allow new direct messages”: on the website in Profile under Direct messages, in the app in Profile → Settings → Privacy. Then only people you have written to can message you. Being friends does not change that, and SupportBot and TriviaBot still work. To stop one person, choose Ignore on their profile or in the chat menu.",
+    category: 'privacy',
+    keywords: ["who can message", "direct messages", "allow new direct messages", "dms", "dm", "stop messages", "unwanted messages", "strangers message"],
+    isActive: true
+  },
+  {
+    question: "Can others see when I’m online?",
+    answer: "A dot on your card shows other people that you are online, which means active in the last 5 minutes. In the app you can turn it off: Profile → Settings → Privacy → Show Online Status. You stay in Discover either way. The website has no switch for this. Friends lists never show who is online. The switch does not hide typing dots or read ticks inside a chat.",
+    category: 'privacy',
+    keywords: ["online", "online status", "show online status", "last seen", "active status", "appear offline", "offline", "invisible"],
+    isActive: true
+  },
+  {
+    question: "Can people see my exact location?",
+    answer: "No. Nobody is shown your position or your coordinates. If you chose a city, others see that city and its country. If you use GPS, others see only a rough range: under 10 km, 10–50 km, 50–100 km or over 100 km. The position we store is rounded to about 100 metres, and distances are worked out on a coarser grid of about 1 km. You can also choose Anywhere and share no location at all.",
+    category: 'privacy',
+    keywords: ["exact location", "see my location", "where i am", "where i live", "address", "coordinates", "track", "tracking", "location privacy", "see where"],
+    isActive: true
+  },
+  {
+    question: "How do I turn notifications on or off?",
+    answer: "In the app: Profile → Settings → Push Notifications turns them on. To turn them off, use your phone’s settings for CoffeeShop. You are notified of a new message, a like on your post, a friend request, a duel challenge and your turn in a duel. On the website: Profile → Settings has “Message Sound” and “Browser Notifications”. Browser notifications tell you about new messages while CoffeeShop is open in a tab.",
+    category: 'technical',
+    keywords: ["notification", "notifications", "push", "push notifications", "alerts", "sound", "mute", "notify", "browser notifications"],
+    isActive: true
+  },
+  {
+    question: "How do I contact a person?",
+    answer: "Write to the address that fits. General questions and feedback: support@coffeeshop.chat. Safety concerns and reports: safety@coffeeshop.chat, or the Report button. Your data and privacy: privacy@coffeeshop.chat. A removed post, a restriction or a ban you think is wrong: appeals@coffeeshop.chat. Legal and copyright: legal@coffeeshop.chat. Never send ID documents. To report a bug or suggest something, tell me here: “report bug: …” or “request feature: …”.",
+    category: 'general',
+    keywords: ["contact", "human", "real person", "talk to someone", "speak to someone", "support email", "email address", "staff", "customer service", "get in touch", "contact support"],
+    isActive: true
+  },
+  {
+    question: "Is CoffeeShop free, and who runs it?",
+    answer: "Yes, CoffeeShop is free. It takes no payments, shows no ads and does not sell your data. It is an independent, non-commercial project run by an individual, not a company. The software is open source under the AGPL-3.0 licence; the code is linked at the bottom of the About page, and under Profile → Settings → Source code in the app. Questions: support@coffeeshop.chat.",
+    category: 'general',
+    keywords: ["free", "cost", "price", "pay", "payment", "money", "ads", "advertising", "who runs", "who owns", "who made", "owner", "company", "open source", "source code", "donate"],
+    isActive: true
+  },
+  {
+    question: "What does “Use a different server” mean?",
+    answer: "CoffeeShop is open source, so other communities can run their own server. In the app, “Use a different server” on the welcome screen (or Profile → Settings → Switch server) lets you enter such a server’s address. A server run by someone else has its own rules, moderators and privacy policy, and coffeeshop.chat cannot see or act on anything that happens there. Each server keeps its own sign-in on your phone, so switching does not sign you out here. If nobody gave you another server’s address, you can ignore this. The website always uses its own server.",
+    category: 'general',
+    keywords: ["different server", "another server", "other server", "switch server", "own server", "self host", "use a different server", "server address"],
+    isActive: true
   }
 ];
 
@@ -193,7 +381,8 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
  * them, so an entry switched off stays off; rewording a question here adds a
  * new entry rather than changing the old one. A changed ANSWER does not reach
  * an existing database by itself: it needs an upgrade rule: see
- * FAQ_ANSWERS_SHIPPED_BEFORE.
+ * FAQ_ANSWERS_SHIPPED_BEFORE. Changed KEYWORDS travel only with such an
+ * upgraded answer.
  */
 export async function seedSupportFaqs(): Promise<void> {
   try {
@@ -219,7 +408,9 @@ export async function seedSupportFaqs(): Promise<void> {
       const current = FAQ_ENTRIES.find(f => f.question === question)!;
       const stored = entries.find(f => f.question === question);
       if (stored?.isActive && earlier.includes(stored.answer)) {
-        await storage.updateFaqEntry(stored.id, {answer: current.answer});
+        // The keywords go with the stock answer: a corrected answer can cover
+        // words the old one did not ("invite code").
+        await storage.updateFaqEntry(stored.id, {answer: current.answer, keywords: current.keywords});
       }
     }
     const missing = FAQ_ENTRIES.filter((f) => !existing.has(f.question));

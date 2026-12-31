@@ -180,7 +180,8 @@ server/
 ├── fetchTriviaFromAPI.ts  # Fetches trivia from Open Trivia DB (npm run fetch:trivia)
 ├── fetchTriviaFromTheTriviaAPI.ts # Fetches all The Trivia API categories (npm run fetch:thetriviaapi)
 ├── triviaImportStats.ts   # Prints trivia DB statistics (npm run trivia:stats)
-├── seedSupportFaqs.ts     # Seeds SupportBot FAQ entries
+├── seedSupportFaqs.ts     # SupportBot's stock answers; adds the missing ones at every boot
+├── supportCounts.ts       # Counts questions put to SupportBot and the ones without an answer (no text kept)
 ├── moderationNotices.ts   # SupportBot moderation notices — warn/restrict DMs; DI-initialized from routes
 ├── contentFlagger.ts      # Pure local keyword scanner (scanText) — csae, solicitation, contact, link, scam, slur
 ├── contentFlaggerTerms.ts # Operator-editable word lists for the flagger

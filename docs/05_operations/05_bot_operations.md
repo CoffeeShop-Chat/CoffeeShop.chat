@@ -219,23 +219,36 @@ Returns JSON with `status` (`healthy` / `degraded` / `unhealthy`), `questionCoun
 1. Look up username `SupportBot`.
 2. If the user exists, ensure it is in `bot_users` with `botType: 'supportbot'`.
 3. If the user does not exist, create it (no location, all interests, `bottts`-style avatar, bio: *"I help with questions, bug reports, and feature requests! Type 'help' to get started."*).
-4. Call `seedSupportFaqsIfEmpty()`.
+4. Call `seedSupportFaqs()`, which adds every stock answer whose question is not in the table yet.
 
 Unlike TriviaBot, a missing FAQ database does **not** cause a hard startup failure — the bot can still respond to `help`, `faq`, `bug:`, and `feature:` commands even with an empty FAQ table.
 
 ### FAQ Dataset (`server/seedSupportFaqs.ts`)
 
-`seedSupportFaqsIfEmpty()` seeds **13 FAQ entries** across 5 categories if the table is empty:
+`FAQ_ENTRIES` holds **43 stock answers** in the six topics of the FAQ menu. `seedSupportFaqs()` runs at every boot and adds the ones whose question is missing, so a new answer reaches an existing database with the next deploy.
 
-| Category | FAQs |
-|---|---|
-| account | 4 (create account, reset password, update profile, link email) |
-| features | 4 (location matching, interests, posts feed, TriviaBot guide) |
-| privacy | 2 (privacy protection, ignoring/reporting users) |
-| technical | 2 (app won't load, can't send messages) |
-| general | 1 (community guidelines) |
+| Category | Answers | About |
+|---|---|---|
+| account | 9 | creating an account, signing in on a new device, signing out, emails that do not arrive, passwords, the profile, first-day limits, deletion and export |
+| features | 16 | people nearby, interests, posts, TriviaBot and its commands, duels, ranked play and Beans, friends, badges, ratings, deleting a chat, what can be sent, Pro and Ghost Mode |
+| safety | 5 | underage accounts and pauses, threats, what happens after a report, limits and bans with appeals, the minimum age |
+| privacy | 5 | privacy in general, ignoring and reporting, who can message you, online status, what others see of your location |
+| technical | 4 | the app does not load, messages do not send, an expired session, notifications |
+| general | 4 | community guidelines, contacting a person, cost and who runs the service, other servers |
 
-Each entry has a `keywords` array used for fuzzy FAQ search.
+**The answers state product facts** (limits, labels, where a switch is), each checked against the code when it was written. `tests/integration/supportFaqs.test.ts` pins the numbers the answers quote for duels, badges, first-day limits and friends, so a changed default fails there. Labels and screens are not pinned: when one changes, change the answer.
+
+**Answers that describe a temporary state.** Change them when the state changes:
+
+- "How do ranked trivia duels and Beans work?" says device verification is not switched on (true while `PLAY_INTEGRITY_SA_JSON` and `APP_ATTEST_APP_ID` are unset).
+- "How do I turn notifications on or off?" says the website notifies only while a tab is open (true while web push is not configured).
+- "What are Pro and Ghost Mode?" says neither can be switched on (true while no client has a control for them).
+- "How do I get my account back on a new phone or browser?" sends app users to "Send Magic Link" only.
+- "Can others see when I'm online?" says the website has no switch.
+
+**The stock set is written for coffeeshop.chat**: it names that service's mail addresses and policies. Someone running their own server changes the entries with `PATCH /api/admin/support/faqs/:id`; an entry an admin has rewritten or switched off is never overwritten.
+
+**Matching** (`server/supportSearch.ts#rankFaqs`, pure). A keyword of the entry found in the message as whole words nominates it (10 points for one word, 24 for several); words shared with the entry's question add 5 each; words of the answer only break ties. Filler words are dropped first, so a keyword such as "sign in" counts as "sign". When adding an answer, run the set test: every question must find its own answer, and the listed phrasings must keep finding theirs.
 
 ### SupportBot Commands Reference
 
@@ -244,7 +257,8 @@ All commands are case-insensitive.
 | Command | Behaviour |
 |---|---|
 | `help` / `?` | Displays the available command list |
-| `faq` / `faqs` | Lists FAQ categories (account, features, privacy, technical, general) |
+| `faq` / `faqs` | Lists the FAQ topics (account, features, safety, privacy, technical, general) |
+| a topic name, e.g. `safety` | Lists that topic's questions; typing one of them shows its answer |
 | `report bug: <description>` | Creates a bug report (min 10 characters). Aliases: `bug: <description>` |
 | `request feature: <description>` | Creates a feature request (min 10 characters). Aliases: `feature: <description>` |
 | Any other message | FAQ keyword search; returns best match or a "not found" reply with suggestions |
@@ -279,7 +293,15 @@ Both endpoints require admin authentication (`requireAdmin` middleware) and CSRF
 
 ### FAQ Search
 
-Any message that does not match a named command is routed to `storage.searchFaqs(userMessage)`. If one or more FAQ entries match, the best match is returned with a tip to type `faq` or `help`. If no match is found, the bot responds with a friendly no-match message listing available commands.
+Any message that does not match a named command is routed to `storage.searchFaqs(userMessage)`. If one or more FAQ entries match, the best match is returned with a tip to type `faq` or `help`. If no match is found, the bot responds with a friendly no-match message listing available commands. When the server names an operator contact (admin panel, Joining tab, "Server"), that message ends with "To reach a person: …", so nobody is left without a way to a human.
+
+**Unanswered questions are counted** (`server/supportCounts.ts`). Each message that reaches the search adds one to `asked`, and one to `unanswered` when nothing matched. The two numbers and the day counting began live in the `server_settings` row `supportbot_question_counts`; the text of the question and the account are not kept there. Commands, bug reports and feature requests are not questions. Read the numbers with:
+
+```
+GET /api/admin/support/question-counts   →   { "asked": 120, "unanswered": 14, "since": "2027-01-07" }
+```
+
+A high share of unanswered questions means the stock set misses what people ask.
 
 ### Accessing SupportBot Reports in the Admin Panel
 

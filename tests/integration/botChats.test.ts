@@ -11,6 +11,9 @@ import { storage } from "../../server/storage";
 import { botUsers, supportFaqEntries } from "@shared/schema";
 import { cookie, createAuthedUser, type TestUser } from "../helpers/auth";
 import { db, resetDb } from "../helpers/testDb";
+import { pool } from "../../server/db";
+import { setServerIdentity } from "../../server/serverInfo";
+import { getSupportQuestionCounts } from "../../server/supportCounts";
 import { FAQ_ANSWERS_SHIPPED_BEFORE, FAQ_ENTRIES, seedSupportFaqs } from "../../server/seedSupportFaqs";
 import { seedTriviaQuestionsIfEmpty } from "../../server/seedTriviaQuestions";
 
@@ -78,6 +81,37 @@ describe("SupportBot", () => {
       await seedSupportFaqs();
       expect((await entry()).answer).toBe("Ask a host.");
     }
+  });
+});
+
+describe("SupportBot without an answer", () => {
+  const NONSENSE = "xyzzy plugh";
+
+  it("says where a person can be reached, when the server names a contact", async () => {
+    const [bare] = await say("supportbot", NONSENSE);
+    expect(bare).toMatch(/couldn't find an answer/);
+    expect(bare).not.toMatch(/reach a person/);
+
+    await setServerIdentity({ name: null, operatorName: null, operatorContact: "help@example.org" }, null);
+    const [reply] = await say("supportbot", NONSENSE);
+    expect(reply).toMatch(/couldn't find an answer/);
+    expect(reply).toContain("• To reach a person: help@example.org");
+  });
+
+  it("counts the questions it was asked and the ones it could not answer, and keeps no text", async () => {
+    expect(await getSupportQuestionCounts()).toEqual({ asked: 0, unanswered: 0, since: null });
+    await say("supportbot", "How do I reset my password?");
+    await say("supportbot", NONSENSE);
+    await say("supportbot", "help");
+    await say("supportbot", "faq");
+    await say("supportbot", "thanks");
+    await say("supportbot", "report bug: the send button is greyed out");
+    const counts = await getSupportQuestionCounts();
+    expect(counts).toMatchObject({ asked: 2, unanswered: 1 });
+    expect(counts.since).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const { rows } = await pool.query("SELECT value FROM server_settings WHERE key = 'supportbot_question_counts'");
+    expect(Object.keys(rows[0].value).sort()).toEqual(["asked", "since", "unanswered"]);
+    expect(JSON.stringify(rows[0].value)).not.toMatch(/xyzzy|password/);
   });
 });
 
