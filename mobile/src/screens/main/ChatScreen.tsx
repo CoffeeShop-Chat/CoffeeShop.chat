@@ -21,6 +21,7 @@ import {followEnd} from '@utils/followEnd';
 import {
   CHAT_PAGE,
   SERVER_HISTORY_LIMIT,
+  addedSince,
   afterMessagesChanged,
   earlierState,
   showEarlier,
@@ -264,27 +265,9 @@ export function ChatScreen() {
   const [shownCount, setShownCount] = useState(CHAT_PAGE);
   // Messages that arrived while the person was reading further up.
   const [newBelow, setNewBelow] = useState(0);
-  const lastTotal = useRef(0);
+  // The list as it was when last looked at: what is new is measured from it.
+  const known = useRef<{newestId: string | null; total: number}>({newestId: null, total: 0});
   const pendingOriginal = useRef<string | null>(null);
-
-  // A message was added. Your own always takes you to it. Someone else's does
-  // only while you are at the newest message; further up it is counted instead,
-  // where the list is seen to have grown (below).
-  const arrived = useCallback(
-    (own: boolean) => {
-      if (!own && !atEnd.current) return;
-      // Heading there from this moment, not from when the pass is made: as
-      // the new row comes in and the oldest leaves, the list reports places
-      // short of its new end, and a second message may follow at once.
-      atEnd.current = true;
-      headingUntil.current = Date.now() + HEADING_MS;
-      setNewBelow(0);
-      setTimeout(() => {
-        toNewest.go(true);
-      }, 100);
-    },
-    [toNewest],
-  );
 
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
   const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
@@ -384,8 +367,6 @@ export function ChatScreen() {
         old ? [...old, optimisticMessage] : [optimisticMessage],
       );
 
-      arrived(true);
-
       return {tempId};
     },
     onSuccess: (newMessage, _sent, context) => {
@@ -393,8 +374,6 @@ export function ChatScreen() {
       queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
         mergeMessage(old, newMessage, context?.tempId),
       );
-
-      arrived(true);
 
       // A bot answers over the live connection. While that is down, load the
       // chat again to show the reply the server has saved.
@@ -442,8 +421,6 @@ export function ChatScreen() {
           return [...old, newMessage];
         },
       );
-
-      arrived(true);
     },
     onError: (error: any) => {
       void contact.refetch();
@@ -497,8 +474,6 @@ export function ChatScreen() {
           mergeMessage(old, message),
         );
 
-        arrived(message.senderId === user?.id);
-
         // It is marked read by the effect below, once it is in the list.
         if (message.senderId === userId) {
           typingWatch.signal(false);
@@ -507,7 +482,7 @@ export function ChatScreen() {
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, onMessage, typingWatch, arrived]);
+  }, [userId, user?.id, queryClient, onMessage, typingWatch]);
 
   // WebSocket: the person in this chat has just read my messages. Without this
   // the ticks changed only after leaving the chat and coming back.
@@ -573,14 +548,37 @@ export function ChatScreen() {
   // message the window slides along; further up it only grows below.
   const visible = useMemo(() => shownMessages(messages, shownCount), [messages, shownCount]);
   const total = messages.length;
+  // What is new is read from the list itself, so it does not matter how a
+  // message came in (live, with a send, or with a reload of the chat after a
+  // reconnect), and one delivered twice counts once. Your own message always
+  // takes you to it. Someone else's does while you are at the newest message;
+  // further up it is counted instead, and the rows only grow below you.
+  const ownId = user?.id;
   useEffect(() => {
-    const prevTotal = lastTotal.current;
-    lastTotal.current = total;
-    const reading = !atEnd.current;
-    setShownCount(shown => afterMessagesChanged({shown, prevTotal, total, atEnd: !reading}));
-    // Counted from the list itself, so a message delivered twice counts once.
-    if (reading && total > prevTotal) setNewBelow(count => count + (total - prevTotal));
-  }, [total]);
+    const was = known.current;
+    known.current = {newestId: total ? messages[total - 1].id : null, total};
+    const added = addedSince(messages, was.newestId, was.total);
+    const follow = added.count > 0 && (atEnd.current || added.rows.some(m => m.senderId === ownId));
+    if (follow) {
+      // Heading there from this moment, not from when the pass is made: as
+      // the new row comes in and the oldest leaves, the list reports places
+      // short of its new end, and a second message may follow at once.
+      atEnd.current = true;
+      headingUntil.current = Date.now() + HEADING_MS;
+      setNewBelow(0);
+      setTimeout(() => {
+        toNewest.go(true);
+      }, 100);
+    } else if (added.count > 0) {
+      setNewBelow(count => count + added.count);
+    }
+    // Only when the rows changed: a message being marked read is not a
+    // reason to take the earlier rows away from someone who opened them.
+    if (added.count > 0 || total !== was.total) {
+      const following = atEnd.current;
+      setShownCount(shown => afterMessagesChanged({shown, total, added: added.count, atEnd: following}));
+    }
+  }, [messages, total, ownId, toNewest]);
   const earlier = earlierState({total, shown: shownCount, serverLimit: SERVER_HISTORY_LIMIT});
 
   // The person goes, or is taken, somewhere else in the list: no pass to the
@@ -596,7 +594,7 @@ export function ChatScreen() {
   // from here.
   const revealEarlier = () => {
     leaveEnd();
-    setShownCount(shown => showEarlier(lastTotal.current, shown));
+    setShownCount(shown => showEarlier(total, shown));
   };
 
   // Every scroll report, and where a drag or a fling came to rest.
@@ -675,10 +673,15 @@ export function ChatScreen() {
     const index = messages.findIndex(m => m.id === messageId);
     if (index < 0) return;
     // A pass to the newest message that is still due must not undo this.
-    leaveEnd();
+    // Whether the person is still at the newest message afterwards is for the
+    // scroll reports to say: an original already in view moves nothing, and
+    // then no report comes.
+    toNewest.cancel();
+    headingUntil.current = 0;
     const needed = messages.length - index;
     if (needed > shownCount) {
       // Further back than what is shown: show the rows up to it, then go.
+      atEnd.current = false;
       pendingOriginal.current = messageId;
       setShownCount(needed);
     } else {

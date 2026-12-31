@@ -1206,6 +1206,9 @@ describe('showing the latest messages only', () => {
       mockWs.handlers.forEach(h => h(botSays('hello', 1)));
     });
     await act(async () => {
+      jest.advanceTimersByTime(20); // the row is in
+    });
+    await act(async () => {
       jest.advanceTimersByTime(200);
     });
     expect(toEnd).toHaveBeenCalled();
@@ -1219,6 +1222,9 @@ describe('showing the latest messages only', () => {
     toEnd.mockClear();
     await act(async () => {
       mockWs.handlers.forEach(h => h(botSays('again', 2)));
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(20); // the row is in
     });
     await act(async () => {
       jest.advanceTimersByTime(200);
@@ -1249,6 +1255,99 @@ describe('showing the latest messages only', () => {
       list.props.onLayout({nativeEvent: {layout: {x: 0, y: 0, width: 360, height: 300}}});
     });
     expect(toEnd).toHaveBeenCalled();
+  });
+
+  /** The chat is loaded again from the server (a reconnect does that), with `rows` as the reply. */
+  const reload = async (rows: unknown[]) => {
+    mockGet.mockResolvedValue(rows);
+    await act(async () => {
+      mounted[mounted.length - 1].queryClient.invalidateQueries({queryKey: ['messages', 'bot-1']});
+    });
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        jest.advanceTimersByTime(10);
+      });
+    }
+  };
+  /** Long enough after opening that nothing from the opening is still in play. */
+  const longAfterOpening = async () => {
+    await act(async () => {
+      await new Promise<void>(resolve => setTimeout(resolve, 450));
+    });
+    jest.useFakeTimers();
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+  };
+
+  it('follows a message that comes with a reload of the chat, not only one that comes live', async () => {
+    const tree = await open(120);
+    await scrollTo(tree, 8400); // at the end
+    await longAfterOpening();
+    toEnd.mockClear();
+
+    // The connection was down when the message was sent: it comes with the
+    // reload that follows the reconnect.
+    await reload([...history(120), botSays('while-away', 1)]);
+    expect(bubbles(tree)[49].id).toBe('while-away');
+    await act(async () => tree.root.findByType(FlatList).props.onContentSizeChange(0, 9080));
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+
+    expect(toEnd).toHaveBeenCalled();
+    expect(byLabel(tree, /Go to the newest/)).toHaveLength(0);
+    expect(bubbles(tree)).toHaveLength(50);
+  });
+
+  it('counts a reloaded message for someone reading further up, also when the chat holds as many as the server gives', async () => {
+    const tree = await open(500);
+    expect(bubbles(tree)[0].id).toBe('m450');
+    await scrollTo(tree, 1200); // reading further up
+    await longAfterOpening();
+    toEnd.mockClear();
+
+    // The server returns its newest 500: the oldest is gone, a new one is there.
+    await reload([...history(500).slice(1), botSays('while-away', 1)]);
+
+    expect(toEnd).not.toHaveBeenCalled();
+    expect(byLabel(tree, '1 new message. Go to the newest')).toHaveLength(1);
+    // The rows being read are the same rows: one more below them.
+    expect(bubbles(tree)).toHaveLength(51);
+    expect(bubbles(tree)[0].id).toBe('m450');
+    expect(bubbles(tree)[50].id).toBe('while-away');
+  });
+
+  it('still follows after a quote was tapped whose original is already in view', async () => {
+    mockChatName = 'Sam';
+    const rows: any[] = history(6);
+    rows[5] = {...rows[5], replyToId: 'm3', replyTo: {id: 'm3', senderId: 'user-1', preview: 'message 3', kind: 'text'}};
+    mockGet.mockResolvedValue(rows);
+    const tree = await renderScreen();
+    await flushUntil(() => bubbles(tree).length === 6);
+    const toIndex = jest.spyOn(FlatList.prototype, 'scrollToIndex').mockImplementation(() => {});
+    await longAfterOpening();
+
+    // The whole chat fits the screen: going to the original moves nothing,
+    // so no scroll report follows the tap.
+    const newest = tree.root
+      .findAll(n => typeof n.type !== 'string' && n.props.message?.id === 'm5' && 'isOwnMessage' in n.props)[0];
+    await act(async () => newest.props.onPressQuote());
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    toEnd.mockClear();
+
+    await act(async () => {
+      mockWs.handlers.forEach(h => h(botSays('next', 1)));
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+
+    expect(toEnd).toHaveBeenCalled();
+    expect(byLabel(tree, /Go to the newest/)).toHaveLength(0);
+    toIndex.mockRestore();
   });
 
   it('shows the rows back to a quoted original that is further up than the page, and goes to it', async () => {
@@ -1291,6 +1390,9 @@ describe('showing the latest messages only', () => {
       ? {id: 'sent-1', senderId: 'user-1', receiverId: 'bot-1', content: 'on my way', createdAt: new Date(Date.UTC(2026, 11, 2)).toISOString()}
       : {}));
     await act(async () => mockInput.onSend('on my way'));
+    await act(async () => {
+      jest.advanceTimersByTime(20); // the row is in
+    });
     await act(async () => {
       jest.advanceTimersByTime(200);
     });

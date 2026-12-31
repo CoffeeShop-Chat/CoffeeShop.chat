@@ -54,6 +54,40 @@ export function earlierState(input: {
 }
 
 /**
+ * What came in since the list was last looked at, however it came: live, with
+ * a send, or with a reload of the chat (after a reconnect, or when a bot's
+ * reply was fetched because the live connection was down).
+ *
+ * `lastNewestId` and `prevTotal` describe the list as it was. New is what
+ * stands after the row that was the newest then. Two things that measure
+ * cannot see are covered by how much the list grew: a row placed before that
+ * one, and that one being gone, which is a message still being sent taking its
+ * server id in the same place, or a removed message. A list that was empty is
+ * a chat being opened: nothing in it is "new".
+ *
+ * The count is not simply the growth: a chat that holds as many messages as
+ * the server returns stays the same length when a reload brings a new one.
+ */
+export function addedSince<T extends {id: string}>(
+  all: readonly T[],
+  lastNewestId: string | null,
+  prevTotal: number,
+): {count: number; rows: T[]} {
+  if (lastNewestId === null) return {count: 0, rows: []};
+  const grown = Math.max(0, all.length - prevTotal);
+  let at = -1;
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (all[i].id === lastNewestId) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) return {count: grown, rows: grown ? all.slice(all.length - grown) : []};
+  const rows = all.slice(at + 1);
+  return {count: Math.max(rows.length, grown), rows};
+}
+
+/**
  * How many to show after the chat's messages changed.
  *
  * At the newest message the window slides: one page, and the oldest rows leave
@@ -62,15 +96,14 @@ export function earlierState(input: {
  */
 export function afterMessagesChanged(input: {
   shown: number;
-  prevTotal: number;
   total: number;
+  added: number;
   atEnd: boolean;
   page?: number;
 }): number {
-  const {shown, prevTotal, total, atEnd, page = CHAT_PAGE} = input;
+  const {shown, total, added, atEnd, page = CHAT_PAGE} = input;
   if (total <= page || atEnd) return page;
-  const added = Math.max(0, total - prevTotal);
-  return Math.max(page, Math.min(total, shown + added));
+  return Math.max(page, Math.min(total, shown + Math.max(0, added)));
 }
 
 /** What a screen reader says for the "new messages below" marker. */

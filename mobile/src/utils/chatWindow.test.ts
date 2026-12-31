@@ -1,5 +1,6 @@
 import {
   CHAT_PAGE,
+  addedSince,
   afterMessagesChanged,
   earlierState,
   newBelowHint,
@@ -53,28 +54,71 @@ describe('what stands above the oldest message shown', () => {
 
 describe('how many to show after the chat changed', () => {
   it('slides along at the newest message: the oldest rows leave as new ones arrive', () => {
-    expect(afterMessagesChanged({shown: 50, prevTotal: 120, total: 123, atEnd: true})).toBe(50);
+    expect(afterMessagesChanged({shown: 50, total: 123, added: 3, atEnd: true})).toBe(50);
   });
 
   it('goes back to 50 at the newest message, even after earlier ones were opened', () => {
-    expect(afterMessagesChanged({shown: 150, prevTotal: 200, total: 201, atEnd: true})).toBe(50);
+    expect(afterMessagesChanged({shown: 150, total: 201, added: 1, atEnd: true})).toBe(50);
   });
 
   it('keeps every row in place for someone reading further up: the list only grows below', () => {
-    expect(afterMessagesChanged({shown: 150, prevTotal: 200, total: 203, atEnd: false})).toBe(153);
-    expect(afterMessagesChanged({shown: 50, prevTotal: 120, total: 121, atEnd: false})).toBe(51);
+    expect(afterMessagesChanged({shown: 150, total: 203, added: 3, atEnd: false})).toBe(153);
+    expect(afterMessagesChanged({shown: 50, total: 121, added: 1, atEnd: false})).toBe(51);
   });
 
   it('does not grow when nothing was added, and never shows more than there are', () => {
-    expect(afterMessagesChanged({shown: 150, prevTotal: 200, total: 200, atEnd: false})).toBe(150);
+    expect(afterMessagesChanged({shown: 150, total: 200, added: 0, atEnd: false})).toBe(150);
     // A reload came back shorter (a deleted conversation, a trimmed history).
-    expect(afterMessagesChanged({shown: 150, prevTotal: 200, total: 80, atEnd: false})).toBe(80);
-    expect(afterMessagesChanged({shown: 50, prevTotal: 0, total: 0, atEnd: true})).toBe(50);
+    expect(afterMessagesChanged({shown: 150, total: 80, added: 0, atEnd: false})).toBe(80);
+    expect(afterMessagesChanged({shown: 50, total: 0, added: 0, atEnd: true})).toBe(50);
   });
 
   it('fills up to 50 when a short chat grows', () => {
-    expect(afterMessagesChanged({shown: 50, prevTotal: 3, total: 4, atEnd: true})).toBe(50);
-    expect(afterMessagesChanged({shown: 50, prevTotal: 3, total: 4, atEnd: false})).toBe(50);
+    expect(afterMessagesChanged({shown: 50, total: 4, added: 1, atEnd: true})).toBe(50);
+    expect(afterMessagesChanged({shown: 50, total: 4, added: 1, atEnd: false})).toBe(50);
+  });
+});
+
+describe('what came in since the list was last looked at', () => {
+  const list = (...ids: string[]) => ids.map(id => ({id}));
+  const ids = (found: {rows: {id: string}[]}) => found.rows.map(r => r.id);
+
+  it('is what stands after the row that was the newest', () => {
+    const found = addedSince(list('a', 'b', 'c', 'd'), 'b', 2);
+    expect(found.count).toBe(2);
+    expect(ids(found)).toEqual(['c', 'd']);
+  });
+
+  it('is nothing when the list only changed in place (a message read, a reload of the same rows)', () => {
+    expect(addedSince(list('a', 'b'), 'b', 2)).toEqual({count: 0, rows: []});
+  });
+
+  it('is nothing while a chat is being opened', () => {
+    expect(addedSince(list('a', 'b', 'c'), null, 0)).toEqual({count: 0, rows: []});
+  });
+
+  it('sees a new message in a chat that stays the same length (the server gives its newest 500)', () => {
+    // 'a' left at the top as 'd' came in below.
+    const found = addedSince(list('b', 'c', 'd'), 'c', 3);
+    expect(found.count).toBe(1);
+    expect(ids(found)).toEqual(['d']);
+  });
+
+  it('does not take a message still being sent getting its server id for a new one', () => {
+    expect(addedSince(list('a', 'srv-1'), 'temp-1', 2)).toEqual({count: 0, rows: []});
+    // The same, with a reply that came in at that very moment.
+    const found = addedSince(list('a', 'srv-1', 'reply'), 'temp-1', 2);
+    expect(found.count).toBe(1);
+    expect(ids(found)).toEqual(['reply']);
+  });
+
+  it('counts a row that was placed before the newest one (its time was earlier)', () => {
+    expect(addedSince(list('a', 'late', 'b'), 'b', 2).count).toBe(1);
+  });
+
+  it('is nothing when messages were removed', () => {
+    expect(addedSince(list('a'), 'c', 3)).toEqual({count: 0, rows: []});
+    expect(addedSince(list(), 'c', 3)).toEqual({count: 0, rows: []});
   });
 });
 
