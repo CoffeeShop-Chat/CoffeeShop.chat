@@ -1,5 +1,7 @@
 import React, {useState, useEffect, useRef, useCallback, useMemo} from 'react';
 import {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   View,
   StyleSheet,
   FlatList,
@@ -16,6 +18,16 @@ import apiClient from '@services/apiClient';
 import {refreshChatLists} from '@services/chatLists';
 import {coalesce} from '@utils/coalesce';
 import {followEnd} from '@utils/followEnd';
+import {
+  CHAT_PAGE,
+  SERVER_HISTORY_LIMIT,
+  afterMessagesChanged,
+  earlierState,
+  showEarlier,
+  shownMessages,
+} from '@utils/chatWindow';
+import {EarlierMessages} from '@components/EarlierMessages';
+import {NewMessagesBelow} from '@components/NewMessagesBelow';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {useWebSocket} from '@contexts/WebSocketContext'; // For receiving messages
 import {useUser} from '@contexts/UserContext';
@@ -59,6 +71,15 @@ const MARK_READ_DELAY_MS = 500;
 // After the last "go to the newest message" of a burst, go once more: longer
 // than a scroll animation, short enough to pass for part of the same movement.
 const END_SETTLE_MS = 350;
+// Closer to the end than this counts as being at the newest message: it is
+// still on screen, and a nudge of the list is not a decision to stop following.
+const AT_END_PX = 80;
+// While the list is on its way to the newest message (our own request), the
+// places it reports on the way do not mean the person left it. Longer than a
+// scroll animation plus the settling pass.
+const HEADING_MS = 700;
+// The first row on screen keeps its place when rows are added above it.
+const KEEP_VISIBLE_ROWS = {minIndexForVisible: 0};
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -213,9 +234,17 @@ export function ChatScreen() {
   // believes its end is: exact only while the last row's measured place is still
   // valid, otherwise the average row height times the row count, which in a long
   // chat can be many screens short. The scroll view underneath knows its real end.
+  // Whether the person is at the newest message. Android leaves out scroll
+  // reports that come too soon after the last one, and a list on its way to
+  // the end reports places short of it, so this is not simply the last report:
+  // our own request to go there sets it, and reports on the way do not unset it.
+  const atEnd = useRef(true);
+  const headingUntil = useRef(0);
   const toNewest = useMemo(
     () =>
       followEnd(animated => {
+        atEnd.current = true;
+        headingUntil.current = Date.now() + HEADING_MS;
         const list = flatListRef.current;
         const view = list?.getScrollResponder?.() as
           | {scrollToEnd?: (options: {animated: boolean}) => void}
@@ -230,6 +259,32 @@ export function ChatScreen() {
     [],
   );
   useEffect(() => () => toNewest.stop(), [toNewest]);
+
+  // The chat lays out its newest messages only (utils/chatWindow.ts): this many.
+  const [shownCount, setShownCount] = useState(CHAT_PAGE);
+  // Messages that arrived while the person was reading further up.
+  const [newBelow, setNewBelow] = useState(0);
+  const lastTotal = useRef(0);
+  const pendingOriginal = useRef<string | null>(null);
+
+  // A message was added. Your own always takes you to it. Someone else's does
+  // only while you are at the newest message; further up it is counted instead,
+  // where the list is seen to have grown (below).
+  const arrived = useCallback(
+    (own: boolean) => {
+      if (!own && !atEnd.current) return;
+      // Heading there from this moment, not from when the pass is made: as
+      // the new row comes in and the oldest leaves, the list reports places
+      // short of its new end, and a second message may follow at once.
+      atEnd.current = true;
+      headingUntil.current = Date.now() + HEADING_MS;
+      setNewBelow(0);
+      setTimeout(() => {
+        toNewest.go(true);
+      }, 100);
+    },
+    [toNewest],
+  );
 
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
   const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
@@ -329,10 +384,7 @@ export function ChatScreen() {
         old ? [...old, optimisticMessage] : [optimisticMessage],
       );
 
-      // Scroll to bottom
-      setTimeout(() => {
-        toNewest.go(true);
-      }, 100);
+      arrived(true);
 
       return {tempId};
     },
@@ -342,10 +394,7 @@ export function ChatScreen() {
         mergeMessage(old, newMessage, context?.tempId),
       );
 
-      // Scroll to bottom
-      setTimeout(() => {
-        toNewest.go(true);
-      }, 100);
+      arrived(true);
 
       // A bot answers over the live connection. While that is down, load the
       // chat again to show the reply the server has saved.
@@ -394,10 +443,7 @@ export function ChatScreen() {
         },
       );
 
-      // Scroll to bottom
-      setTimeout(() => {
-        toNewest.go(true);
-      }, 100);
+      arrived(true);
     },
     onError: (error: any) => {
       void contact.refetch();
@@ -451,10 +497,7 @@ export function ChatScreen() {
           mergeMessage(old, message),
         );
 
-        // Scroll to bottom
-        setTimeout(() => {
-          toNewest.go(true);
-        }, 100);
+        arrived(message.senderId === user?.id);
 
         // It is marked read by the effect below, once it is in the list.
         if (message.senderId === userId) {
@@ -464,7 +507,7 @@ export function ChatScreen() {
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, onMessage, typingWatch, toNewest]);
+  }, [userId, user?.id, queryClient, onMessage, typingWatch, arrived]);
 
   // WebSocket: the person in this chat has just read my messages. Without this
   // the ticks changed only after leaving the chat and coming back.
@@ -524,6 +567,65 @@ export function ChatScreen() {
     [messagesData],
   );
   const activeQuestion = isTriviaBot(username) ? activeTriviaIndex(messages, userId) : -1;
+  const activeQuestionId = activeQuestion >= 0 ? messages[activeQuestion]?.id : undefined;
+
+  // Only the newest rows are laid out, all of them mounted. At the newest
+  // message the window slides along; further up it only grows below.
+  const visible = useMemo(() => shownMessages(messages, shownCount), [messages, shownCount]);
+  const total = messages.length;
+  useEffect(() => {
+    const prevTotal = lastTotal.current;
+    lastTotal.current = total;
+    const reading = !atEnd.current;
+    setShownCount(shown => afterMessagesChanged({shown, prevTotal, total, atEnd: !reading}));
+    // Counted from the list itself, so a message delivered twice counts once.
+    if (reading && total > prevTotal) setNewBelow(count => count + (total - prevTotal));
+  }, [total]);
+  const earlier = earlierState({total, shown: shownCount, serverLimit: SERVER_HISTORY_LIMIT});
+
+  // The person goes, or is taken, somewhere else in the list: no pass to the
+  // newest message still due may undo that.
+  const leaveEnd = () => {
+    toNewest.cancel();
+    headingUntil.current = 0;
+    atEnd.current = false;
+  };
+
+  // The rows above come in and the row being read stays where it is: that is
+  // the list's own doing (maintainVisibleContentPosition, below), not a scroll
+  // from here.
+  const revealEarlier = () => {
+    leaveEnd();
+    setShownCount(shown => showEarlier(lastTotal.current, shown));
+  };
+
+  // Every scroll report, and where a drag or a fling came to rest.
+  const onListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const {contentOffset, layoutMeasurement, contentSize} = event.nativeEvent;
+    const end = contentSize.height - (contentOffset.y + layoutMeasurement.height) <= AT_END_PX;
+    if (!end && Date.now() < headingUntil.current) return; // on its way there
+    atEnd.current = end;
+    if (end) setNewBelow(count => (count ? 0 : count));
+  };
+
+  const goToRow = (messageId: string, rows: MessagesResponse) => {
+    const index = rows.findIndex(m => m.id === messageId);
+    if (index < 0) return;
+    try {
+      flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
+    } catch {
+      // Not laid out yet; onScrollToIndexFailed tries again.
+    }
+  };
+  // A quote's original further back than what is shown: once the rows up to it
+  // are there, go to it.
+  useEffect(() => {
+    const id = pendingOriginal.current;
+    if (!id) return;
+    pendingOriginal.current = null;
+    const timer = setTimeout(() => goToRow(id, visible), 80);
+    return () => clearTimeout(timer);
+  }, [visible]);
   const cues = messages.filter(m => {
     if (m.senderId !== userId || m.receiverId !== user?.id || !m.safetyPrompt) return false;
     if (!quietAfter) return true;
@@ -573,11 +675,14 @@ export function ChatScreen() {
     const index = messages.findIndex(m => m.id === messageId);
     if (index < 0) return;
     // A pass to the newest message that is still due must not undo this.
-    toNewest.cancel();
-    try {
-      flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
-    } catch {
-      // Not laid out yet; onScrollToIndexFailed tries again.
+    leaveEnd();
+    const needed = messages.length - index;
+    if (needed > shownCount) {
+      // Further back than what is shown: show the rows up to it, then go.
+      pendingOriginal.current = messageId;
+      setShownCount(needed);
+    } else {
+      goToRow(messageId, visible);
     }
     setHighlightedId(messageId);
     if (highlightTimer.current) clearTimeout(highlightTimer.current);
@@ -632,7 +737,7 @@ export function ChatScreen() {
   };
 
   // Render message item
-  const renderMessage = ({item, index}: {item: Message; index: number}) => {
+  const renderMessage = ({item}: {item: Message}) => {
     const isThisPlaying = currentlyPlayingId === item.id && audioIsPlaying;
     const isOwnMessage = item.senderId === user?.id;
 
@@ -650,7 +755,7 @@ export function ChatScreen() {
         <View style={styles.triviaContainer}>
           <TriviaTicket
             data={trivia}
-            disabled={index !== activeQuestion || !!contact.data?.paused}
+            disabled={item.id !== activeQuestionId || !!contact.data?.paused}
             onAnswer={n => handleSendMessage(String(n))}
           />
         </View>
@@ -826,18 +931,49 @@ export function ChatScreen() {
           </View>
         ) : (
           <>
+            <View style={styles.listFrame}>
             <FlatList
               ref={flatListRef}
-              data={messages}
+              data={visible}
               keyExtractor={item => item.id}
               renderItem={renderMessage}
               contentContainerStyle={styles.messagesList}
               ListEmptyComponent={renderEmptyState}
-              onContentSizeChange={() => toNewest.go(false)}
-              onLayout={() => toNewest.go(false)}
+              ListHeaderComponent={<EarlierMessages state={earlier} onShow={revealEarlier} />}
+              // Every shown row stays mounted, so no height is estimated: a
+              // list that estimates cannot rest at its end (utils/chatWindow.ts).
+              // The list never unmounts its first `initialNumToRender` rows,
+              // whatever is on screen, so that number is kept at the row count.
+              initialNumToRender={Math.max(CHAT_PAGE, visible.length)}
+              maxToRenderPerBatch={Math.max(CHAT_PAGE, visible.length)}
+              windowSize={201}
+              // Rows added above ("Show earlier messages") leave the rows on
+              // screen where they are. The platform does this as it mounts the
+              // rows; a scroll sent from here afterwards can arrive before they
+              // are mounted and be cut short, and shows the wrong rows meanwhile.
+              maintainVisibleContentPosition={KEEP_VISIBLE_ROWS}
+              // A new height is not by itself a reason to move: it is followed
+              // only just after one (see followEnd). The frame changing is one:
+              // the chat was laid out, or the keyboard or the reply bar moved it.
+              onContentSizeChange={(_width, height) => toNewest.sized(height)}
+              // For someone at the newest message only: the keyboard or the
+              // reply bar must not take a reader away from what they read.
+              onLayout={() => {
+                if (atEnd.current) toNewest.go(false);
+              }}
+              // Every report: at a higher throttle Android drops the last
+              // one of a scroll, and the list would not know where it stopped.
+              onScroll={onListScroll}
+              scrollEventThrottle={16}
+              onScrollEndDrag={onListScroll}
+              onMomentumScrollEnd={onListScroll}
               // Someone who starts to scroll is reading: the pass still due
-              // must not pull the list from under their finger.
-              onScrollBeginDrag={() => toNewest.cancel()}
+              // must not pull the list from under their finger. Where they
+              // end up is for the reports that follow to say.
+              onScrollBeginDrag={() => {
+                toNewest.cancel();
+                headingUntil.current = 0;
+              }}
               onScrollToIndexFailed={info => {
                 // The row has not been measured yet: go near it, then to it.
                 flatListRef.current?.scrollToOffset({
@@ -857,6 +993,15 @@ export function ChatScreen() {
                 }, 80);
               }}
             />
+            <NewMessagesBelow
+              count={newBelow}
+              onPress={() => {
+                atEnd.current = true;
+                setNewBelow(0);
+                toNewest.go(true);
+              }}
+            />
+            </View>
 
             {/* Typing Indicator */}
             {isOtherUserTyping && <TypingIndicator username={username} />}
@@ -923,6 +1068,8 @@ const styles = StyleSheet.create({
   messagesContainer: {
     flex: 1,
   },
+  // Holds the list and what floats over it (the "new messages below" marker).
+  listFrame: {flex: 1},
   messagesList: {
     paddingVertical: 8,
     flexGrow: 1,

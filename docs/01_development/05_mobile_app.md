@@ -135,7 +135,7 @@ Screens are organised into three sub-directories that mirror the navigation flow
 | File | Description |
 |------|-------------|
 | `ActiveUsersScreen.tsx` | Nearby/active users list |
-| `ChatScreen.tsx` | Real-time chat with a user |
+| `ChatScreen.tsx` | Real-time chat with a user. Lays out the newest 50 messages, all of them mounted, and offers the earlier ones 50 at a time ("Show earlier messages"); someone reading further up is not pulled down by a new message and sees a "new" marker instead (`utils/chatWindow.ts`, `utils/followEnd.ts`) |
 | `ConversationsScreen.tsx` | Conversation inbox |
 | `FeedScreen.tsx` | Local/global post feed |
 | `CreatePostScreen.tsx` | New post form |
