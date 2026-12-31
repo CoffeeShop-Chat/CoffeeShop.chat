@@ -453,6 +453,28 @@ and on 2026-12-26, after 15 deploys in four days, the 72 GB disk was 78% full (4
 14 old images). When the disk is full the build fails first, then Postgres stops accepting
 writes. Check with `df -h /` and `docker system df`.
 
+**A change to `deploy/Caddyfile` is not applied by the steps above**: they switch only the
+app. `caddy reload` inside the container does not help either. The file is mounted by
+itself, and git replaces it with a new file on checkout, so the running container still
+holds the old one (checked 2026-12-31: host says "new", container says "old", until the
+container is restarted). After the checkout holds the new file, restart the proxy:
+
+```bash
+$C restart caddy                                   # every open connection drops for a few seconds
+```
+
+or recreate it, which does the same and also throws away the proxy's old log with the old
+container:
+
+```bash
+$C up -d --no-deps --force-recreate caddy
+```
+
+Recreate when the old log must go, as on the day the token filter was added (see
+`docs/08_security/01_security_baseline.md` §7). Either way, check afterwards that the site
+answers and that the container holds the new file: `docker exec geowhisper-caddy-1 grep -c
+"replace token REDACTED" /etc/caddy/Caddyfile` prints `1` (it printed `0` before the filter).
+
 **The schema step is guarded** (`npm run db:push:guarded` → `scripts/guardedDbPush.ts`,
 `server/schemaGuard.ts`). A bare `drizzle-kit push --force` has two traps, both reproduced
 on 2026-12-26: it drops every table and column the code does not declare, and it exits 0

@@ -162,6 +162,8 @@ Logged event types include: `SESSION_CREATED`, `SESSION_EXPIRED`, `SESSION_DELET
 
 Production API responses omit response-body echo from access logs; the access logger only records method, path, status code, and duration. Full request/response bodies are only logged in `NODE_ENV=development`.
 
+**The proxy's log (since 2026-12-31).** The mobile app sends its session token in the address of its live connection (`/ws?token=…`). Caddy has no access log, but it writes the address of every request that **fails**, query string included, and a 502 while the app restarts is enough. On 2026-12-31 the proxy's log on production held 20 such lines (counted, not read out), written since 2026-12-20. `deploy/Caddyfile` now blanks the token in everything Caddy logs (`request>uri query { replace token REDACTED }` in the global `log` block; checked on the `caddy:2` image, 2.11.4, where the line reads `"uri":"/ws?token=REDACTED"`), pinned by `tests/unit/proxyLogFilter.test.ts`. The old lines live in the proxy container's Docker log and go only when that container is recreated. Database backups do not contain Docker logs. Moving the token out of the address (a header, or a first message on the socket) would remove the cause and is still open.
+
 > **Deferred:** an immutable / append-only audit log is not yet implemented (Tier 2). The current log files are mutable on disk; integrity protection and tamper-evidence are future work.
 
 ---
