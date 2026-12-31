@@ -11,6 +11,7 @@ import {useNavigation} from '@react-navigation/native';
 import {useUser} from '@contexts/UserContext';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import apiClient from '@services/apiClient';
+import {errorText} from '@utils/apiError';
 
 export function LoginScreen() {
   const theme = useAppTheme();
@@ -35,15 +36,15 @@ export function LoginScreen() {
     setError(null);
 
     try {
-      const response = await apiClient.post<{user: any}>('/api/login', {
+      const response = await apiClient.post<{user: any}>('/api/auth/login', {
         email,
         password,
       });
 
       setUser(response.user);
       // Navigation will automatically redirect to main app
-    } catch (err: any) {
-      setError(err.message || 'Login failed. Please check your credentials.');
+    } catch (err) {
+      setError(errorText(err, 'Login failed. Please check your credentials.'));
       setLoading(false);
     }
   };
@@ -159,7 +160,7 @@ export function LoginScreen() {
           <View style={styles.alternatives}>
             <Button
               mode="outlined"
-              onPress={() => navigation.navigate('Register' as never)}
+              onPress={() => navigation.navigate('Invite' as never)}
               disabled={loading}
               style={styles.button}>
               Create New Account

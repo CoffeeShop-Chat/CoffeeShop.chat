@@ -190,10 +190,9 @@ class ApiClient {
     // Endpoints that don't require CSRF protection (login/registration only)
     const csrfExemptEndpoints = [
       '/api/users/anonymous',
-      '/api/register',
-      '/api/login',
       '/api/auth/login',
       '/api/auth/magic-link',
+      '/api/auth/password-reset',
       '/api/invite/validate',
       '/api/invite/request',
       '/api/join/check',
@@ -203,7 +202,9 @@ class ApiClient {
     const stateChangingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
     const requiresCsrf =
       stateChangingMethods.includes(method.toUpperCase()) &&
-      !csrfExemptEndpoints.includes(endpoint);
+      !csrfExemptEndpoints.includes(endpoint) &&
+      // Finishing a reset: the emailed token is the credential.
+      !endpoint.startsWith('/api/auth/password-reset/');
 
     if (requiresCsrf) {
       let csrfToken = await this.getCsrfToken(server);
@@ -298,7 +299,9 @@ class ApiClient {
           );
         }
 
-        if (response.status === 401) {
+        // A refused sign-in (locked, or email not verified) is not an expired
+        // session: it falls through so the server's reason is shown.
+        if (response.status === 401 && endpoint !== '/api/auth/login') {
           // Clear stored credentials on 401 — for the server that said so, no other
           await this.clearSession(server);
           throw new Error('Session expired. Please log in again.');

@@ -27,7 +27,7 @@ There is no generic `sessions`/`connect-pg-simple` table — the app uses custom
 
 Users who link an email address gain password-based login:
 
-1. User registers or links an email via `POST /api/auth/register`, supplying email, password, and optional username.
+1. A user links an email to their account via `POST /api/users/link-email`, supplying email and password. There is no separate email registration route.
 2. The server creates a row in `userCredentials` with a bcrypt hash (`bcrypt.hash(password, 12)` — **12 salt rounds**, defined as `SALT_ROUNDS = 12` in `server/passwordUtils.ts`).
 3. A verification token is emailed via Resend. The account cannot log in with a password until `emailVerified = true`.
 4. On login (`POST /api/auth/login`), the server runs bcrypt unconditionally — a dummy hash is used when the account does not exist or has no password — so response time does not reveal whether the email is registered. The response returns a **uniform generic 400** for unknown email, wrong password, unverified account, and passwordless accounts alike. Lock state and email-verification state are disclosed only after a correct password is supplied.
@@ -41,6 +41,10 @@ Password strength requirements enforced by `validatePasswordStrength()` in `serv
 - At least one lowercase letter
 - At least one digit
 - At least one special character
+
+### Password reset
+
+The emailed link opens the website's `/password-reset/:token` page, which posts `{ newPassword }` to `POST /api/auth/password-reset/:token`. The token is the credential, so both clients send this request (and the reset request itself) without a CSRF token: the visitor is signed out and cannot have one. Pinned by `tests/integration/passwordResetFromClient.test.ts`.
 
 ### Password reset invalidates existing sessions
 

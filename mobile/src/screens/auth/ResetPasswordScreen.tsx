@@ -11,6 +11,8 @@ import {useNavigation, useRoute} from '@react-navigation/native';
 import {useUser} from '@contexts/UserContext';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import apiClient from '@services/apiClient';
+import {errorText} from '@utils/apiError';
+import {meetsPasswordRule, PASSWORD_RULE} from '@utils/passwordRules';
 
 export function ResetPasswordScreen() {
   const theme = useAppTheme();
@@ -29,7 +31,7 @@ export function ResetPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   // Validation
-  const passwordError = password && password.length < 8;
+  const passwordError = password && !meetsPasswordRule(password);
   const confirmPasswordError = confirmPassword && password !== confirmPassword;
 
   const canSubmit = password && confirmPassword && !passwordError && !confirmPasswordError && !loading;
@@ -42,7 +44,7 @@ export function ResetPasswordScreen() {
 
     try {
       const response = await apiClient.post<{message: string; user?: any}>(`/api/auth/password-reset/${token}`, {
-        password,
+        newPassword: password,
       });
 
       // If user is returned, log them in
@@ -52,8 +54,8 @@ export function ResetPasswordScreen() {
         // Otherwise, redirect to login
         navigation.navigate('Login' as never);
       }
-    } catch (err: any) {
-      setError(err.message || 'Failed to reset password. The link may have expired.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to reset password. The link may have expired.'));
       setLoading(false);
     }
   };
@@ -139,7 +141,7 @@ export function ResetPasswordScreen() {
                 }
               />
               <HelperText type="error" visible={!!passwordError}>
-                Password must be at least 8 characters
+                {PASSWORD_RULE}
               </HelperText>
             </View>
 
