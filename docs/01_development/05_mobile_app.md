@@ -53,7 +53,7 @@ implementation spec: `docs/superpowers/specs/2026-07-11-mobile-cafe-quotidien-th
   a hardcoded hex outside `cafeQuotidien.ts` (and `theme/duelTokens.ts`, below).
   `LocationSelector`, the five auth/onboarding screens (Onboarding, Invite, Landing, Terms,
   Location), the six legacy auth/onboarding screens
-  (`Login`/`Register`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup`, themed in
+  (`Login`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup`, themed in
   the v1.2 feedback wave) **and all five main tabs** (Discover, Chats, Feed, Profile, Duels)
   are fully converted; treat any new hex literal outside the theme modules as a bug. (The
   `BadgeChip` fixed palette in `components/badgeTheme.ts` is a documented exception.)
@@ -109,8 +109,7 @@ Screens are organised into three sub-directories that mirror the navigation flow
 |------|-------------|
 | `OnboardingScreen.tsx` | Welcome screen — first screen of the unauthenticated stack; shows an `Eyebrow` "invite only" (rule `code`) + a one-line note for every rule except `open` (via `joinApi.policyCached()`), nothing extra when open/unresolved; see "Closed-beta invite gate" and "Joining rules" below |
 | `InviteScreen.tsx` | Join gate (closed-beta invite gate) — first gating screen of the signup flow (reached from Onboarding's "Start Brewing"); see "Closed-beta invite gate" below |
-| `LoginScreen.tsx` | Email + password login |
-| `RegisterScreen.tsx` | Account registration |
+| `LoginScreen.tsx` | Email + password login (`POST /api/auth/login`); "Create New Account" leads to the normal sign-up (`InviteScreen`) |
 | `ForgotPasswordScreen.tsx` | Password reset request |
 | `ResetPasswordScreen.tsx` | New-password form (token from deep link) |
 | `MagicLinkScreen.tsx` | Magic-link login callback |

@@ -136,7 +136,7 @@ GeoWhisper uses **httpOnly cookie sessions** — there is no JWT or `Authorizati
 On `POST /api/users/anonymous`, the server inserts a row in `users`, then inserts a row in `anonymous_sessions` (UUID token, `expiresAt`). Web and mobile clients both receive the session through the HttpOnly `sessionToken` cookie.
 
 ### Registered Users (Email)
-`POST /api/login` validates credentials against `userCredentials.passwordHash` (bcrypt). On success the same custom `sessionToken` scheme is used — a row is issued in `anonymous_sessions` and set as an httpOnly `sessionToken` cookie (not express-session; there is no `connect.sid` cookie or `sessions` table). A successful password reset invalidates the user's existing sessions.
+`POST /api/auth/login` validates credentials against `userCredentials.passwordHash` (bcrypt). On success the same custom `sessionToken` scheme is used — a row is issued in `anonymous_sessions` and set as an httpOnly `sessionToken` cookie (not express-session; there is no `connect.sid` cookie or `sessions` table). A successful password reset invalidates the user's existing sessions.
 
 ### Admin Users
 Admin login (`POST /api/admin/login` in `server/adminRoutes.ts`) creates a row in `adminSessions` (24-hour TTL). The session token is returned in a response header and must be sent as `Authorization: Bearer <token>` on subsequent admin API calls.

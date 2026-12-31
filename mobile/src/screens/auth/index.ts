@@ -2,7 +2,6 @@ export {OnboardingScreen} from './OnboardingScreen';
 export {InviteScreen} from './InviteScreen';
 export {LandingContainer} from './LandingContainer';
 export {LandingScreen} from './LandingScreen';
-export {RegisterScreen} from './RegisterScreen';
 export {LoginScreen} from './LoginScreen';
 export {MagicLinkScreen} from './MagicLinkScreen';
 export {ForgotPasswordScreen} from './ForgotPasswordScreen';

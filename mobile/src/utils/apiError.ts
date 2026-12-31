@@ -17,3 +17,9 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/** The error's text for a person: without the leading "<status>: ". */
+export function errorText(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message.replace(/^\d{3}: /, '') : '';
+  return message || fallback;
+}

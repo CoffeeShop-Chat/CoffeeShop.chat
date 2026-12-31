@@ -10,6 +10,7 @@ import {
 import {useNavigation} from '@react-navigation/native';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import apiClient from '@services/apiClient';
+import {errorText} from '@utils/apiError';
 
 export function ForgotPasswordScreen() {
   const theme = useAppTheme();
@@ -37,8 +38,8 @@ export function ForgotPasswordScreen() {
       });
 
       setSuccess(true);
-    } catch (err: any) {
-      setError(err.message || 'Failed to send reset link. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to send reset link. Please try again.'));
       setLoading(false);
     }
   };

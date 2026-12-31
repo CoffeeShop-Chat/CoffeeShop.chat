@@ -596,7 +596,7 @@ function WaitingView({
         onPress={() => navigation.goBack()}>
         <Text style={styles.ghostBtnText}>Back to Duels</Text>
       </TouchableOpacity>
-      <Text style={styles.fineprint}>challenge expires in 48h if unplayed</Text>
+      <Text style={styles.fineprint}>the challenge expires if it isn't played in time</Text>
     </ScrollView>
   );
 }

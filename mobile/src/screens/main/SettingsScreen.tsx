@@ -16,6 +16,7 @@ import apiClient from '@services/apiClient';
 import {useServerInfo} from '@/hooks/useServerInfo';
 import {SignOutDialog} from '@components/SignOutDialog';
 import {ApiError} from '@utils/apiError';
+import {meetsPasswordRule, PASSWORD_RULE} from '@utils/passwordRules';
 import {signOutDeletesAccount, signOutRisk} from '@utils/signOutCopy';
 import {DELETE_ACCOUNT_CONFIRM, DELETE_ACCOUNT_SUBTITLE} from '@utils/deleteAccountCopy';
 import {exportMyData, ExportTooLargeError} from '@services/dataExport';
@@ -208,8 +209,8 @@ export function SettingsScreen() {
       return;
     }
 
-    if (password.length < 8) {
-      Alert.alert('Error', 'Password must be at least 8 characters');
+    if (!meetsPasswordRule(password)) {
+      Alert.alert('Error', PASSWORD_RULE);
       return;
     }
 
@@ -743,7 +744,7 @@ export function SettingsScreen() {
             />
 
             <Text variant="bodySmall" style={{marginTop: 12, color: theme.colors.onSurfaceVariant}}>
-              Password must be at least 8 characters
+              {PASSWORD_RULE}
             </Text>
           </Dialog.Content>
           <Dialog.Actions>

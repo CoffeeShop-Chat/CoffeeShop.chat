@@ -5,7 +5,7 @@ import { Check, X, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { apiRequest } from '@/lib/queryClient';
+import { completePasswordReset } from '@/lib/passwordReset';
 import { useToast } from '@/hooks/use-toast';
 import { AuthStatusScreen } from '@/components/auth/AuthStatusScreen';
 import { cn } from '@/lib/utils';
@@ -21,10 +21,7 @@ export default function PasswordReset() {
   const [status, setStatus] = useState<'input' | 'success' | 'error'>('input');
 
   const resetMutation = useMutation({
-    mutationFn: async (data: { password: string }) => {
-      const response = await apiRequest('POST', `/api/auth/password-reset/${params?.token}`, data);
-      return response.json();
-    },
+    mutationFn: (data: { password: string }) => completePasswordReset(params?.token ?? '', data.password),
     onSuccess: () => {
       setStatus('success');
       // Redirect to home after 3 seconds

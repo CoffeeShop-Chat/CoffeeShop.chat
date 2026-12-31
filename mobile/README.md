@@ -28,7 +28,6 @@ React Native Android application for CoffeeShop.Chat with complete feature parit
 
 **Phase 2:**
 - ✅ OnboardingScreen with all authentication options
-- ✅ RegisterScreen for email/password registration
 - ✅ LoginScreen for email/password login
 - ✅ MagicLinkScreen for passwordless login
 - ✅ Deep link handling for email verification (`coffeeshop://verify?token=xxx`)

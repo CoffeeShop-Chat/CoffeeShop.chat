@@ -43,7 +43,8 @@ async function throwIfResNotOk(res: Response) {
       throw new Error('Could not verify this request. Refresh the page and try again.');
     }
     
-    if (res.status === 401) {
+    // A refused sign-in is not an expired session: show the server's reason.
+    if (res.status === 401 && !isPasswordLogin(res.url)) {
       throw new Error('Session expired. Please log in again.');
     }
     
@@ -68,6 +69,9 @@ let onSessionExpired: (() => void) | null = null;
 
 /** True for endpoints authenticated by the admin session rather than the user session. */
 const isAdminUrl = (url: string): boolean => url.startsWith('/api/admin/');
+
+/** A 401 from here means a locked or unverified account, not a lost session. */
+const isPasswordLogin = (url: string | undefined): boolean => !!url?.endsWith('/api/auth/login');
 
 export function setCsrfTokenGetter(getter: () => string | null) {
   userCsrf.get = getter;
@@ -133,7 +137,9 @@ export async function apiRequest(
   // Add CSRF token for state-changing requests (except exempt endpoints)
   const stateChangingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
   const requiresCsrf = stateChangingMethods.includes(method.toUpperCase()) && 
-                       !csrfExemptEndpoints.includes(url);
+                       !csrfExemptEndpoints.includes(url) &&
+                       // Finishing a reset: the emailed token is the credential.
+                       !url.startsWith('/api/auth/password-reset/');
 
   const adminRequest = isAdminUrl(url);
 
@@ -198,7 +204,7 @@ export async function apiRequest(
   if (res.status === 401 && adminRequest && typeof window !== "undefined") {
     window.dispatchEvent(new Event("admin-session-expired"));
   }
-  if (res.status === 401 && onSessionExpired && !adminRequest) {
+  if (res.status === 401 && onSessionExpired && !adminRequest && !isPasswordLogin(url)) {
     onSessionExpired();
   }
 
