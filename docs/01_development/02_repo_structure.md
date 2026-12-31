@@ -182,6 +182,7 @@ server/
 ├── triviaImportStats.ts   # Prints trivia DB statistics (npm run trivia:stats)
 ├── seedSupportFaqs.ts     # SupportBot's stock answers; adds the missing ones at every boot
 ├── supportCounts.ts       # Counts questions put to SupportBot and the ones without an answer (no text kept)
+├── httpTimeouts.ts        # Keeps idle connections longer than the proxy in front reuses them (HTTP_KEEP_ALIVE_SECONDS)
 ├── moderationNotices.ts   # SupportBot moderation notices — warn/restrict DMs; DI-initialized from routes
 ├── contentFlagger.ts      # Pure local keyword scanner (scanText) — csae, solicitation, contact, link, scam, slur
 ├── contentFlaggerTerms.ts # Operator-editable word lists for the flagger

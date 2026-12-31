@@ -59,6 +59,17 @@ Four things that have burned deployments before — read before starting:
    **recreates the `db` container** — a few seconds of database restart — so do it at a
    quiet time.
 
+6. **The app must keep idle connections longer than the proxy reuses them** (2026-12-31).
+   Caddy keeps its connections to the app for reuse for two minutes. Node closes an idle
+   one after about five seconds unless told otherwise, and the proxy only finds out when
+   it writes to it: the request it sent at that moment is lost. Caddy repeats a GET by
+   itself; a POST comes back as a **502**, which the app shows as "Message not sent".
+   Production saw six of these in two hours of steady play, all on POSTs. The app now
+   keeps idle connections for 130 seconds (`server/httpTimeouts.ts`,
+   `HTTP_KEEP_ALIVE_SECONDS`). If you put another proxy or a load balancer in front, set
+   that value above the proxy's own idle time. To check: `docker logs geowhisper-caddy-1
+   2>&1 | grep -c "connection reset by peer"` should not grow between deploys.
+
 ---
 
 ## Runbook
