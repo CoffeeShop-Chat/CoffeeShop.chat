@@ -20,7 +20,7 @@ GeoWhisper ships two first-party bots: **TriviaBot** and **SupportBot**. Both ar
 
 The built-in dataset (`server/seedTriviaQuestions.ts`) ships **225 hand-written sample questions**: 15 for each of the 15 interests in `shared/constants.ts#INTERESTS` (5 easy, 5 medium, 5 hard). Science, Politics, Movies, Photography and Anime were added on 2026-12-16; before that a fresh install had no questions in those five. `tests/unit/seedTriviaQuestions.test.ts` fails if an interest drops below 15 questions or loses a difficulty. The startup log reports the array's real length. This is the fallback if no external import has been run.
 
-**Current state (2026-12-31):** 9,861 servable questions. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
+**Current state (2026-12-31):** 9,960 servable questions. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
 
 **Quality check and clean-up, 2026-12-11.** A 1% random sample of production (121 questions) found ~98% of answers correct but two systemic problems, both fixed on production that day:
 - **Mis-filed imports.** The importers mapped whole source categories ("General Knowledge", "History", "Society & culture") to Philosophy and The Trivia API's general knowledge to Science: 678 of Philosophy's 889 questions were imports of that kind. 661 were re-filed into their real interest, 111 that fit none were switched off. Philosophy is now thin at medium (22) and hard (33).
@@ -41,6 +41,7 @@ Also switched off: 14 wrong or disputed answers. Fixed: 3 answers, 14 leftover H
 - **Repeats:** 95 of 299 new questions repeated a live one or each other, mostly the other way round or reworded, and the import checks missed them. Give Opus both lists and ask for repeats before importing a batch.
 - **Prevention:** `WORLD_AUDIENCE` in `server/ai/cliProviders.ts` tells the author and the checker where the players live, and `npm run trivia:stats` warns when more than 20% of a topic mentions the United States (`server/triviaBalance.ts`, a rough keyword count).
 - **Backup:** `backups/trivia-questions-before-world-2026-12-31.sql.gz` on the server. The change was one transaction that checks its own counts before it commits, rehearsed on a restored copy.
+- **Movies and Music, same day** (9,861 → 9,960 servable): 100 surplus questions on American films off (`meta.qc='2026-12-31-world-2'`), 199 added (121 Movies, 78 Music; `meta.batch='2026-12-31-world-2'`) on films and music from Asia, Africa, Latin America and Europe. The United States went from 80% to 62% of Movies and from 35% to 32% of Music. Of the new questions, 51 more were dropped as repeats before the import. Backup: `backups/trivia-questions-before-world-2-2026-12-31.sql.gz`.
 
 Both causes are closed in the code: the category tables (`server/triviaImportCategories.ts`) no longer import mixed general-knowledge categories, and every import path refuses reworded copies (below).
 
