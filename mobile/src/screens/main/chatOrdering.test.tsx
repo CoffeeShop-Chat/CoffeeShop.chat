@@ -1,5 +1,6 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
+import {FlatList} from 'react-native';
 import {Button, PaperProvider} from 'react-native-paper';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {cafeLightTheme} from '../../theme/cafeQuotidien';
@@ -468,6 +469,75 @@ describe('ChatScreen message ordering', () => {
     await flushUntil(() => bubbles(tree).length === 3);
 
     expect(bubbles(tree).map(b => b.id)).toEqual(['C', 'A', 'B']);
+  });
+});
+
+// The list is asked for its end at once, and once more 350 ms after the last
+// request of a burst (mobile/src/utils/followEnd.ts). Someone who starts to
+// scroll back inside that time is reading: the second pass must leave them be.
+describe('staying at the newest message', () => {
+  let toEnd: jest.Mock;
+  let responder: jest.SpyInstance;
+
+  const openChat = async () => {
+    mockGet.mockResolvedValue([
+      {
+        id: 'old-1',
+        senderId: 'bot-1',
+        receiverId: 'user-1',
+        content: 'earlier',
+        createdAt: new Date(Date.now() - 60000).toISOString(),
+      },
+    ]);
+    const tree = await renderScreen();
+    await flushUntil(() => bubbles(tree).length === 1);
+    // From here on the screen's timers are the test's to move. Whatever the
+    // opening asked for is not under test.
+    jest.useFakeTimers();
+    toEnd.mockClear();
+    return tree.root.findByType(FlatList);
+  };
+
+  beforeEach(() => {
+    toEnd = jest.fn();
+    responder = jest
+      .spyOn(FlatList.prototype, 'getScrollResponder')
+      .mockReturnValue({scrollToEnd: toEnd} as any);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    responder.mockRestore();
+  });
+
+  it('goes to the end when the list grows, and once more when the burst is over', async () => {
+    const list = await openChat();
+
+    await act(async () => {
+      list.props.onContentSizeChange(0, 1000);
+    });
+    expect(toEnd.mock.calls).toEqual([[{animated: false}]]);
+
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(toEnd.mock.calls).toEqual([[{animated: false}], [{animated: false}]]);
+  });
+
+  it('does not pull back someone who has started to scroll', async () => {
+    const list = await openChat();
+
+    await act(async () => {
+      list.props.onContentSizeChange(0, 1000);
+    });
+    await act(async () => {
+      list.props.onScrollBeginDrag?.();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(toEnd).toHaveBeenCalledTimes(1);
   });
 });
 

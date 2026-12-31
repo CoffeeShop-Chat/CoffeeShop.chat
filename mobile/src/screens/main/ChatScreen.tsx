@@ -835,6 +835,9 @@ export function ChatScreen() {
               ListEmptyComponent={renderEmptyState}
               onContentSizeChange={() => toNewest.go(false)}
               onLayout={() => toNewest.go(false)}
+              // Someone who starts to scroll is reading: the pass still due
+              // must not pull the list from under their finger.
+              onScrollBeginDrag={() => toNewest.cancel()}
               onScrollToIndexFailed={info => {
                 // The row has not been measured yet: go near it, then to it.
                 flatListRef.current?.scrollToOffset({

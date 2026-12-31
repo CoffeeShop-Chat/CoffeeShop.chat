@@ -27,7 +27,7 @@ export function followEnd(toEnd: (animated: boolean) => void, settleMs: number) 
         toEnd(false);
       }, settleMs);
     },
-    /** Drop the settling pass, for when the person is taken somewhere else in the list. */
+    /** Drop the settling pass, for when the person goes, or is taken, somewhere else in the list. */
     cancel() {
       clear();
     },
