@@ -116,7 +116,8 @@ import { randomBytes } from "crypto";
 import { registerDuelRoutes } from "./duelRoutes";
 import { registerBadgeRoutes } from "./badgeRoutes";
 import { registerWellKnownRoutes } from "./wellKnown";
-import { registerServerInfoRoutes } from "./serverInfo";
+import { getServerIdentity, registerServerInfoRoutes } from "./serverInfo";
+import { countSupportQuestion } from "./supportCounts";
 import { getBadgesForUsers, NO_BADGES } from "./badges";
 import { expireStaleDuels } from "./duelEngine";
 import { handleDuelWsMessage } from "./duelWebSocket";
@@ -1437,22 +1438,22 @@ Ask me anything about the app!`;
       const faqMessage = `📚 FAQ Categories:
 
 🔐 Account
-• Creating accounts, passwords, profile settings
+• Creating an account, signing in on a new device, signing out, email, passwords, your profile
 
 ✨ Features
-• Location matching, interests, posts feed, TriviaBot, ranked duels and Beans
+• People nearby, interests, posts, TriviaBot, duels, friends, badges, ratings
 
 🛡️ Safety
-• Paused conversations and reporting underage accounts
+• Reports, threats, limits and bans, appeals, age
 
 🔒 Privacy
-• Privacy protection, blocking & reporting users
+• Your location, who can message you, online status, ignoring people
 
 ⚙️ Technical
-• Troubleshooting, loading issues, message problems
+• Troubleshooting, notifications, message problems
 
 📋 General
-• Community guidelines, feedback
+• Community guidelines, contacting us, cost, other servers
 
 💬 Ask me any question, or type a specific topic!`;
       await sendBotMessage(ws, userId, supportBot, faqMessage);
@@ -1541,6 +1542,10 @@ We appreciate your feedback and will review your suggestion!`);
     // Command 5: FAQ Search (default for unmatched messages)
     try {
       const faqs = await storage.searchFaqs(userMessage);
+      // How often there was no answer, never what was asked. A failed count
+      // must not cost the person their reply.
+      await countSupportQuestion(faqs.length > 0)
+        .catch(() => console.error('SupportBot question count failed'));
 
       if (faqs.length > 0) {
         const bestMatch = faqs[0];
@@ -1554,14 +1559,17 @@ We appreciate your feedback and will review your suggestion!`);
         return;
       }
 
-      // No match found
+      // No match found. Whoever runs this server may have named a contact
+      // (admin panel, Joining tab): it is the way to a person.
+      const contact = await getServerIdentity().then(identity => identity.operatorContact).catch(() => null);
       const noMatchMessage = `❓ I couldn't find an answer to that question.
 
 Here's how I can help:
 • Type "faq" to browse all topics
 • Try asking in different words
 • "report bug: [description]" to report an issue
-• "request feature: [description]" to suggest something new
+• "request feature: [description]" to suggest something new${contact ? `
+• To reach a person: ${contact}` : ''}
 
 I'm always learning! Your feedback helps me improve.`;
       await sendBotMessage(ws, userId, supportBot, noMatchMessage);

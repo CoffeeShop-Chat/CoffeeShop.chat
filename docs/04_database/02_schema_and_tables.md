@@ -396,6 +396,8 @@ A missing `join_policy` row means "use `INVITE_GATE_ENABLED`"; a row that fails 
 
 A missing or unreadable `identity` row means "no name set": `GET /api/server-info` then shows the request's host name and no operator.
 
+The server writes one row no admin edits: `supportbot_question_counts` (`{ asked, unanswered, since }`, `server/supportCounts.ts`), two counters and the day counting began. It holds no text and no account.
+
 ---
 
 ## 8. Auth

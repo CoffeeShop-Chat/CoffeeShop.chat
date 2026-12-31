@@ -49,7 +49,9 @@ describe("the Privacy Policy on the data export", () => {
 describe("the SupportBot answer on the data export", () => {
   const faqs = read("server/seedSupportFaqs.ts");
   // The entry in FAQ_ENTRIES, not the list of earlier answers above it.
-  const answer = faqs.slice(faqs.indexOf("question: DELETION_FAQ_QUESTION"), faqs.indexOf("How do I create an account?"));
+  // The next entry's question also appears above, among the earlier answers: look for it after this entry.
+  const start = faqs.indexOf("question: DELETION_FAQ_QUESTION");
+  const answer = faqs.slice(start, faqs.indexOf("How do I create an account?", start));
 
   it("is found in the seed entries", () => {
     expect(answer.length).toBeGreaterThan(200);
