@@ -59,6 +59,17 @@ Four things that have burned deployments before — read before starting:
    **recreates the `db` container** — a few seconds of database restart — so do it at a
    quiet time.
 
+6. **The app must keep idle connections longer than the proxy reuses them** (2026-12-31).
+   Caddy keeps its connections to the app for reuse for two minutes. Node closes an idle
+   one after about five seconds unless told otherwise, and the proxy only finds out when
+   it writes to it: the request it sent at that moment is lost. Caddy repeats a GET by
+   itself; a POST comes back as a **502**, which the app shows as "Message not sent".
+   Production saw six of these in two hours of steady play, all on POSTs. The app now
+   keeps idle connections for 130 seconds (`server/httpTimeouts.ts`,
+   `HTTP_KEEP_ALIVE_SECONDS`). If you put another proxy or a load balancer in front, set
+   that value above the proxy's own idle time. To check: `docker logs geowhisper-caddy-1
+   2>&1 | grep -c "connection reset by peer"` should not grow between deploys.
+
 ---
 
 ## Runbook
@@ -441,6 +452,28 @@ Without it the disk fills: each deploy leaves a 2.8 GB image and several GB of b
 and on 2026-12-26, after 15 deploys in four days, the 72 GB disk was 78% full (42 GB cache,
 14 old images). When the disk is full the build fails first, then Postgres stops accepting
 writes. Check with `df -h /` and `docker system df`.
+
+**A change to `deploy/Caddyfile` is not applied by the steps above**: they switch only the
+app. `caddy reload` inside the container does not help either. The file is mounted by
+itself, and git replaces it with a new file on checkout, so the running container still
+holds the old one (checked 2026-12-31: host says "new", container says "old", until the
+container is restarted). After the checkout holds the new file, restart the proxy:
+
+```bash
+$C restart caddy                                   # every open connection drops for a few seconds
+```
+
+or recreate it, which does the same and also throws away the proxy's old log with the old
+container:
+
+```bash
+$C up -d --no-deps --force-recreate caddy
+```
+
+Recreate when the old log must go, as on the day the token filter was added (see
+`docs/08_security/01_security_baseline.md` §7). Either way, check afterwards that the site
+answers and that the container holds the new file: `docker exec geowhisper-caddy-1 grep -c
+"replace token REDACTED" /etc/caddy/Caddyfile` prints `1` (it printed `0` before the filter).
 
 **The schema step is guarded** (`npm run db:push:guarded` → `scripts/guardedDbPush.ts`,
 `server/schemaGuard.ts`). A bare `drizzle-kit push --force` has two traps, both reproduced

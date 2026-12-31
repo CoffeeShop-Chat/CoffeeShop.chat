@@ -118,6 +118,7 @@ import { registerBadgeRoutes } from "./badgeRoutes";
 import { registerWellKnownRoutes } from "./wellKnown";
 import { getServerIdentity, registerServerInfoRoutes } from "./serverInfo";
 import { countSupportQuestion } from "./supportCounts";
+import { outwaitTheProxy } from "./httpTimeouts";
 import { getBadgesForUsers, NO_BADGES } from "./badges";
 import { expireStaleDuels } from "./duelEngine";
 import { handleDuelWsMessage } from "./duelWebSocket";
@@ -476,6 +477,9 @@ async function hashIpAddress(ipAddress: string): Promise<string> {
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
+  // Keep idle connections longer than the proxy in front reuses them for, or a
+  // request it sends on one the app has just closed is lost (a 502 on a POST).
+  outwaitTheProxy(httpServer);
   
   const admission = new Admission(admissionLimit(), wsConnections);
   // Automatic pauses close signups through the same gate as the limit, so the
