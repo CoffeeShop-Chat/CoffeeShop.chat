@@ -65,6 +65,10 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   "Can I send photos, links or voice messages?": [
     "Chats and posts are text only: there are no photos, files or voice messages. Emoji work. Links: an account cannot send or post links during its first day. After that, links are allowed in chats, posts, comments and your bio, but sending the same message to many people who have not replied is blocked.",
   ],
+  // until 2027-01-02: it sent people to a profile page the website does not have
+  'How do I ignore or report a user?': [
+    'If someone is bothering you or violating community guidelines, go to their profile and select "Ignore" or "Report". Ignoring prevents them from messaging you and hides their posts from your feed. You can also report users or posts - reports are sent to our moderation team for review. All reports are confidential and taken seriously.',
+  ],
 };
 
 /**
@@ -203,7 +207,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: 'How do I ignore or report a user?',
-    answer: 'If someone is bothering you or violating community guidelines, go to their profile and select "Ignore" or "Report". Ignoring prevents them from messaging you and hides their posts from your feed. You can also report users or posts - reports are sent to our moderation team for review. All reports are confidential and taken seriously.',
+    answer: "Use Ignore to block someone. Website: the menu (⋮) in your chat with them → Ignore. App: tap their name at the top of the chat, then Ignore. They can no longer message you, and a friendship ends. To report someone, choose Report User in the same menu on the website, or the flag in the app, then pick the reasons and send.",
     category: 'privacy',
     keywords: ['ignore', 'block', 'report', 'spam', 'harassment', 'abuse', 'moderation'],
     isActive: true
