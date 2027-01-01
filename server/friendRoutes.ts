@@ -66,8 +66,16 @@ export function registerFriendRoutes(app: Express, deps: {
    *  app is off screen). Called only for a NEW request, never for the silent
    *  no-op paths, so a declined person is not pinged again. */
   notifyFriendRequest?: (addresseeId: string, fromUsername: string) => void;
+  /** Tell `userId`'s open page to read its friend state with `otherId` again:
+   *  after a new request, its acceptance and its withdrawal. Never after a
+   *  decline or the end of a friendship: a block ends one too, and the blocked
+   *  person must not be told at that moment. */
+  notifyFriendsChanged?: (userId: string, otherId: string) => void;
 }): void {
   const { authenticateSession, csrfProtection, apiLimiter, friendRequestLimiter } = deps;
+  const tellChanged = (userId: string, otherId: string) => {
+    try { deps.notifyFriendsChanged?.(userId, otherId); } catch { /* never fails the action */ }
+  };
 
   app.post("/api/friends/requests", authenticateSession, csrfProtection, friendRequestLimiter, unlessPaused("friendRequests"), async (req, res) => {
     try {
@@ -98,7 +106,7 @@ export function registerFriendRoutes(app: Express, deps: {
           return res.status(403).json({ message: capMessage(me) });
         }
         const rev = await storage.getDirectedFriendship(addresseeId, me.id);
-        if (rev) await storage.acceptFriendRequest(rev.id, me.id);
+        if (rev && await storage.acceptFriendRequest(rev.id, me.id)) tellChanged(addresseeId, me.id);
         return res.json({ status: "friends" });
       }
 
@@ -115,6 +123,7 @@ export function registerFriendRoutes(app: Express, deps: {
       // Friend requests used to arrive without a sign: the other person only
       // found one by opening Discover or Friends (launch test, 2026-12-25).
       try { deps.notifyFriendRequest?.(addresseeId, me.username); } catch { /* never fails the request */ }
+      tellChanged(addresseeId, me.id);
       res.json({ status: "pending" });
     } catch (error) {
       console.error("Send friend request error:", error);
@@ -133,6 +142,7 @@ export function registerFriendRoutes(app: Express, deps: {
       const rev = await storage.getDirectedFriendship(req.params.userId, me.id);
       const row = rev && !(await contactPaused(req.params.userId)) ? await storage.acceptFriendRequest(rev.id, me.id) : undefined;
       if (!row) return res.status(404).json({ message: "Request not found" });
+      tellChanged(req.params.userId, me.id);
       res.json({ status: "friends" });
     } catch (error) {
       console.error("Accept friend request error:", error);
@@ -156,7 +166,9 @@ export function registerFriendRoutes(app: Express, deps: {
   app.delete("/api/friends/:userId", authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
     try {
       const me = (req as any).user;
+      const withdrawn = (await storage.getDirectedFriendship(me.id, req.params.userId))?.status === "pending";
       await storage.deleteFriendship(me.id, req.params.userId);
+      if (withdrawn) tellChanged(req.params.userId, me.id);
       res.json({ ok: true });
     } catch (error) {
       console.error("Delete friendship error:", error);

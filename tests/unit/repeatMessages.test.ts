@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { messageFingerprints, repeatMessageMaxPeople } from "../../server/repeatMessages";
+import { messageFingerprints, repeatMessageMaxPeople, shortTextFingerprint } from "../../server/repeatMessages";
 
 const shared = (a: string, b: string) => {
   const other = new Set(messageFingerprints(b));
@@ -40,6 +40,27 @@ describe("messageFingerprints", () => {
     const many = messageFingerprints(Array.from({ length: 30 }, (_, i) => `site${i}.com`).join(" "));
     expect(many.length).toBeLessThanOrEqual(6);
     for (const p of [...many, ...messageFingerprints(pitch)]) expect(p).toMatch(/^[0-9a-f]{32}$/);
+  });
+});
+
+describe("shortTextFingerprint", () => {
+  const ADS = ["Free coffee today! Claim your coupon now!", "ফ্রি কফি! এখনই কুপন নিন!", "Free coffee! Ekhoni coupon nin!"];
+
+  it("recognises a short ad again, in English, Bengali and Banglish", () => {
+    const prints = ADS.map(shortTextFingerprint);
+    for (const print of prints) expect(print).toMatch(/^[0-9a-f]{32}$/);
+    expect(new Set(prints).size).toBe(3);
+    expect(shortTextFingerprint("FREE coffee today 🎉 claim your coupon NOW 50")).toBe(prints[0]);
+  });
+  it("leaves greetings and small talk alone", () => {
+    for (const text of [
+      "", "hi", "hello, how are you doing today?", "Hi there! Nice to meet you, how are you?", "where are you from?",
+      "kemon acho?", "Assalamu alaikum bhai, kemon achen?", "হ্যালো, কেমন আছো তুমি?", "আসসালামু আলাইকুম ভাই কেমন আছেন",
+    ]) expect(shortTextFingerprint(text), text).toBeNull();
+  });
+  it("leaves a text to messageFingerprints when that one has something to compare", () => {
+    expect(shortTextFingerprint("free coffee for everyone at cafe.example.com today")).toBeNull();
+    expect(shortTextFingerprint("I earn good money from home every single day, ask me how you can join too")).toBeNull();
   });
 });
 
