@@ -10,9 +10,9 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import {
   IGNORED_QUERY_KEY,
-  QUERIES_AFFECTED_BY_IGNORE,
   ignoredPeopleFrom,
   peopleCount,
+  refreshAfterIgnore,
   withoutPerson,
   type IgnoredPerson,
   type IgnoredResponse,
@@ -77,15 +77,11 @@ export default function IgnoredPeople() {
   });
   const people = ignoredPeopleFrom(query.data);
 
-  const refreshEverywhere = () => {
-    for (const key of QUERIES_AFFECTED_BY_IGNORE) queryClient.invalidateQueries({ queryKey: [key] });
-  };
-
   // Undo from the toast: ignore the person again.
   const ignoreAgain = async (person: IgnoredPerson) => {
     try {
       await apiRequest("POST", `/api/users/${person.id}/ignore`, {});
-      refreshEverywhere();
+      refreshAfterIgnore(queryClient);
     } catch {
       toast({ title: `Couldn’t ignore ${person.username} again`, description: "Try from their menu.", variant: "destructive" });
     }
@@ -98,7 +94,7 @@ export default function IgnoredPeople() {
     try {
       await apiRequest("DELETE", `/api/users/${person.id}/ignore`, {});
       queryClient.setQueryData<IgnoredResponse>(IGNORED_QUERY_KEY, (data) => withoutPerson(data, person.id));
-      refreshEverywhere();
+      refreshAfterIgnore(queryClient);
       toast({
         title: `Stopped ignoring ${person.username}`,
         description: "You can see each other again.",

@@ -17,7 +17,7 @@ import { storage } from "../../server/storage";
 import { waitForPendingFlags } from "../../server/contentFlagReports";
 import { clearDangerousSites, useDangerousSites } from "../../server/dangerousSites";
 import { initializeSupportbot } from "../../server/initializeSupportbot";
-import { friendships, messages, userReports, users } from "@shared/schema";
+import { friendships, messages, reportEvidence, userReports, users } from "@shared/schema";
 
 let app: Express;
 beforeAll(async () => { ({ app } = await createApp()); });
@@ -164,6 +164,45 @@ describe("the same message to many people", () => {
     }
     for (let i = 0; i < 4; i++) expect((await dm(a, (await createAuthedUser()).id, PITCH)).status).toBe(200);
     expect((await dm(a, (await createAuthedUser()).id, PITCH)).status).toBe(429);
+  });
+
+  const AD = "Free coffee today! Claim your coupon now!";
+  const evidence = async (userId: string) => {
+    await waitForPendingFlags();
+    const reports = await autoReports(userId);
+    return Promise.all(reports.map(async r => ({
+      reasons: r.reasons, texts: await db.select().from(reportEvidence).where(eq(reportEvidence.reportId, r.id)),
+    })));
+  };
+
+  it("delivers a short ad to everyone, and tells moderators once from the 6th person on", async () => {
+    await initializeSupportbot();
+    const a = await createAuthedUser(); // a first-day account: 10 new people a day
+    for (let i = 0; i < 5; i++) expect((await dm(a, (await createAuthedUser()).id, AD)).status).toBe(200);
+    expect(await evidence(a.id)).toEqual([]);
+    const sixth = await dm(a, (await createAuthedUser()).id, `${AD} 🎉`);
+    expect(sixth.status).toBe(200);
+    for (let i = 0; i < 2; i++) expect((await dm(a, (await createAuthedUser()).id, AD)).status).toBe(200);
+    const [report, ...more] = await evidence(a.id);
+    expect(more).toEqual([]);
+    expect(report.reasons).toEqual(["auto: repeated_message"]);
+    // The copy moderators see is the delivered message itself.
+    expect(report.texts.map(t => t.messageId)).toEqual([sixth.body.id]);
+  });
+
+  it("does not count a short text repeated to one person, to friends or to people who wrote back, nor a greeting", async () => {
+    await initializeSupportbot();
+    const a = await old();
+    const same = await createAuthedUser();
+    for (let i = 0; i < 7; i++) expect((await dm(a, same.id, AD)).status).toBe(200);
+    for (let i = 0; i < 7; i++) {
+      const s = await createAuthedUser();
+      if (i % 2) await storage.createMessage({ senderId: s.id, receiverId: a.id, content: "tell me" });
+      else await db.insert(friendships).values({ requesterId: s.id, addresseeId: a.id, status: "accepted" });
+      expect((await dm(a, s.id, AD)).status).toBe(200);
+      expect((await dm(a, (await createAuthedUser()).id, "Hi, how are you doing today?")).status).toBe(200);
+    }
+    expect(await evidence(a.id)).toEqual([]);
   });
 
   it("a refused person stays refused when the sender tries again", async () => {

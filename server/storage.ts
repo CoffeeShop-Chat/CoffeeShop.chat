@@ -1067,13 +1067,24 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Message methods
+  // A chat is ordered by time and then by a random id, so two messages saved in
+  // the same millisecond (TriviaBot sends pairs) could change places when the
+  // chat was loaded again. Give each its own millisecond.
+  private lastMessageAt = 0;
+  private nextMessageTime(): Date {
+    const now = Date.now();
+    const behind = this.lastMessageAt - now;
+    this.lastMessageAt = behind >= 0 && behind < 1000 ? this.lastMessageAt + 1 : now;
+    return new Date(this.lastMessageAt);
+  }
+
   async createMessage(messageData: InsertMessage): Promise<Message> {
     const [message] = await db
       .insert(messages)
       .values({
         ...messageData,
         id: randomUUID(),
-        createdAt: new Date(),
+        createdAt: this.nextMessageTime(),
         isRead: false
       })
       .returning();
@@ -1144,9 +1155,14 @@ export class DatabaseStorage implements IStorage {
   ) latest`)
     .innerJoin(messages, sql`${messages.id} = latest.id`)
     .innerJoin(users, sql`${users.id} = latest.partner`)
+    // Ignoring hides the chat for both people; its messages stay, so it is
+    // back when the ignore is lifted (founder, 2027-01-02).
     .where(sql`NOT EXISTS (
       SELECT 1 FROM ${ignoredUsers} i
       WHERE i.user_id = latest.partner AND i.ignored_user_id = ${this.inboxViewer}
+    ) AND NOT EXISTS (
+      SELECT 1 FROM ${ignoredUsers} i
+      WHERE i.user_id = ${this.inboxViewer} AND i.ignored_user_id = latest.partner
     )`)
     .orderBy(desc(this.inboxTime), users.id)
     .prepare('conversation_inbox');
@@ -1187,14 +1203,16 @@ export class DatabaseStorage implements IStorage {
     return row?.senderId ?? null;
   }
 
-  // Match the previous one-way exclusion: omit senders who ignored
-  // the recipient. Check it in the same statement as the count.
+  // The same rule as the inbox: nothing from a person on either side of an
+  // ignore, or the dot would point at a chat that is not in the list.
   private readonly unreadCount = db.select({ count: sql<number>`count(*)`.mapWith(Number) })
     .from(messages).where(and(
       eq(messages.receiverId, sql.placeholder('userId')),
       eq(messages.isRead, false),
       sql`NOT EXISTS (SELECT 1 FROM ${ignoredUsers} i
-          WHERE i.ignored_user_id = ${messages.receiverId} AND i.user_id = ${messages.senderId})`
+          WHERE i.ignored_user_id = ${messages.receiverId} AND i.user_id = ${messages.senderId})
+        AND NOT EXISTS (SELECT 1 FROM ${ignoredUsers} i
+          WHERE i.user_id = ${messages.receiverId} AND i.ignored_user_id = ${messages.senderId})`
     )).prepare('unread_count');
 
   async getUnreadMessageCount(userId: string): Promise<number> {

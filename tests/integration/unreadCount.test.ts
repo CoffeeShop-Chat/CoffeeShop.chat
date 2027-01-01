@@ -24,6 +24,19 @@ describe("unread counts are numbers", () => {
     expect(conversation.unreadCount).toBe(1);
   });
 
+  it("leaves out people on either side of an ignore, or the dot would point at a chat that is not in the list", async () => {
+    const me = await createAuthedUser();
+    const [iIgnore, ignoresMe, other] = [await createAuthedUser(), await createAuthedUser(), await createAuthedUser()];
+    for (const from of [iIgnore, ignoresMe, other]) {
+      await storage.createMessage({ senderId: from.id, receiverId: me.id, content: "hi" });
+    }
+    await storage.ignoreUser(me.id, iIgnore.id);
+    await storage.ignoreUser(ignoresMe.id, me.id);
+    expect(await storage.getUnreadMessageCount(me.id)).toBe(1);
+    await storage.unignoreUser(me.id, iIgnore.id);
+    expect(await storage.getUnreadMessageCount(me.id)).toBe(2);
+  });
+
   it("zero when nothing is unread", async () => {
     const me = await createAuthedUser();
     expect(await storage.getUnreadMessageCount(me.id)).toBe(0);

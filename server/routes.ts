@@ -10,7 +10,7 @@ import { visibleLastActive } from "./lastActive";
 import { bandDistance, distanceBand } from "./locationPrivacy";
 import { contactPaused, getSessionAccess, hasSafetyHold, heldResponse, checkBeforePublish } from "./safetyReview";
 import { assessAge, requiresHold } from "./ageAssessment";
-import { normalizeForScan } from "./contentFlagger";
+import { normalizeForScan, type FlagCategory } from "./contentFlagger";
 import type { FlaggedKind } from "./contentFlagReports";
 import { dmRefusal, getDmPrivacy, setDmPrivacy, recipientMessages, dismissPrompt } from "./chatSafety";
 import { resolveReplyTarget, withReplyPreviews } from "./messageReplies";
@@ -71,7 +71,7 @@ import {
   NEW_ACCOUNT_POSTS_PER_15_MIN,
   LOCATION_CHANGES_PER_HOUR,
 } from "./newAccount";
-import { messageFingerprints, repeatMessageMaxPeople } from "./repeatMessages";
+import { messageFingerprints, repeatMessageMaxPeople, shortTextFingerprint } from "./repeatMessages";
 import {
   apiLimiter,
   signupStatusLimiter,
@@ -221,46 +221,63 @@ const OUTREACH_WINDOW_MS = 24 * 60 * 60 * 1000;
  *    nor in a chat before LINK_CHAT_MINUTES and LINK_CHAT_REPLIES replies, nor
  *    ever to a known dangerous site;
  *  - the same text, link, number or handle to at most REPEAT_MESSAGE_MAX_PEOPLE
- *    of them a day (server/repeatMessages.ts), and moderators get a flag;
+ *    of them a day (server/repeatMessages.ts), and moderators get a flag. A
+ *    short text without any of these is delivered, and only flagged;
  *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY (first day) or
  *    MAX_NEW_CONTACTS_PER_DAY (later) new conversations a day.
  * Accepted friends and anyone who ever wrote to the sender are exempt from the
  * last two, but not from the link rules. The counts live in `rate_limits`, not in the messages themselves:
  * a sender can delete a conversation, which used to hand back the allowance.
- * Returns the refusal, or null to go ahead. Callers run it last, after the bot
- * branch, because it uses up the allowance.
+ * Returns the refusal, or the categories to flag the message with once it is
+ * saved. Callers run it last, after the bot branch, because it uses up the
+ * allowance.
  */
 async function checkOutreach(
   sender: User,
   receiverId: string,
   content: string | null | undefined,
-): Promise<{ status: number; message: string } | null> {
+): Promise<{ refusal?: { status: number; message: string }; categories?: FlagCategory[] }> {
+  const refuse = (status: number, message: string) => ({ refusal: { status, message } });
   const isNew = isNewAccount(sender);
   // In ANY message, not only the first to a stranger: that let an account say
   // "hi" and then send an off-platform link (founder decisions 2026-12-22 and
   // 2027-01-01).
   const noLink = linkRefusal(sender, content);
-  if (noLink) return { status: 400, message: noLink };
+  if (noLink) return refuse(400, noLink);
   if (containsLink(content) && !(
     chatOldEnoughForLinks(await storage.chattingSince(sender.id, receiverId))
     && await storage.hasSentAtLeast(receiverId, sender.id, LINK_CHAT_REPLIES)
   )) {
-    return { status: 400, message: LINKS_CHAT_TOO_NEW_MESSAGE };
+    return refuse(400, LINKS_CHAT_TOO_NEW_MESSAGE);
   }
-  if (await storage.hasEverMessaged(receiverId, sender.id)) return null;
-  if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return null;
+  if (await storage.hasEverMessaged(receiverId, sender.id)) return {};
+  if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return {};
 
   if (content && await isRepeatedToMany(sender.id, receiverId, content)) {
-    return { status: 429, message: REPEATED_MESSAGE };
+    return refuse(429, REPEATED_MESSAGE);
   }
 
-  if (await storage.hasEverMessaged(sender.id, receiverId)) return null;
-  const max = isNew ? newAccountMaxNewContactsPerDay() : maxNewContactsPerDay();
-  if (await storage.checkRateLimit(`newcontact:${sender.id}`, max, OUTREACH_WINDOW_MS)) return null;
-  return {
-    status: 429,
-    message: `${isNew ? "New accounts" : "You"} can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
-  };
+  if (!await storage.hasEverMessaged(sender.id, receiverId)) {
+    const max = isNew ? newAccountMaxNewContactsPerDay() : maxNewContactsPerDay();
+    if (!await storage.checkRateLimit(`newcontact:${sender.id}`, max, OUTREACH_WINDOW_MS)) {
+      return refuse(429, `${isNew ? "New accounts" : "You"} can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`);
+    }
+  }
+  if (content && await isShortRepeat(sender.id, receiverId, content)) return { categories: ["repeated_message"] };
+  return {};
+}
+
+/** One `repeated_message` flag a day per sender, whichever rule finds it. */
+const mayFlagRepeat = (senderId: string) => storage.checkRateLimit(`repeatflag:${senderId}`, 1, OUTREACH_WINDOW_MS);
+
+/** Counts a short text; true once it has gone to too many people and is to be flagged. */
+async function isShortRepeat(senderId: string, receiverId: string, content: string): Promise<boolean> {
+  const print = shortTextFingerprint(content);
+  if (!print) return false;
+  const sent = await storage.recentTextsTo(senderId, receiverId, new Date(Date.now() - OUTREACH_WINDOW_MS));
+  if (sent.some((text) => shortTextFingerprint(text) === print)) return false;
+  return !await storage.checkRateLimit(`repeat:${senderId}:${print}`, repeatMessageMaxPeople(), OUTREACH_WINDOW_MS)
+    && await mayFlagRepeat(senderId);
 }
 
 /** Counts this text for the sender; true when it has already gone to too many people. */
@@ -279,7 +296,7 @@ async function isRepeatedToMany(senderId: string, receiverId: string, content: s
     repeated = true;
   }
   // One flag a day per sender: the refused text itself was never saved.
-  if (repeated && await storage.checkRateLimit(`repeatflag:${senderId}`, 1, OUTREACH_WINDOW_MS)) {
+  if (repeated && await mayFlagRepeat(senderId)) {
     queueContentFlag({ userId: senderId, kind: "text", itemId: randomUUID(), text: sanitizeText(content, 5000), categories: ["repeated_message"] });
   }
   return repeated;
@@ -938,9 +955,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           // Last check before saving: it uses up the sender's daily allowance.
-          const outreachRefusal = await checkOutreach(user, receiverId, isAudioMessage ? null : content);
-          if (outreachRefusal) {
-            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: outreachRefusal.message }));
+          const outreach = await checkOutreach(user, receiverId, isAudioMessage ? null : content);
+          if (outreach.refusal) {
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: outreach.refusal.message }));
             return;
           }
 
@@ -971,7 +988,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const newMessage = await storage.createMessage(messageData);
           const [quotedMessage] = await withReplyPreviews([newMessage]);
           if (!isAudioMessage) {
-            queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
+            queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined, categories: outreach.categories });
           }
 
           // Send to receiver if online
@@ -1370,6 +1387,12 @@ Moving to ${newDifficulty} difficulty.`);
         }
 
         const userAnswer = TriviaGameEngine.parseAnswer(userMessage, storedAnswerOrder);
+        if (userAnswer === null) {
+          for (const reply of TriviaGameEngine.notAnAnswer(question, storedAnswerOrder)) {
+            await sendBotMessage(ws, userId, triviaBot, reply);
+          }
+          return;
+        }
 
         // Process trivia answer
         const result = await TriviaGameEngine.processAnswer(session.id, userAnswer);
@@ -1715,6 +1738,7 @@ I'm always learning! Your feedback helps me improve.`;
         }, { type: 'message', priority: 'normal' }))
         .catch((error) => console.error('Friend request push failed:', error?.message ?? error));
     },
+    notifyFriendsChanged: (userId, otherId) => { sendToUser(userId, { type: 'friendsChanged', userId: otherId }); },
   });
 
   registerBadgeRoutes(app, { authenticateSession, apiLimiter });
@@ -3918,9 +3942,9 @@ I'm always learning! Your feedback helps me improve.`;
       if (refusal) return res.status(refusal.status).json({ message: refusal.message });
 
       // Last check before saving: it uses up the sender's daily allowance.
-      const outreachRefusal = await checkOutreach(user, receiverId, content);
-      if (outreachRefusal) {
-        return res.status(outreachRefusal.status).json({ message: outreachRefusal.message });
+      const outreach = await checkOutreach(user, receiverId, content);
+      if (outreach.refusal) {
+        return res.status(outreach.refusal.status).json({ message: outreach.refusal.message });
       }
 
       const sanitizedContent = checkedContent;
@@ -3934,7 +3958,7 @@ I'm always learning! Your feedback helps me improve.`;
         replyToId: await resolveReplyTarget(user.id, receiverId, replyToId),
       });
       const [quotedMessage] = await withReplyPreviews([newMessage]);
-      queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
+      queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined, categories: outreach.categories });
 
       // Send to receiver via WebSocket if online
       const receiverWs = wsConnections.get(receiverId);

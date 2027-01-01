@@ -79,7 +79,7 @@ Any user may report another user or a post at any time.
 
 - **User reports** — stored in `userReports` with an array of structured reasons and optional free-text. The `UserReportDialog` component (`client/src/components/user-report-dialog.tsx`) handles submission.
 - **Post reports** — stored in `postReports` via `PostReportDialog` (`client/src/components/feed/PostReportDialog.tsx`).
-- **Ignore** — adds a row to `ignoredUsers`; ignored users are filtered out of feeds and the active-user list server-side. An ignore is lifted from the list of ignored people: Settings → **Ignored people** in the app, and Profile → Privacy → **Ignored people** on the web (`/ignored`, since 2026-12-27; before that the web had no way back, because the ignored person had left every screen that carried the menu). Lifting an ignore does not restore a friendship that the ignore ended.
+- **Ignore** — adds a row to `ignoredUsers`; ignored users are filtered out of feeds, the active-user list and the chat list server-side. An ignore is lifted from the list of ignored people: Settings → **Ignored people** in the app, and Profile → Privacy → **Ignored people** on the web (`/ignored`, since 2026-12-27; before that the web had no way back, because the ignored person had left every screen that carried the menu). Lifting an ignore does not restore a friendship that the ignore ended.
 
 All reports land in the admin moderation queue with status `pending`. Rate limiting (`reportLimiter` in `server/security.ts`) prevents report-flooding: 10 reports per account per hour. Reporters can explicitly choose to block the user as well. Pending repeat reports can add evidence to the existing case.
 
@@ -94,6 +94,7 @@ TriviaBot is a chat-native bot initialized by `server/initializeTriviabot.ts` at
 - Questions are drawn from the `triviaQuestions` table, organized by the 15-category `INTERESTS` constant and three difficulties: `easy`, `medium`, `hard`.
 - Difficulty adapts based on correct-answer streaks (tracked in `triviaGameSessions`).
 - Per-session state (score, streak, current question) is persisted in `triviaGameSessions` and `triviaAnswers`.
+- Only an offered answer counts: its number (also in Bengali digits) or its text. Anything else gets a short hint and the same question again, and changes neither score nor difficulty (since 2027-01-02).
 - Stale sessions (inactive > `TRIVIA_SESSION_IDLE_HOURS`, default 24h) are automatically marked `status='expired'` by a 5-minute cleanup loop in `server/index.ts`, so an answer that arrives hours after the question is still scored against the live session. Answering a round the sweep already expired returns an explanatory "that round expired" reply (rounds the user ended themselves get the generic welcome prompt).
 - Questions are seeded with `npm run seed:trivia` or fetched from external trivia APIs with `npm run fetch:trivia`. The pool can also be expanded with AI-generated questions produced by the Phase 2 local pipeline (`generate:trivia:ai`), which uses the Claude and Codex CLIs to cross-verify candidates and tier them into auto-published (high-confidence consensus) or admin-review (borderline) batches before import.
 
