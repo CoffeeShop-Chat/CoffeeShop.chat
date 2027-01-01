@@ -9,7 +9,7 @@ const BANGLISH = new Set(("ami amar amake tumi apni kivabe kibhabe kivabhe kemne
 
 // A Bengali word carries its case at the end: শহর, শহরে, শহরের, শহরটা. Take that
 // off, on both sides of the comparison, as long as a word is left.
-const ending = /(?:টা|টি|গুলো|গুলি)?(?:ের|কে|তে|ে|র|য়)?$/u;
+const ending = new RegExp("(?:টা|টি|গুলো|গুলি)?(?:ের|কে|তে|ে|র|য়)?$".normalize("NFKC"), "u");
 function stem(word: string): string {
   if (!BENGALI.test(word)) return word;
   const short = word.replace(ending, "");

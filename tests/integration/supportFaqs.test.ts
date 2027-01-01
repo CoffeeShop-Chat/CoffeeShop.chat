@@ -301,6 +301,15 @@ describe("questions in Bengali and Banglish", () => {
     ["কাউকে কীভাবে ব্লক করব?", BLOCK],
     ["আমি কীভাবে রিপোর্ট করব?", BLOCK],
     ["kauke block korbo kivabe", BLOCK],
+    ["জায়গায় জায়গায় বদলাব কীভাবে", CITY],
+    // Whoever needs help most must not read "I don't know".
+    ["কেউ আমাকে হুমকি দিচ্ছে", BLOCK],
+    ["আমি হুমকির শিকার", BLOCK],
+    ["আমার ভয় লাগছে", BLOCK],
+    ["keu amake humki dicche", BLOCK],
+    ["মেয়েটা নাবালিকা মনে হয়", BLOCK],
+    ["একটা বাচ্চা আমাকে মেসেজ দিচ্ছে", BLOCK],
+    ["ওর বয়স ১৮ বছরের কম", BLOCK],
     ["ট্রিভিয়া কীভাবে খেলে?", TRIVIA],
     ["trivia kivabe khelbo", TRIVIA],
   ])("answers %j with %j", (query, expected) => {
