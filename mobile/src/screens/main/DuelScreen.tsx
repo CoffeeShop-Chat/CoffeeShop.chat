@@ -61,12 +61,21 @@ function StampAvatar({
   );
 }
 
+/**
+ * One run of this screen per duel. The navigator keeps the screen and only
+ * changes `duelId` when a duel is opened while another one's screen is still on
+ * the Duels tab (a challenge from Discover or a chat); everything below belongs
+ * to one duel, its clock included, so it starts afresh.
+ */
 export function DuelScreen() {
-  const route = useRoute<any>();
+  const {duelId} = useRoute<any>().params as {duelId: string};
+  return <DuelRun key={duelId} duelId={duelId} />;
+}
+
+function DuelRun({duelId}: {duelId: string}) {
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
   const {user} = useUser();
-  const {duelId} = route.params as {duelId: string};
   const theme = useAppTheme();
   const tokens = useMemo(() => duelTokens(theme), [theme]);
   const styles = useMemo(() => makeStyles(theme), [theme]);

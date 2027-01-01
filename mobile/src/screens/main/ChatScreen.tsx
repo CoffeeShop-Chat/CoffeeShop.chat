@@ -17,6 +17,7 @@ import type {Message} from '../../types/schema';
 import apiClient from '@services/apiClient';
 import {refreshChatLists} from '@services/chatLists';
 import {coalesce} from '@utils/coalesce';
+import {duelInDuelsTab} from '@navigation/duelRoute';
 import {followEnd} from '@utils/followEnd';
 import {
   CHAT_PAGE,
@@ -199,7 +200,7 @@ export function ChatScreen() {
       const {duel} = await duelApi.create({opponentId: userId, allowBot: false});
       // Cross-tab navigation into the Duels stack, as Discover does it.
       // @ts-ignore - navigation types
-      navigation.navigate('Duels', {screen: 'Duel', params: {duelId: duel.id}});
+      navigation.navigate('Duels', duelInDuelsTab(duel.id));
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to start a duel. Please try again.');
     }
@@ -276,6 +277,8 @@ export function ChatScreen() {
   // Replying to one particular message: the message being answered, and the
   // original that is ringed for a moment after a tap on its quote.
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  // The last typed message that could not be sent, for the text box to take back.
+  const [unsent, setUnsent] = useState<{text: string} | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -332,7 +335,7 @@ export function ChatScreen() {
   const sendMessageMutation = useMutation<
     Message,
     Error,
-    {content: string; replyTo: Message | null},
+    {content: string; replyTo: Message | null; typed: boolean},
     {tempId: string}
   >({
     mutationFn: async ({content, replyTo}) => {
@@ -384,8 +387,14 @@ export function ChatScreen() {
       // Note: REST endpoint handles WebSocket delivery to online receivers
       // and push notifications for offline receivers - no need to call wsSendMessage
     },
-    onError: (error, _sent, context) => {
+    onError: (error, sent, context) => {
       void contact.refetch();
+      // What was typed is not lost: it goes back to the text box, with the
+      // message it answers. A tapped trivia answer can be tapped again.
+      if (sent.typed) {
+        setUnsent({text: sent.content});
+        if (sent.replyTo) setReplyingTo(sent.replyTo);
+      }
       Alert.alert('Message not sent', error.message.replace(/^\d+: /, ''));
       if (context?.tempId) {
         queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
@@ -655,13 +664,13 @@ export function ChatScreen() {
   };
 
   // Handle send message
-  const handleSendMessage = (content: string) => {
+  const handleSendMessage = (content: string, typed = true) => {
     if (contact.data?.paused) return;
     trackChatMessage({
       message_length: content.length,
       recipient_id: userId,
     });
-    sendMessageMutation.mutate({content, replyTo: replyingTo});
+    sendMessageMutation.mutate({content, replyTo: replyingTo, typed});
     setReplyingTo(null);
   };
 
@@ -759,7 +768,7 @@ export function ChatScreen() {
           <TriviaTicket
             data={trivia}
             disabled={item.id !== activeQuestionId || !!contact.data?.paused}
-            onAnswer={n => handleSendMessage(String(n))}
+            onAnswer={n => handleSendMessage(String(n), false)}
           />
         </View>
       );
@@ -1048,6 +1057,7 @@ export function ChatScreen() {
         onSendAudio={handleSendAudio}
         onTyping={handleTyping}
         focusKey={replyingTo?.id ?? null}
+        restore={unsent}
         disabled={
           !!contact.data?.paused ||
           isLoading ||

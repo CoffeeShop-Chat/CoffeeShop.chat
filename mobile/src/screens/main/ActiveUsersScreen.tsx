@@ -35,6 +35,7 @@ import {
   trackFilterApplied,
 } from '@services/analytics';
 import {chatInChatsTab} from '@navigation/chatRoute';
+import {duelInDuelsTab} from '@navigation/duelRoute';
 import {opensChatDirectly} from '@components/userActionsDialog';
 import {discoveryRows, nextPage, type DiscoveryRow, type PeoplePage} from '@utils/discoveryList';
 
@@ -164,10 +165,7 @@ export function ActiveUsersScreen() {
       });
       // Cross-tab navigation into the Duels stack, mirroring the Chat handler.
       // @ts-ignore - navigation types
-      navigation.navigate('Duels', {
-        screen: 'Duel',
-        params: {duelId: duel.id},
-      });
+      navigation.navigate('Duels', duelInDuelsTab(duel.id));
     } catch (err: any) {
       Alert.alert(
         'Error',
