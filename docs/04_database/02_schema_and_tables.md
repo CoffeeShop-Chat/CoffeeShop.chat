@@ -224,7 +224,7 @@ Immutable, server-captured snapshot of the last messages between reporter and re
 
 **Indexes:** `report_evidence_report_idx`.
 
-**Retention:** purged 90 days after the parent report reaches a terminal status; evidence orphaned by a cascaded-away report is purged 90 days after `captured_at` (`storage.purgeExpiredReportEvidence`, daily sweep).
+**Retention:** purged 90 days after the parent report reaches a terminal status; evidence orphaned by a cascaded-away report is purged 90 days after `captured_at` (`storage.purgeExpiredReportEvidence`, at startup and hourly).
 
 ---
 

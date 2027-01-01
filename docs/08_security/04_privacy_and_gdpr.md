@@ -159,7 +159,7 @@ Requires a valid session **and** a CSRF token. Permanently deletes the caller's 
 
 Both operations are scoped to the authenticated caller only (the user ID comes from the session, not from a request parameter), so a user can only export or erase their own account.
 
-**Post evidence.** A reported post has a separate snapshot of its text, author ID, post ID and creation time. The report remains reviewable after post or author deletion. Deleting the reporter removes the report. The daily sweep retains evidence while pending and purges it 90 days after review or dismissal, or 90 days after capture when orphaned.
+**Post evidence.** A reported post has a separate snapshot of its text, author ID, post ID and creation time. The report remains reviewable after post or author deletion. Deleting the reporter removes the report. The hourly job retains evidence while pending and purges it 90 days after review or dismissal, or 90 days after capture when orphaned.
 
 **Retention exception — report evidence snapshots.** Account erasure is not absolute: when a
 conversation report has been filed (`contextType: 'conversation'`), the captured transcript

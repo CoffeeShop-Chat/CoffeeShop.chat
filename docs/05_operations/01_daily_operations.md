@@ -136,7 +136,7 @@ Sign in at `/admin` and verify:
 
 ## 8. Background Job Health (in-process intervals)
 
-The server runs the following in-process `setInterval` jobs (verified in `server/routes.ts`, `server/index.ts` and `server/inviteRequests.ts`):
+The server runs the following in-process `setInterval` jobs (verified in `server/routes.ts`, `server/index.ts`, `server/inviteRequests.ts` and `server/reportEvidenceCleanup.ts`):
 
 | Job | Interval | Log message on work |
 |---|---|---|
@@ -145,12 +145,12 @@ The server runs the following in-process `setInterval` jobs (verified in `server
 | Clean up expired rate-limit rows (`cleanupExpiredRateLimits`) | Every 5 minutes | silent unless error |
 | Expire stale trivia game sessions (idle > `TRIVIA_SESSION_IDLE_HOURS`, default 24h; marks `status='expired'`) | Every 5 minutes | `Cleaned up N stale trivia game sessions` |
 | Expire stale duels (`expireStaleDuels`) | Every 5 minutes | silent unless error |
-| Purge expired conversation-report evidence (`purgeExpiredReportEvidence`, 90-day retention) | Every 24 hours | `Purged N expired report-evidence rows` |
+| Purge expired conversation-report evidence (`purgeExpiredReportEvidence`, 90-day retention) | At startup, then every hour | `Purged N expired report-evidence rows` |
 | Delete invitation requests decided more than 90 days ago (`purgeDecidedInviteRequests`) | At startup, then every hour | `Deleted N old invitation request(s)` |
 
 These run inside the server process. If the server was recently restarted, confirm no backlog of stale rows caused startup lag.
 
-The report-evidence purge enforces the moderation-evidence retention policy: snapshots are deleted 90 days after their parent report reaches a terminal status (or, for evidence orphaned by a cascaded-away report, 90 days after capture). This is the operational half of the legal-obligation retention described in [Content Moderation §1](../08_security/05_content_moderation.md) and the GDPR retention table — a stuck or crash-looping server means evidence is retained **past** 90 days, so treat a persistently silent 24 h sweep (or a repeating `Report evidence purge error:` log line) as a compliance issue, not just a health blip.
+The report-evidence purge enforces the moderation-evidence retention policy: snapshots are deleted 90 days after their parent report reaches a terminal status (or, for evidence orphaned by a cascaded-away report, 90 days after capture). This is the operational half of the legal-obligation retention described in [Content Moderation §1](../08_security/05_content_moderation.md) and the GDPR retention table — a failing job means evidence is retained **past** 90 days, so treat a repeating `Report evidence purge error:` log line as a compliance issue, not just a health blip.
 
 ---
 
