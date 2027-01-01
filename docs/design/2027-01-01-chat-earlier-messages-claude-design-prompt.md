@@ -5,7 +5,7 @@
 > small pieces of the chat screen. It continues the existing Café Quotidien export and the
 > implemented chat screens.
 >
-> **Status (2027-01-01):** designed (canvas "Earlier messages in a long chat": the app in light
+> **Status (2027-01-01):** designed, and the design approved by the founder on 2027-01-01 (canvas "Earlier messages in a long chat": the app in light
 > and dark, the website in light and dark). Asked for by the founder on 2026-12-31 ("can't we
 > hide the older messages by showing 'click to show previous messages' or something like
 > that?", then "Use Claude Design"). **Implemented in the app:** the "Show earlier messages" row,
