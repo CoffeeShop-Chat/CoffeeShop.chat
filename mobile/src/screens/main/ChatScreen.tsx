@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import {Appbar, ActivityIndicator, Button, Text} from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {withStillSending} from '@utils/stillSending';
 import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
@@ -176,7 +177,8 @@ export function ChatScreen() {
   const [reportOpen, setReportOpen] = useState(false);
   const [personOpen, setPersonOpen] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
-  const {isConnected, onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
+  const {isConnected, onMessage, onMessagesRead, onTyping, sendTyping, checkConnection} =
+    useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
@@ -324,8 +326,12 @@ export function ChatScreen() {
   } = useQuery({
     queryKey: ['messages', userId],
     queryFn: async () => {
-      return await apiClient.get<MessagesResponse>(
+      const fresh = await apiClient.get<MessagesResponse>(
         `/api/messages/${userId}`,
+      );
+      return withStillSending(
+        fresh,
+        queryClient.getQueryData<MessagesResponse>(['messages', userId]),
       );
     },
     staleTime: 0, // Always fetch fresh data
@@ -347,6 +353,8 @@ export function ChatScreen() {
       });
     },
     onMutate: ({content, replyTo}) => {
+      // A reply comes over the live connection: find out soon if it is dead.
+      checkConnection();
       // Optimistic echo: show the user's own message immediately, in order.
       // Waiting for the HTTP response (as this used to) let the bot's WebSocket
       // reply — pushed by the server before that response returns — render first.

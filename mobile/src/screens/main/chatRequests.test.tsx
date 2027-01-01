@@ -64,6 +64,7 @@ jest.mock('@contexts/WebSocketContext', () => {
     onMessagesRead: () => () => {},
     onTyping: () => () => {},
     sendTyping: () => {},
+    checkConnection: () => {},
   };
   return {useWebSocket: () => value};
 });

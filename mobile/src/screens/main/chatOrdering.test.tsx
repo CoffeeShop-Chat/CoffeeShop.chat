@@ -59,6 +59,7 @@ const mockWs = {
   readHandlers: new Set<(readerId: string) => void>(),
   typingHandlers: new Set<(senderId: string, active: boolean) => void>(),
   sendTyping: jest.fn(),
+  checkConnection: jest.fn(),
 };
 jest.mock('@contexts/WebSocketContext', () => ({
   useWebSocket: () => ({
@@ -76,6 +77,7 @@ jest.mock('@contexts/WebSocketContext', () => ({
       return () => mockWs.typingHandlers.delete(cb);
     },
     sendTyping: (...args: unknown[]) => mockWs.sendTyping(...args),
+    checkConnection: () => mockWs.checkConnection(),
   }),
 }));
 
@@ -240,6 +242,7 @@ beforeEach(() => {
   mockWs.readHandlers.clear();
   mockWs.typingHandlers.clear();
   mockWs.sendTyping.mockClear();
+  mockWs.checkConnection.mockClear();
   mockCard.mockReset();
   mockCard.mockRejectedValue(new Error('no card in this test'));
   mockSheet.props = null;
@@ -1454,5 +1457,58 @@ describe('showing the latest messages only', () => {
     expect(bubbles(tree)).toHaveLength(50);
     expect(bubbles(tree)[49].content).toBe('on my way');
     jest.useRealTimers();
+  });
+});
+
+// A live connection that has gone quiet is replaced, and the chat loaded again,
+// while the send that revealed it may still be on its way (2027-01-01).
+describe('ChatScreen on a connection that stalls', () => {
+  it('has the live connection checked on every send, and not before', async () => {
+    mockGet.mockResolvedValue([]);
+    mockPost.mockImplementation((url: string) =>
+      url === '/api/messages' ? deferred<any>().promise : Promise.resolve({}),
+    );
+    await renderScreen();
+    expect(mockWs.checkConnection).not.toHaveBeenCalled();
+    await act(async () => {
+      mockInput.onSend('hello');
+    });
+    expect(mockWs.checkConnection).toHaveBeenCalledTimes(1);
+  });
+
+  const reloadWhileSending = async (reloaded: unknown[]) => {
+    mockGet.mockResolvedValue([]);
+    const send = deferred<any>();
+    mockPost.mockImplementation((url: string) =>
+      url === '/api/messages' ? send.promise : Promise.resolve({}),
+    );
+    const tree = await renderScreen();
+    await act(async () => {
+      mockInput.onSend('3');
+    });
+    mockGet.mockResolvedValue(reloaded);
+    await act(async () => {
+      await mounted[0].queryClient.invalidateQueries({queryKey: ['messages']});
+    });
+    await flush();
+    return {tree, send};
+  };
+  const own = {id: 'srv-1', senderId: 'user-1', receiverId: 'bot-1', content: '3', createdAt: new Date().toISOString()};
+
+  it('keeps a message that is still being sent when the chat is loaded again', async () => {
+    const {tree, send} = await reloadWhileSending([]);
+    expect(bubbles(tree).map(b => b.content)).toEqual(['3']);
+    send.resolve(own);
+    await flushUntil(() => bubbles(tree).some(b => b.id === 'srv-1'));
+    expect(bubbles(tree).map(b => b.id)).toEqual(['srv-1']);
+  });
+
+  it('shows it once when the server already has it, with the reply below', async () => {
+    const reply = {id: 'bot-9', senderId: 'bot-1', receiverId: 'user-1', content: 'Correct', createdAt: new Date(Date.now() + 50).toISOString()};
+    const {tree, send} = await reloadWhileSending([own, reply]);
+    expect(bubbles(tree).map(b => b.id)).toEqual(['srv-1', 'bot-9']);
+    send.resolve(own);
+    await flush();
+    expect(bubbles(tree).map(b => b.id)).toEqual(['srv-1', 'bot-9']);
   });
 });
