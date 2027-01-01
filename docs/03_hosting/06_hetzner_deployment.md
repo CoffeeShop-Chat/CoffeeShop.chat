@@ -191,14 +191,18 @@ First command exits 0 (no output). Second returns `0` — no unreplaced placehol
 
 1. At your DNS provider, create an `A` record: `coffeeshop.chat → <IP>`. Add an
    `AAAA` record too if you are using IPv6.
+2. Create the same record for `www.coffeeshop.chat`. `deploy/Caddyfile` redirects that name to
+   the main address and needs the record to get its certificate. At Cloudflare keep both records
+   on "DNS only".
 
 **Verify** (wait for propagation — usually minutes):
 
 ```bash
 dig +short coffeeshop.chat
+dig +short www.coffeeshop.chat
 ```
 
-Must return `<IP>` before continuing. Caddy cannot complete the ACME HTTP-01 challenge
+Both must return `<IP>` before continuing. Caddy cannot complete the ACME HTTP-01 challenge
 until DNS resolves here.
 
 ---
