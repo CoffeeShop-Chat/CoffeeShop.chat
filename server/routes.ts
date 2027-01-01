@@ -64,7 +64,10 @@ import {
   isLocationChange,
   maxNewContactsPerDay,
   newAccountMaxNewContactsPerDay,
-  LINKS_NOT_YET_MESSAGE,
+  LINKS_CHAT_TOO_NEW_MESSAGE,
+  LINKS_NEED_EMAIL_MESSAGE,
+  chatOldEnoughForLinks,
+  linkRefusal,
   NEW_ACCOUNT_POSTS_PER_15_MIN,
   LOCATION_CHANGES_PER_HOUR,
 } from "./newAccount";
@@ -213,13 +216,14 @@ const OUTREACH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Limits on writing to people who have not written back:
- *  - no links in any message during an account's first day;
+ *  - no links from an account without a confirmed email or in its first day,
+ *    nor in a chat until both people have been writing for LINK_CHAT_MINUTES;
  *  - the same text, link, number or handle to at most REPEAT_MESSAGE_MAX_PEOPLE
  *    of them a day (server/repeatMessages.ts), and moderators get a flag;
  *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY (first day) or
  *    MAX_NEW_CONTACTS_PER_DAY (later) new conversations a day.
  * Accepted friends and anyone who ever wrote to the sender are exempt from the
- * last two. The counts live in `rate_limits`, not in the messages themselves:
+ * last two, but not from the link rules. The counts live in `rate_limits`, not in the messages themselves:
  * a sender can delete a conversation, which used to hand back the allowance.
  * Returns the refusal, or null to go ahead. Callers run it last, after the bot
  * branch, because it uses up the allowance.
@@ -230,11 +234,13 @@ async function checkOutreach(
   content: string | null | undefined,
 ): Promise<{ status: number; message: string } | null> {
   const isNew = isNewAccount(sender);
-  // No links in ANY message during the first day (founder decision
-  // 2026-12-22): checking only the first message to a stranger let a new
-  // account say "hi" and then send an off-platform link.
-  if (isNew && containsLink(content)) {
-    return { status: 400, message: LINKS_NOT_YET_MESSAGE };
+  // In ANY message, not only the first to a stranger: that let an account say
+  // "hi" and then send an off-platform link (founder decisions 2026-12-22 and
+  // 2027-01-01).
+  if (containsLink(content)) {
+    const message = linkRefusal(sender, content)
+      ?? (chatOldEnoughForLinks(await storage.chattingSince(sender.id, receiverId)) ? null : LINKS_CHAT_TOO_NEW_MESSAGE);
+    if (message) return { status: 400, message };
   }
   if (await storage.hasEverMessaged(receiverId, sender.id)) return null;
   if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return null;
@@ -1913,9 +1919,9 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(403).json({ code:"SAFETY_SIGNUP", message:"This service is for adults aged 18 or older. We cannot create this profile." });
       }
 
-      // Every account is new at sign-up: no links in the bio yet (server/newAccount.ts).
+      // No account has a confirmed email at sign-up: no links in the bio yet (server/newAccount.ts).
       if (containsLink(sanitizedBio)) {
-        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
+        return res.status(400).json({ message: LINKS_NEED_EMAIL_MESSAGE });
       }
 
       // Step 2: Create user with all related data in one optimized flow
@@ -2174,9 +2180,9 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
       }
 
-      if (isNewAccount(user) && containsLink(sanitizedBio)) {
-        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-      }
+      // A bio that is saved again unchanged keeps the link it already had.
+      const bioLinkRefusal = sanitizedBio === user.bio ? null : linkRefusal(user, sanitizedBio);
+      if (bioLinkRefusal) return res.status(400).json({ message: bioLinkRefusal });
 
       // Add other fields to update — validate demographics against the canonical
       // enums (mirrors PATCH /api/users/me). A truthy non-enum value is rejected;
@@ -2895,9 +2901,9 @@ I'm always learning! Your feedback helps me improve.`;
         if (!validateTextLength(sanitizedBio, 0, 200)) {
           return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
         }
-        if (isNewAccount(user) && containsLink(sanitizedBio)) {
-          return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-        }
+        // A bio that is saved again unchanged keeps the link it already had.
+        const bioLinkRefusal = sanitizedBio === user.bio ? null : linkRefusal(user, sanitizedBio);
+        if (bioLinkRefusal) return res.status(400).json({ message: bioLinkRefusal });
         updateData.bio = sanitizedBio;
       }
       
@@ -3366,11 +3372,11 @@ I'm always learning! Your feedback helps me improve.`;
         if (!current || locationVersion(current) !== expected) return conflict();
       }
 
-      // First-day rules: no links, and a lower post cap than postLimiter's 10.
+      const postLinkRefusal = linkRefusal(user, sanitizedContent);
+      if (postLinkRefusal) return res.status(400).json({ message: postLinkRefusal });
+
+      // First-day rule: a lower post cap than postLimiter's 10.
       if (isNewAccount(user)) {
-        if (containsLink(sanitizedContent)) {
-          return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-        }
         const retryAt = await storage.consumeLimit(`newpost:${user.id}`, NEW_ACCOUNT_POSTS_PER_15_MIN, 15 * 60 * 1000);
         if (retryAt) return rateLimitResponse(res, "NEW_POST_LIMIT",
           `New accounts can post ${NEW_ACCOUNT_POSTS_PER_15_MIN} times every 15 minutes.`, retryAt);
@@ -3549,9 +3555,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Comment content cannot exceed 500 characters' });
       }
 
-      if (isNewAccount(user) && containsLink(trimmedContent)) {
-        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-      }
+      const commentLinkRefusal = linkRefusal(user, trimmedContent);
+      if (commentLinkRefusal) return res.status(400).json({ message: commentLinkRefusal });
 
       // Same visibility gate as the read path: a non-uuid id can't name a post
       // (and would 500 as a malformed uuid literal), and a post hidden by an

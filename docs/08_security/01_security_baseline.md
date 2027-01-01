@@ -86,6 +86,12 @@ Source: `server/security.ts`
 
 Registered (email-linked) accounts are **not** exempt: linking an email is free too, so it says nothing about intent, and the window is short. Pinned by `tests/unit/newAccount.test.ts` and `tests/integration/newAccountLimits.test.ts`.
 
+**Links, for every account** (founder, 2027-01-01; `linkRefusal` and `chatOldEnoughForLinks` in `server/newAccount.ts`; pinned by `tests/integration/newAccountLimits.test.ts`). On top of the first-day rule, all `400` over HTTP and an `error` frame over the WebSocket:
+- only an account with a **confirmed** email (`users.is_registered`, set by `verifyUserEmail`) may share a link, in posts, comments, the bio or a message. Saving a profile whose bio already held a link, unchanged, still works.
+- in a chat, only once `LINK_CHAT_MINUTES` (5, not an env var) have passed since the **second** of the two people first wrote (`storage.chattingSince`). Friends are not exempt; bots are. If a conversation is deleted the time starts again.
+
+Links are shown as plain text in both clients, and nothing checks where one leads. `containsLink` also takes a missing space for a link ("see you.in an hour"), which now concerns accounts without an email for good, not only for a day.
+
 **Limits on writing to strangers** (all accounts, since 2026-12-26; `checkOutreach` in `server/routes.ts`, both message paths; HTTP `429`, WebSocket an `error` frame). They apply only while the other person has never written back; accepted friends and bots are exempt.
 - **New conversations a day:** 10 for a new account, `MAX_NEW_CONTACTS_PER_DAY` (default 40) afterwards. DB key `newcontact:<userId>`, a 24-hour window from the first one.
 - **The same message to many people:** at most `REPEAT_MESSAGE_MAX_PEOPLE` (default 5) a day. `server/repeatMessages.ts` hashes (HMAC, `IP_HASH_SECRET`) each link, long number, @handle and email, and the first and last eight words, so changing the name in the greeting does not hide a copy. Short greetings have no fingerprint and are never refused. DB key `repeat:<userId>:<hash>`. The first refusal of the day files an `auto: repeated_message` flag with the refused text (that text was never delivered); no restriction follows by itself.

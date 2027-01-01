@@ -142,7 +142,7 @@ import { sessionCache } from './sessionCache';
 
 /** A single conversation returns at most this many of its latest messages. */
 export const CONVERSATION_HISTORY_LIMIT = 500;
-import { type SQL, eq, and, desc, sql, ne, inArray, notInArray, lt, lte, or, gt, gte, isNull, isNotNull, ilike, count, getTableColumns } from 'drizzle-orm';
+import { type SQL, eq, and, asc, desc, sql, ne, inArray, notInArray, lt, lte, or, gt, gte, isNull, isNotNull, ilike, count, getTableColumns } from 'drizzle-orm';
 import { randomUUID, randomBytes, timingSafeEqual, createHash, createHmac } from "crypto";
 import { hashQuestion } from './triviaDeduplication';
 import { hasProAccess } from './entitlements';
@@ -279,6 +279,7 @@ export interface IStorage {
   getActiveRestriction(userId: string): Promise<ModerationAction | undefined>;
   getModerationHistory(userId: string): Promise<ModerationAction[]>;
   hasEverMessaged(senderId: string, receiverId: string): Promise<boolean>;
+  chattingSince(a: string, b: string): Promise<Date | null>;
   recentTextsTo(senderId: string, receiverId: string, since: Date): Promise<string[]>;
   getActiveIpBan(ipHash: string): Promise<IpBan | undefined>;
   createIpBan(ban: { ipHash: string; reason: string; createdBy: string | null; expiresAt: Date }): Promise<IpBan>;
@@ -1992,6 +1993,16 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(messages.senderId, senderId), eq(messages.receiverId, receiverId)))
       .limit(1);
     return !!row;
+  }
+
+  /** When a chat between two people began: the moment the second of them first wrote. Null until both have. */
+  async chattingSince(a: string, b: string): Promise<Date | null> {
+    const first = async (from: string, to: string) => (await db.select({ at: messages.createdAt }).from(messages)
+      .where(and(eq(messages.senderId, from), eq(messages.receiverId, to)))
+      .orderBy(asc(messages.createdAt)).limit(1))[0]?.at;
+    const [one, other] = await Promise.all([first(a, b), first(b, a)]);
+    if (!one || !other) return null;
+    return one > other ? one : other;
   }
 
   /** The latest texts (at most 50) `senderId` sent this person since `since`. */

@@ -2,7 +2,9 @@
  * Limits on accounts younger than NEW_ACCOUNT_HOURS (default 24): a cap on new
  * conversation partners a day, no links, and a lower post cap. (Pre-launch
  * audit 2026-12-16, open sign-up.) Also the looser contact cap for older
- * accounts and the limit on sending many people the same message.
+ * accounts, the limit on sending many people the same message, and the two
+ * link rules for every account (founder, 2027-01-01): a confirmed email, and in
+ * a chat five minutes since both people first wrote.
  */
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import request from "supertest";
@@ -14,7 +16,7 @@ import { createAuthedUser, cookie, type TestUser } from "../helpers/auth";
 import { storage } from "../../server/storage";
 import { waitForPendingFlags } from "../../server/contentFlagReports";
 import { initializeSupportbot } from "../../server/initializeSupportbot";
-import { friendships, userReports, users } from "@shared/schema";
+import { friendships, messages, userReports, users } from "@shared/schema";
 
 let app: Express;
 beforeAll(async () => { ({ app } = await createApp()); });
@@ -29,6 +31,23 @@ beforeEach(async () => {
 
 async function makeOld(u: TestUser) {
   await db.update(users).set({ createdAt: new Date(Date.now() - 48 * 3600 * 1000) }).where(eq(users.id, u.id));
+}
+
+/** An account with a confirmed email. */
+async function registered() {
+  const u = await createAuthedUser();
+  await db.update(users).set({ isRegistered: true }).where(eq(users.id, u.id));
+  return u;
+}
+
+async function wrote(from: TestUser, to: TestUser, minutesAgo: number) {
+  const m = await storage.createMessage({ senderId: from.id, receiverId: to.id, content: "hi" });
+  await db.update(messages).set({ createdAt: new Date(Date.now() - minutesAgo * 60_000) }).where(eq(messages.id, m.id));
+}
+
+async function chatting(a: TestUser, b: TestUser, minutes: number) {
+  await wrote(a, b, minutes);
+  await wrote(b, a, minutes);
 }
 
 async function dm(sender: TestUser, receiverId: string, content = "hello") {
@@ -155,11 +174,100 @@ describe("the same message to many people", () => {
   });
 });
 
-describe("links while new", () => {
+describe("links need a confirmed email", () => {
+  const EMAIL_MESSAGE = "Only accounts with a confirmed email can share links. Add yours in your profile.";
+
+  it("refuses an old account without one, everywhere a link can go", async () => {
+    const a = await createAuthedUser();
+    await makeOld(a);
+    const s = await createAuthedUser();
+    await chatting(a, s, 60);
+    const author = await createAuthedUser();
+    const existing = await storage.createPost({ userId: author.id, content: "a post" } as any);
+    const send = async (method: "post" | "patch" | "put", url: string, body: object) => request(app)[method](url)
+      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken)).send(body);
+
+    for (const res of [
+      await dm(a, s.id, "see example.com"),
+      await post(a, "see example.com"),
+      await send("post", `/api/posts/${existing.id}/comments`, { content: "see example.com" }),
+      await send("patch", "/api/users/me", { bio: "see example.com" }),
+      await send("put", "/api/users/profile", { bio: "see example.com" }),
+    ]) {
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(EMAIL_MESSAGE);
+    }
+    expect((await dm(a, s.id, "no link here")).status).toBe(200);
+  });
+
+  it("an email that is added but not confirmed does not count; confirming it does", async () => {
+    const a = await createAuthedUser();
+    await makeOld(a);
+    await storage.createUserCredential({ userId: a.id, email: `${a.username}@example.org`, emailVerified: false } as any);
+    expect((await post(a, "my site example.com")).status).toBe(400);
+    await storage.verifyUserEmail(a.id);
+    expect((await post(a, "my site example.com")).status).toBe(200);
+  });
+
+  it("lets someone save a profile whose bio already held a link, unchanged", async () => {
+    const a = await createAuthedUser();
+    await makeOld(a);
+    await storage.updateUser(a.id, { bio: "my site example.com" });
+    const save = async (bio: string) => request(app).patch("/api/users/me")
+      .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken)).send({ bio });
+    expect((await save("my site example.com")).status).toBe(200);
+    expect((await save("my other site example.org")).status).toBe(400);
+  });
+});
+
+describe("links in a chat need five minutes of chatting", () => {
+  const CHAT_MESSAGE = "You can send links here once you have both been chatting for 5 minutes.";
+  const sender = async () => { const a = await registered(); await makeOld(a); return a; };
+
+  it("refuses one to someone who has not written back, however long ago the first message was", async () => {
+    const a = await sender();
+    const s = await createAuthedUser();
+    await wrote(a, s, 600);
+    const res = await dm(a, s.id, "see example.com");
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe(CHAT_MESSAGE);
+  });
+
+  it("counts from when the second of the two first wrote", async () => {
+    const a = await sender();
+    const s = await createAuthedUser();
+    await wrote(a, s, 600);
+    await wrote(s, a, 4);
+    expect((await dm(a, s.id, "see example.com")).body.message).toBe(CHAT_MESSAGE);
+
+    const t = await createAuthedUser();
+    await wrote(a, t, 600);
+    await wrote(t, a, 6);
+    await wrote(t, a, 1); // a later message does not start the time again
+    expect((await dm(a, t.id, "see example.com")).status).toBe(200);
+  });
+
+  it("holds for friends too, and says nothing about a message without a link", async () => {
+    const a = await sender();
+    const s = await createAuthedUser();
+    await db.insert(friendships).values({ requesterId: s.id, addresseeId: a.id, status: "accepted" });
+    expect((await dm(a, s.id, "see example.com")).status).toBe(400);
+    expect((await dm(a, s.id, "hello")).status).toBe(200);
+  });
+
+  it("a refused link uses up no new conversation", async () => {
+    vi.stubEnv("MAX_NEW_CONTACTS_PER_DAY", "1");
+    const a = await sender();
+    for (let i = 0; i < 3; i++) expect((await dm(a, (await createAuthedUser()).id, "see example.com")).status).toBe(400);
+    expect((await dm(a, (await createAuthedUser()).id, "hello")).status).toBe(200);
+  });
+});
+
+describe("links while new, with a confirmed email", () => {
   const LINK_MESSAGE = "Links are available after your first day.";
 
   it("refuses a link in a first message to a stranger", async () => {
-    const a = await createAuthedUser();
+    const a = await registered();
     const s = await createAuthedUser();
     const res = await dm(a, s.id, "check https://spam.example.com");
     expect(res.status).toBe(400);
@@ -171,7 +279,7 @@ describe("links while new", () => {
   // day-old account say "hi" and then send an off-platform link — the grooming
   // pattern the Child Safety Policy names.
   it("refuses a link after a harmless first message", async () => {
-    const a = await createAuthedUser();
+    const a = await registered();
     const s = await createAuthedUser();
     expect((await dm(a, s.id, "hi")).status).toBe(200);
     const res = await dm(a, s.id, "add me here: wa.me/8801700000000");
@@ -180,7 +288,7 @@ describe("links while new", () => {
   });
 
   it("refuses a link even in a conversation the other person started", async () => {
-    const a = await createAuthedUser();
+    const a = await registered();
     const s = await createAuthedUser();
     await storage.createMessage({ senderId: s.id, receiverId: a.id, content: "send me the link" });
     const res = await dm(a, s.id, "here: example.com");
@@ -189,14 +297,14 @@ describe("links while new", () => {
   });
 
   it("still allows a plain reply in that conversation", async () => {
-    const a = await createAuthedUser();
+    const a = await registered();
     const s = await createAuthedUser();
     await storage.createMessage({ senderId: s.id, receiverId: a.id, content: "hello" });
     expect((await dm(a, s.id, "hi, nice to meet you")).status).toBe(200);
   });
 
   it("refuses links in posts and comments", async () => {
-    const a = await createAuthedUser();
+    const a = await registered();
     const p = await post(a, "free stuff at example.com");
     expect(p.status).toBe(400);
     expect(p.body.message).toBe(LINK_MESSAGE);
@@ -210,7 +318,7 @@ describe("links while new", () => {
   });
 
   it("refuses a link in the bio, on both profile routes", async () => {
-    const a = await createAuthedUser();
+    const a = await registered();
     const patch = await request(app).patch("/api/users/me")
       .set("Cookie", cookie(a)).set("X-CSRF-Token", await storage.generateCsrfToken(a.id, a.sessionToken))
       .send({ bio: "dm me on t.me/someone" });
@@ -227,8 +335,8 @@ describe("links while new", () => {
     expect(res.status).toBe(400);
   });
 
-  it("allows links once the account is older than a day", async () => {
-    const a = await createAuthedUser();
+  it("allows links in posts once the account is older than a day", async () => {
+    const a = await registered();
     await makeOld(a);
     expect((await post(a, "my site example.com")).status).toBe(200);
   });
