@@ -299,9 +299,9 @@ describe('WebSocketContext lifecycle', () => {
     await flush();
     expect(FakeWS.instances).toHaveLength(2);
 
-    // The pending backoff timer must have been cancelled — advancing it creates
-    // no third socket.
-    await advance(120000);
+    // The pending backoff timer must have been cancelled — advancing well past
+    // it (but not past the limit on an unanswered attempt) creates no third.
+    await advance(14_000);
     expect(FakeWS.instances).toHaveLength(2);
   });
 
@@ -732,5 +732,78 @@ describe('a connection that has gone quiet after a send', () => {
     await advance(90_000);
     await flush();
     expect(FakeWS.instances).toHaveLength(2);
+  });
+});
+
+// After airplane mode a phone was online again in 3 s, but the app waited up to
+// 17 s for its next try, and after a long outage a minute (2027-01-01).
+describe('how soon it tries again', () => {
+  const failTimes = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      await driveCloseLast();
+      await advance(70_000);
+    }
+  };
+  const appStateChange = async (state: string) => {
+    mockAppStateCurrent = state;
+    await act(async () => {
+      mockAppStateListener?.(state);
+    });
+  };
+
+  it('never waits more than 5 s while the app is on screen', async () => {
+    await mount();
+    await failTimes(10);
+    const delays = reconnectDelays();
+    expect(delays).toHaveLength(10);
+    expect(Math.max(...delays)).toBeLessThanOrEqual(5000);
+    expect(Math.max(...delays)).toBeGreaterThan(3500);
+  });
+
+  it('still backs off to about a minute while it is not', async () => {
+    await mount();
+    await appStateChange('background');
+    await failTimes(10);
+    expect(reconnectDelays().slice(-1)[0]).toBeGreaterThan(50_000);
+  });
+
+  it('gives up an attempt that gets no answer in 15 s, and tries again', async () => {
+    await mount();
+    const stuck = last();
+    await advance(14_900);
+    expect(stuck.close).not.toHaveBeenCalled();
+    await advance(200);
+    expect(stuck.close).toHaveBeenCalled();
+    expect(ctx?.connectionStatus).toBe('reconnecting');
+    await advance(2000);
+    expect(FakeWS.instances).toHaveLength(2);
+
+    // What the stuck one does later changes nothing.
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await act(async () => stuck.driveClose(1006));
+    expect(ctx?.isConnected).toBe(true);
+    await advance(20_000);
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('counts a connection that opened but was never let in as no answer', async () => {
+    await mount();
+    await driveOpenLast();
+    await advance(15_100);
+    await advance(2000);
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('keeps that limit when the app comes back to the screen meanwhile', async () => {
+    await mount();
+    await driveCloseLast();
+    await advance(2000);
+    const stuck = last();
+    await appStateChange('background');
+    await appStateChange('active');
+    expect(FakeWS.instances).toHaveLength(2);
+    await advance(15_000);
+    expect(stuck.close).toHaveBeenCalled();
   });
 });
