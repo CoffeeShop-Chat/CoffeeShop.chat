@@ -158,6 +158,7 @@ server/
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
 ├── discoveryOrder.ts        # Order of the people list: match groups, daily shuffle, first-page mix (pure)
 ├── aroundDiscovery.ts       # Widening of the people list in quiet areas (24-hour snapshot, steps)
+├── dangerousSites.ts        # Daily public list of phishing sites, kept in memory; refuses links to them
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── repeatMessages.ts       # Keyed fingerprints of a message, to refuse the same text sent to many people
 ├── turnstile.ts            # Sign-up human check (Cloudflare Turnstile): keys, token check, the apps' /human-check page
