@@ -248,10 +248,13 @@ permission was denied. **iOS:** wired, and run on the simulator on 2026-12-02 (s
 only the handlers listed; re-run `pod install` after changing the list), and
 `mobile/ios/CoffeeShopMobile/Info.plist` carries `NSLocationWhenInUseUsageDescription` plus
 `NSLocationTemporaryUsageDescriptionDictionary` → `JoinCheck` (the key `deviceLocation.ts` passes as
-`IOS_PRECISE_PURPOSE_KEY`). With "Precise: Off", `getDevicePosition` asks iOS once for precise location
+`IOS_PRECISE_PURPOSE_KEY`). It also carries `NSLocationAlwaysAndWhenInUseUsageDescription`, with the
+when-in-use sentence word for word: the app never asks for "always", but
+`react-native-geolocation-service` contains the call and Apple checks the binary (ITMS-90683, build 10).
+With "Precise: Off", `getDevicePosition` asks iOS once for precise location
 for the session and rejects `'imprecise'` if the user keeps it off; if the accuracy calls themselves
 fail it carries on to the fix, because the server decides who is nearby. `deviceLocation.test.ts` pins
-the Podfile list and both `Info.plist` strings. Simulator run (iPhone 17, iOS 26.1, debug build, local
+the Podfile list and the three `Info.plist` strings. Simulator run (iPhone 17, iOS 26.1, debug build, local
 server, location pre-granted or revoked with `xcrun simctl privacy`): inside the radius → continues;
 outside → "You need to be within 500 m …"; permission refused → "Allow it in Settings". Not checked:
 the system prompt (it cannot be tapped from a script), the "Precise: Off" path, a physical iPhone.

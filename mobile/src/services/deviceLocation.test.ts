@@ -122,6 +122,16 @@ describe('iOS location configuration', () => {
     const match = plist.match(/<key>NSLocationWhenInUseUsageDescription<\/key>\s*<string>([^<]+)<\/string>/);
     expect(match?.[1].trim().length).toBeGreaterThan(20);
   });
+  // The app never asks for "always", but react-native-geolocation-service contains the call, so
+  // Apple wants a purpose string for it too (ITMS-90683, build 10). Same words as the one above.
+  it('Info.plist has the purpose string Apple asks for because of a library', () => {
+    const text = (key: string) =>
+      plist.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`))?.[1];
+    expect(text('NSLocationAlwaysAndWhenInUseUsageDescription')).toBeTruthy();
+    expect(text('NSLocationAlwaysAndWhenInUseUsageDescription')).toBe(
+      text('NSLocationWhenInUseUsageDescription'),
+    );
+  });
   it('Info.plist has a purpose string for the one-time precise-location prompt', () => {
     const dict = plist.match(/<key>NSLocationTemporaryUsageDescriptionDictionary<\/key>\s*<dict>([\s\S]*?)<\/dict>/);
     expect(dict?.[1]).toMatch(new RegExp(`<key>${IOS_PRECISE_PURPOSE_KEY}</key>\\s*<string>[^<]{20,}</string>`));
