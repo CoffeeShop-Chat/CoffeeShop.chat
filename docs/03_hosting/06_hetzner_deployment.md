@@ -475,6 +475,14 @@ Recreate when the old log must go, as on the day the token filter was added (see
 answers and that the container holds the new file: `docker exec geowhisper-caddy-1 grep -c
 "replace token REDACTED" /etc/caddy/Caddyfile` prints `1` (it printed `0` before the filter).
 
+**HTTP/3 is switched off** in `deploy/Caddyfile` (`servers { protocols h1 h2 }`). It runs over
+UDP port 443, which `docker-compose.prod.yml` does not publish, but Caddy offers it to every
+visitor by default. An iPhone's log of 2027-01-01 shows the phone trying it first on mobile
+data and losing about a second before it used TCP. The `Alt-Svc: clear` header withdraws
+the offer from devices that remember it (30 days). To use HTTP/3 instead, publish
+`443:443/udp`, open it in the firewall and remove both lines. Check: `curl -sI
+https://<your domain>/api/health | grep -i alt-svc` prints `alt-svc: clear`.
+
 **The schema step is guarded** (`npm run db:push:guarded` → `scripts/guardedDbPush.ts`,
 `server/schemaGuard.ts`). A bare `drizzle-kit push --force` has two traps, both reproduced
 on 2026-12-26: it drops every table and column the code does not declare, and it exits 0

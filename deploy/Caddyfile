@@ -20,10 +20,20 @@
 			wrap json
 		}
 	}
+
+	# No HTTP/3: it needs UDP port 443, which docker-compose.prod.yml does not
+	# publish. Caddy offers it to every visitor all the same, and phones lost
+	# time trying it. To use HTTP/3, publish "443:443/udp" and remove both this
+	# and the Alt-Svc line below.
+	servers {
+		protocols h1 h2
+	}
 }
 
 coffeeshop.chat {
 	encode zstd gzip
+	# The old HTTP/3 offer is remembered for 30 days; this withdraws it.
+	header Alt-Svc clear
 	# Emergency switch, even when Node is overloaded. Cookie presence only
 	# selects a page. The signup pause applies to all clients, including mobile.
 	@pausedSignup {
