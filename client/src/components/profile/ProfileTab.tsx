@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +24,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { apiRequest, ApiError } from '@/lib/queryClient';
+import { takeLocationRequest } from '@/lib/profileSection';
 import { IGNORED_QUERY_KEY, ignoredPeopleFrom, type IgnoredResponse } from '@/lib/ignoredPeople';
 import { useUser } from '@/contexts/UserContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -118,6 +119,12 @@ export function ProfileTab() {
   const [showLinkEmailModal, setShowLinkEmailModal] = useState(false);
   const [emailCredential, setEmailCredential] = useState<any>(null);
   
+  // Opened by "Change" on the feed: the location settings, not the top.
+  const locationRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (takeLocationRequest()) locationRef.current?.scrollIntoView({ block: 'start' });
+  }, []);
+
   // Save notification settings whenever they change
   useEffect(() => {
     saveNotificationSettings(notificationSettings);
@@ -632,7 +639,7 @@ export function ProfileTab() {
             {ignoredCount > 0 && <span className="flex-none font-mono text-[11px] text-muted-foreground">{ignoredCount}</span>}
             <ChevronRight className="h-4 w-4 flex-none text-muted-foreground" aria-hidden="true" />
           </button>
-          <h3 className="font-semibold border-t pt-4">Location</h3>
+          <h3 ref={locationRef} className="scroll-mt-20 font-semibold border-t pt-4">Location</h3>
           {locationError && !cityModalOpen && <p role="alert" className="text-sm text-destructive">{locationError}</p>}
           
           <div className="space-y-4">

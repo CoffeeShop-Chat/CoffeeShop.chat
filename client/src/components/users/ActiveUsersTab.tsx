@@ -26,6 +26,7 @@ import { botAvatar } from '@/lib/avatar';
 import { AddFriend } from '@/components/friends/AddFriend';
 import { BadgeChip } from '@/components/badges/BadgeChip';
 import { serverSentence } from '@/lib/errorText';
+import { refreshAfterIgnore } from '@/lib/ignoredPeople';
 import type { UserWithInterests } from '@shared/schema';
 
 function ActiveUserCard({
@@ -276,8 +277,7 @@ export function ActiveUsersTab() {
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/users/ignored'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
+      refreshAfterIgnore(queryClient);
       toast({
         title: 'User ignored',
         description: 'You will no longer see messages from this user.',
@@ -298,8 +298,7 @@ export function ActiveUsersTab() {
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/users/ignored'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
+      refreshAfterIgnore(queryClient);
       toast({
         title: 'User unignored',
         description: 'You can now see messages from this user again.',

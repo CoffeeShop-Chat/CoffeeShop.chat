@@ -8,6 +8,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { ChevronDown, ChevronRight, AlertTriangle, Shield, Eye, User, Settings, HelpCircle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
+import { refreshAfterIgnore } from '@/lib/ignoredPeople';
 
 interface UserReportDialogProps {
   isOpen: boolean;
@@ -164,11 +165,7 @@ export function UserReportDialog({
             ? "Your report was filed. Use Ignore to block this user."
             : "Your report was sent for review. Reporting alone does not block messages.",
       });
-      if (blocked) {
-        for (const key of ['/api/users/active', '/api/users/ignored', '/api/conversations', 'friends', 'friend-requests']) {
-          queryClient.invalidateQueries({ queryKey: [key] });
-        }
-      }
+      if (blocked) refreshAfterIgnore(queryClient);
 
       // Reset form and close
       setBlockUser(false);

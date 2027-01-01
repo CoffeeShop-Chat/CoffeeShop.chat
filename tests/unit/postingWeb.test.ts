@@ -83,6 +83,9 @@ it("shows city scope and the new account limit before posting", async () => {
   await render(false);
   await settle();
   expect(container.textContent).toContain("city only");
+  // The line under the posts said "50 km" for a city feed (found 2027-01-01).
+  expect(container.textContent).toContain("showing latest 100 · city only");
+  expect(container.textContent).not.toContain("50 km");
   expect(container.textContent).toContain("3 posts every 15 minutes");
 });
 
@@ -112,6 +115,37 @@ it("keeps a refused city picker open and requires confirmation on the feed", asy
   await click(button('[role="alert"] button'));
   expect(submit().disabled).toBe(false);
   expect(api.mock.calls.filter(([url]) => url === "/api/posts")).toHaveLength(0);
+});
+
+it("names the 50 km range under a GPS feed", async () => {
+  api.mockImplementation(async url => Response.json(
+    url === "/api/users/me" ? { ...me, city: null, country: null, latitude: 23.8, longitude: 90.4 } :
+    url === "/api/csrf-token" ? { csrfToken: "csrf", userId: me.id } :
+    url === "/api/posts/local" ? [post] : {}));
+  await render();
+  await settle();
+  expect(container.textContent).toContain("showing latest 100 · 50 km");
+});
+
+it("brings the location settings into view after Change, and only then", async () => {
+  const shown: string[] = [];
+  HTMLElement.prototype.scrollIntoView = function () { shown.push(this.textContent ?? ""); };
+  await render(true);
+  await settle();
+  expect(shown).toEqual([]);
+  await render();
+  await settle();
+  const change = [...container.querySelectorAll("a")].find(a => a.textContent === "Change")!;
+  expect(change.getAttribute("href")).toBe("#profile");
+  await act(async () => change.click());
+  await render(true);
+  await settle();
+  expect(shown).toHaveLength(1);
+  expect(shown[0]).toMatch(/^Location/);
+  await render();
+  await render(true);
+  await settle();
+  expect(shown).toHaveLength(1);
 });
 
 it("keeps a draft and hides the previous feed on a stale destination", async () => {
