@@ -21,10 +21,10 @@ const FEATURE = /^(?:(?:(?:request|suggest)\s+(?:a\s+)?(?:new\s+)?feature|featur
 
 export function parseSupportCommand(text: string): SupportCommand {
   const message = text.trim();
-  const plain = message.toLowerCase().replace(/[\s!.]+$/, "");
-  if (plain === "help" || message === "?" || /^(?:hi|hello|hey|salam|start)$/.test(plain)) return { kind: "help" };
+  const plain = message.toLowerCase().replace(/[\s!.।]+$/, "");
+  if (plain === "help" || message === "?" || /^(?:hi|hello|hey|salam|start|assalamu alaikum|হাই|হ্যালো|সালাম|আসসালামু আলাইকুম|সাহায্য)$/.test(plain)) return { kind: "help" };
   if (plain === "faq" || plain === "faqs") return { kind: "faq" };
-  if (/^(?:thanks|thank you|thx|ok|okay|great|bye)$/.test(plain)) return { kind: "thanks" };
+  if (/^(?:thanks|thank you|thx|ok|okay|great|bye|dhonnobad|ধন্যবাদ)$/.test(plain)) return { kind: "thanks" };
   if ((FAQ_TOPICS as readonly string[]).includes(plain)) return { kind: "topic", category: plain };
   const bug = BUG.exec(message);
   if (bug) return { kind: "bug", description: bug[1].trim() };
