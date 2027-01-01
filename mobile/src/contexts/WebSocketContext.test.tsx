@@ -609,3 +609,128 @@ describe('catching up after a lost connection', () => {
     expect(reloads()).toBe(2);
   });
 });
+
+// On a weak link a connection can look open while nothing comes through: two
+// bot replies were 20 and 25 s late on an iPhone (2027-01-01).
+describe('a connection that has gone quiet after a send', () => {
+  const connected = async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    last().send.mockClear();
+  };
+  const pings = (ws: FakeWS) =>
+    ws.send.mock.calls.filter(([frame]) => JSON.parse(frame as string).type === 'ping').length;
+  const reloads = () =>
+    mockInvalidate.mock.calls.filter(([arg]) => arg.queryKey[0] === 'messages').length;
+  const check = () => act(async () => ctx!.checkConnection());
+
+  it('asks the server for a sign of life, once for a burst of sends', async () => {
+    await connected();
+    await check();
+    await check();
+    expect(pings(last())).toBe(0);
+    await advance(1600);
+    expect(pings(last())).toBe(1);
+  });
+
+  // The server allows 30 frames a minute, and a bot answers within a second.
+  it('does not ask when something has come in by itself', async () => {
+    await connected();
+    await check();
+    await advance(900);
+    await driveMessageLast({type: 'newMessage', message: {id: 'm1'}});
+    await advance(10_000);
+    expect(pings(last())).toBe(0);
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+
+  it('keeps a connection that answers, with any frame', async () => {
+    await connected();
+    await check();
+    await advance(2000);
+    await driveMessageLast({type: 'messagesRead', readerId: 'u2'});
+    await advance(10_000);
+    expect(FakeWS.instances).toHaveLength(1);
+    expect(ctx?.isConnected).toBe(true);
+    expect(mockInvalidate).not.toHaveBeenCalled();
+
+    await check();
+    await advance(1600);
+    expect(pings(last())).toBe(2);
+  });
+
+  it('replaces one that says nothing for 5 s, and loads the chat at once', async () => {
+    await connected();
+    const quiet = last();
+    await check();
+    await advance(4900);
+    expect(FakeWS.instances).toHaveLength(1);
+    await advance(200);
+    await flush();
+    expect(quiet.close).toHaveBeenCalled();
+    expect(FakeWS.instances).toHaveLength(2);
+    expect(ctx?.connectionStatus).toBe('reconnecting');
+    expect(reloads()).toBe(1);
+
+    // What was sent between that reload and the new connection is loaded too.
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    expect(ctx?.isConnected).toBe(true);
+    expect(reloads()).toBe(2);
+  });
+
+  it('pays no more attention to the connection it gave up', async () => {
+    await connected();
+    const quiet = last();
+    await check();
+    await advance(5100);
+    await flush();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: unknown[] = [];
+    ctx!.onMessage(message => seen.push(message));
+    await act(async () => {
+      quiet.driveMessage({type: 'newMessage', message: {id: 'm1'}});
+      quiet.driveClose(1000, 'Replaced by a newer connection');
+    });
+    expect(seen).toEqual([]);
+    expect(ctx?.isConnected).toBe(true);
+    await advance(3000);
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('does not judge by time the phone spent asleep', async () => {
+    await connected();
+    await check();
+    // The timer fires long after it was due: the app was paused meanwhile.
+    jest.setSystemTime(Date.now() + 60_000);
+    await advance(5100);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(1);
+    await advance(5100);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('does nothing without a connection the server has let in', async () => {
+    await mount();
+    await driveOpenLast();
+    await check();
+    await advance(1600);
+    expect(pings(last())).toBe(0);
+    await driveMessageLast({type: 'authenticated'});
+    await driveCloseLast();
+    const closed = last();
+    await check();
+    await advance(1600);
+    expect(pings(closed)).toBe(0);
+  });
+
+  it('is not left waiting on a dead one by three unanswered heartbeats', async () => {
+    await connected();
+    await advance(90_000);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+});
