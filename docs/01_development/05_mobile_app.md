@@ -136,13 +136,13 @@ Screens are organised into three sub-directories that mirror the navigation flow
 
 | File | Description |
 |------|-------------|
-| `ActiveUsersScreen.tsx` | Nearby/active users list |
+| `ActiveUsersScreen.tsx` | Nearby/active users list. Loads again by itself after the phone was offline (`hooks/useRetryAfterOffline.ts`); a failed refresh keeps the people already shown |
 | `ChatScreen.tsx` | Real-time chat with a user. Lays out the newest 50 messages, all of them mounted, and offers the earlier ones 50 at a time ("Show earlier messages"); someone reading further up is not pulled down by a new message and sees a "new" marker instead (`utils/chatWindow.ts`, `utils/followEnd.ts`) |
 | `ConversationsScreen.tsx` | Conversation inbox |
 | `FeedScreen.tsx` | Local/global post feed |
 | `CreatePostScreen.tsx` | New post form |
 | `PostDetailsScreen.tsx` | Post with comments |
-| `ProfileScreen.tsx` | Own profile view |
+| `ProfileScreen.tsx` | Own profile view. Same recovery after being offline as `ActiveUsersScreen` |
 | `EditProfileScreen.tsx` | Profile editor — age/gender are **select-only** (picked from `AGE_RANGES`/`GENDERS`, no free text, so the submitted value always satisfies the server enum) and Save enables only when a field is actually dirty (a location-only edit now enables Save); the `InterestsSelector` min is scoped to 2 here vs 3 in `ProfileSetup`. Landed in the v1.2 feedback wave |
 | `SettingsScreen.tsx` | App settings, including a Server section (current server, "Switch server") and, where push cannot work, "Push notifications are not available on this server" in place of the switch |
 | `IgnoredUsersScreen.tsx` | Manage ignored users |

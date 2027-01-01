@@ -21,6 +21,7 @@ import {ProfileSection} from '@components/ProfileSection';
 import {EmailVerificationBanner} from '@components/EmailVerificationBanner';
 import {BadgeProgress} from '@components/BadgeProgress';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useRetryAfterOffline} from '@/hooks/useRetryAfterOffline';
 
 export function ProfileScreen() {
   const theme = useAppTheme();
@@ -41,6 +42,7 @@ export function ProfileScreen() {
     },
     enabled: !!contextUser,
   });
+  useRetryAfterOffline({failed: isError, refetch});
 
   // Use fetched data if available, otherwise use context user
   const user = profileData || contextUser;
@@ -57,8 +59,8 @@ export function ProfileScreen() {
     navigation.navigate('Settings');
   };
 
-  // Error state
-  if (isError) {
+  // Error state. A refresh that fails keeps the profile already on screen.
+  if (isError && !profileData) {
     return (
       <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
         <Appbar.Header>
