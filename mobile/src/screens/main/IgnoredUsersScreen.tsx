@@ -48,8 +48,8 @@ export function IgnoredUsersScreen() {
     mutationFn: async (userId: string) => {
       return await apiClient.delete(`/api/users/${userId}/ignore`);
     },
-    onSuccess: () => {
-      refreshAfterIgnore(queryClient);
+    onSuccess: (_result, userId) => {
+      refreshAfterIgnore(queryClient, userId);
       Alert.alert('Stopped ignoring', 'You can see each other again.');
     },
     onError: (err: any) => {

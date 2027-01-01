@@ -77,7 +77,7 @@ export function UserReportDialog({
       );
       return;
     }
-    if (blocked) refreshAfterIgnore(queryClient);
+    if (blocked) refreshAfterIgnore(queryClient, userId);
     const message = blocked
       ? 'This person can no longer message you.'
       : blockUser

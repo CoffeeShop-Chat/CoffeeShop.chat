@@ -114,8 +114,8 @@ export function ActiveUsersScreen() {
     mutationFn: async (userId: string) => {
       return await apiClient.post(`/api/users/${userId}/ignore`);
     },
-    onSuccess: () => {
-      refreshAfterIgnore(queryClient);
+    onSuccess: (_result, userId) => {
+      refreshAfterIgnore(queryClient, userId);
       Alert.alert('Success', 'User has been ignored');
     },
     onError: (err: any) => {

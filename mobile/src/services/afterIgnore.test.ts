@@ -16,11 +16,11 @@ it('marks every list that shows or hides people by ignore as out of date, and no
     ['post', 'p1'],
     ['friends'],
     ['friend-requests'],
-    ['friend-status', 'u2'],
+    ['friend-status', 'target'],
   ];
-  const others = [['profile', 'me'], ['messages', 'u3'], ['userRating', 'u2']];
+  const others = [['profile', 'me'], ['messages', 'u3'], ['userRating', 'u2'], ['friend-status', 'someone-else']];
   for (const key of [...affected, ...others]) client.setQueryData(key, {});
-  refreshAfterIgnore(client);
+  refreshAfterIgnore(client, 'target');
   const outdated = (key: unknown[]) => client.getQueryState(key)?.isInvalidated;
   expect(affected.filter(key => !outdated(key))).toEqual([]);
   expect(others.filter(outdated)).toEqual([]);
@@ -40,7 +40,7 @@ describe('every place that ignores someone uses it', () => {
   };
   walk(src);
   const count = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).length;
-  const changes = /apiClient\.(?:post|delete)(?:<[^>]*>)?\(\s*(?:`\/api\/users\/\$\{\w+\}\/ignore`|'\/api\/users\/ignore'|'\/api\/users\/report')/g;
+  const changes = /\/ignore[`'"]|\/api\/users\/report[`'"]/g;
   const found = files
     .map(file => ({file: path.relative(src, file), text: fs.readFileSync(file, 'utf8') as string}))
     .filter(({text}) => count(text, changes) > 0);
@@ -56,7 +56,7 @@ describe('every place that ignores someone uses it', () => {
 
   it('once for each of them', () => {
     for (const {file, text} of found) {
-      expect([file, count(text, /refreshAfterIgnore\(queryClient\)/g)]).toEqual([file, count(text, changes)]);
+      expect([file, count(text, /refreshAfterIgnore\(queryClient, \w+\)/g)]).toEqual([file, count(text, changes)]);
     }
   });
 });

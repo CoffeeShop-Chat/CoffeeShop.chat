@@ -221,7 +221,7 @@ export function ChatScreen() {
           onPress: async () => {
             try {
               await apiClient.post(`/api/users/${userId}/ignore`);
-              refreshAfterIgnore(queryClient);
+              refreshAfterIgnore(queryClient, userId);
               navigation.goBack();
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to ignore user');
@@ -654,7 +654,7 @@ export function ChatScreen() {
     try {
       if (block) {
         await apiClient.post('/api/users/ignore', {userId});
-        refreshAfterIgnore(queryClient);
+        refreshAfterIgnore(queryClient, userId);
         navigation.goBack();
       } else {
         await apiClient.post(`/api/messages/${prompt.id}/dismiss-prompt`);
