@@ -98,6 +98,17 @@ describe("SupportBot without an answer", () => {
     expect(reply).toContain("• To reach a person: help@example.org");
   });
 
+  it("answers Bengali and Banglish in Bengali, and says so when it has no answer", async () => {
+    for (const question of ["ঢাকার লোকাল ফিডে কীভাবে পোস্ট করব?", "GPS chara Dhaka local feed e kivabe post korbo?"]) {
+      const [answer] = await say("supportbot", question);
+      expect(answer).toBe(FAQ_ENTRIES.find(f => f.question === "কীভাবে লোকাল ফিডে পোস্ট করব?")!.answer);
+    }
+    expect(await say("supportbot", "কীভাবে রান্না করব?")).toEqual(["এই প্রশ্নের উত্তর আমার জানা নেই। অন্যভাবে লিখে দেখুন।"]);
+    await setServerIdentity({ name: null, operatorName: null, operatorContact: "help@example.org" }, null);
+    expect(await say("supportbot", "kivabe biryani ranna korbo")).toEqual(["এই প্রশ্নের উত্তর আমার জানা নেই। অন্যভাবে লিখে দেখুন, অথবা help@example.org-এ লিখুন।"]);
+    expect(await getSupportQuestionCounts()).toMatchObject({ asked: 4, unanswered: 2 });
+  });
+
   it("counts the questions it was asked and the ones it could not answer, and keeps no text", async () => {
     expect(await getSupportQuestionCounts()).toEqual({ asked: 0, unanswered: 0, since: null });
     await say("supportbot", "How do I reset my password?");

@@ -8,8 +8,8 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { resetDb, db } from "../helpers/testDb";
 import { supportFaqEntries } from "@shared/schema";
 import { storage } from "../../server/storage";
-import { seedSupportFaqs, FAQ_ENTRIES, DELETION_FAQ_QUESTION, DELETION_FAQ_ANSWERS_SHIPPED_BEFORE, FAQ_ANSWERS_SHIPPED_BEFORE } from "../../server/seedSupportFaqs";
-import { rankFaqs } from "../../server/supportSearch";
+import { seedSupportFaqs, FAQ_ENTRIES, DELETION_FAQ_QUESTION, DELETION_FAQ_ANSWERS_SHIPPED_BEFORE, FAQ_ANSWERS_SHIPPED_BEFORE, FAQ_KEYWORDS_SHIPPED_BEFORE } from "../../server/seedSupportFaqs";
+import { rankFaqs, wantsBengali } from "../../server/supportSearch";
 import { FAQ_TOPICS, parseSupportCommand } from "../../server/botCommands";
 import type { SupportFaqEntry } from "@shared/schema";
 
@@ -88,7 +88,7 @@ describe("seedSupportFaqs", () => {
   // 43. Production held the old texts, so each must be replaced there, and the
   // keywords must come along: "invite code" found nothing before.
   it("brings every corrected stock answer, with its keywords, to a database that holds an old one", async () => {
-    expect(Object.keys(FAQ_ANSWERS_SHIPPED_BEFORE)).toHaveLength(9);
+    expect(Object.keys(FAQ_ANSWERS_SHIPPED_BEFORE)).toHaveLength(11);
     for (const [question, earlier] of Object.entries(FAQ_ANSWERS_SHIPPED_BEFORE)) {
       const current = FAQ_ENTRIES.find((f) => f.question === question)!;
       expect(current, question).toBeDefined();
@@ -114,6 +114,23 @@ describe("seedSupportFaqs", () => {
     expect(row.keywords).toEqual(["counter"]);
   });
 
+  // "How many posts can I make?" found the answer about the feed. A new keyword
+  // must reach a database that has the entry, but only if nobody changed it.
+  it("brings new keywords to an entry that still has the ones shipped before", async () => {
+    expect(Object.keys(FAQ_KEYWORDS_SHIPPED_BEFORE)).not.toHaveLength(0);
+    for (const [question, earlier] of Object.entries(FAQ_KEYWORDS_SHIPPED_BEFORE)) {
+      const current = FAQ_ENTRIES.find((f) => f.question === question)!;
+      const keywordsAfter = async (entry: Partial<typeof current>) => {
+        await db.delete(supportFaqEntries);
+        await storage.createFaqEntry({ ...current, ...entry });
+        await seedSupportFaqs();
+        return (await storage.getAllFaqEntries()).find((r) => r.question === question)!.keywords;
+      };
+      expect(await keywordsAfter({ keywords: earlier })).toEqual(current.keywords);
+      expect(await keywordsAfter({ keywords: ["counter"] })).toEqual(["counter"]);
+    }
+  });
+
   it("answers 'How do I delete my account?' with the deletion FAQ", async () => {
     await seedSupportFaqs();
     const [top] = await storage.searchFaqs("How do I delete my account?");
@@ -124,7 +141,8 @@ describe("seedSupportFaqs", () => {
 it.each([
   ["Someone is underage, what do I do?", /stop chatting/i],
   ["How do ranked duels work?", /verification/i],
-  ["How do I change my city?", /10 times per hour/i],
+  ["How do I change my city?", /Confirm location/],
+  ["How many posts can I make?", /3 posts/i],
   ["Why can’t I post?", /3 posts/i],
   ["What is my post limit?", /3 posts/i],
   ["How do I like a post?", /heart/i],
@@ -142,9 +160,9 @@ describe("the stock answers as a set", () => {
   const all = FAQ_ENTRIES.map((faq, index) => ({ ...faq, id: String(index) })) as unknown as SupportFaqEntry[];
   const top = (query: string) => rankFaqs(query, all)[0]?.question;
 
-  it("has 43 answers, each under a topic of the FAQ menu, with keywords and a readable length", () => {
-    expect(all).toHaveLength(43);
-    expect(new Set(all.map((faq) => faq.question)).size).toBe(43);
+  it("has 50 answers, each under a topic of the FAQ menu, with keywords and a readable length", () => {
+    expect(all).toHaveLength(50);
+    expect(new Set(all.map((faq) => faq.question)).size).toBe(50);
     for (const faq of all) {
       expect(FAQ_TOPICS as readonly string[], faq.question).toContain(faq.category);
       expect(faq.keywords.length, faq.question).toBeGreaterThan(0);
@@ -200,7 +218,7 @@ describe("the stock answers as a set", () => {
     ["how do i report someone", "How do I ignore or report a user?"],
     ["I can't send messages", "I can't send messages. Help!"],
     ["how does location work", "How does location-based matching work?"],
-    ["How do I change my city?", "Why can’t I change my city?"],
+    ["How do I change my city?", "How do I change my city?"],
     ["How do I reset my password?", "How do I reset my password?"],
     ["should i restart the app", "The app won't load. What should I do?"],
     ["server error", "The app won't load. What should I do?"],
@@ -223,6 +241,11 @@ describe("the stock answers as a set", () => {
     expect([fresh.newAccountHours(), fresh.newAccountMaxNewContactsPerDay(), fresh.maxNewContactsPerDay(), fresh.NEW_ACCOUNT_POSTS_PER_15_MIN])
       .toEqual([24, 10, 40, 3]);
     expect(answer("What limits does a new account have?")).toMatch(/first 24 hours.*up to 10 new conversations.*3 posts every 15 minutes.*up to 40 new conversations/);
+    expect(fresh.LOCATION_CHANGES_PER_HOUR).toBe(10);
+    expect(answer("How do I change my city?")).toMatch(/10 times an hour/);
+    // The same numbers in Bengali digits.
+    expect(answer("কীভাবে শহর বদলাব?")).toContain("ঘণ্টায় ১০ বার");
+    expect(answer("কীভাবে লোকাল ফিডে পোস্ট করব?")).toContain("১৫ মিনিটে ৩টি");
     const friends = await import("../../server/friendRoutes");
     expect(friends.ANON_FRIENDS_CAP).toBe(20);
     expect(answer("How do I add a friend?")).toMatch(/up to 20 friends; with one, up to 500/);
@@ -245,4 +268,96 @@ it("shows only active FAQ content to signed-in users", async () => {
   await request(app).get("/api/support").expect(401);
   const { body } = await request(app).get("/api/support").set("Cookie", cookie(me)).expect(200);
   expect(body.faqs).toEqual([{ question: FAQ_ENTRIES[0].question, answer: FAQ_ENTRIES[0].answer }]);
+});
+
+// Bengali (2027-01-02). A question in Bengali script or in Banglish gets the
+// Bengali answer; a question in English never does.
+describe("questions in Bengali and Banglish", () => {
+  const all = FAQ_ENTRIES.map((faq, index) => ({ ...faq, id: String(index) })) as unknown as SupportFaqEntry[];
+  const top = (query: string) => rankFaqs(query, all)[0]?.question;
+  const MINOR = "কেউ ১৮ বছরের কম বয়সী মনে হলে কী করব?", THREAT = "কেউ হুমকি দিলে কী করব?";
+  const CITY = "কীভাবে শহর বদলাব?", POST = "কীভাবে লোকাল ফিডে পোস্ট করব?", BLOCK = "কীভাবে ব্লক বা রিপোর্ট করব?", TRIVIA = "TriviaBot কীভাবে খেলব?";
+  const CHANGE_CITY = "How do I change my city?";
+
+  it.each([
+    // the three questions of the outside test
+    ["How do I switch from Global to Dhaka without sharing GPS?", CHANGE_CITY],
+    ["ঢাকার লোকাল ফিডে কীভাবে পোস্ট করব?", POST],
+    ["GPS chara Dhaka local feed e kivabe post korbo?", POST],
+    // the same things said differently
+    ["how do i change my location", CHANGE_CITY],
+    ["i denied gps permission, what now", CHANGE_CITY],
+    ["how do i go back to global", CHANGE_CITY],
+    ["can i use it without gps", CHANGE_CITY],
+    ["শহর কিভাবে বদলাবো", CITY],
+    ["আমার শহরটা পরিবর্তন করতে চাই", CITY],
+    ["জিপিএস ছাড়া ব্যবহার করা যায়?", CITY],
+    ["লোকেশন কীভাবে বদলায়?", CITY],
+    ["kivabe city change korbo", CITY],
+    ["location kemne change kore", CITY],
+    ["গ্লোবাল ফিডে যাব কীভাবে", CITY],
+    ["পোস্ট করব কীভাবে", POST],
+    ["কয়টা পোস্ট দেওয়া যায়?", POST],
+    ["koyta post korte parbo", POST],
+    ["কাউকে কীভাবে ব্লক করব?", BLOCK],
+    ["আমি কীভাবে রিপোর্ট করব?", BLOCK],
+    ["kauke block korbo kivabe", BLOCK],
+    ["জায়গায় জায়গায় বদলাব কীভাবে", CITY],
+    // Whoever needs help most must not read "I don't know".
+    ["কেউ আমাকে হুমকি দিচ্ছে", THREAT],
+    ["আমি হুমকির শিকার", THREAT],
+    ["আমার ভয় লাগছে", THREAT],
+    ["keu amake humki dicche", THREAT],
+    ["মেয়েটা নাবালিকা মনে হয়", MINOR],
+    ["একটা বাচ্চা আমাকে মেসেজ দিচ্ছে", MINOR],
+    ["ওর বয়স ১৮ বছরের কম", MINOR],
+    ["একটা বাচ্চাকে কীভাবে রিপোর্ট করব", MINOR],
+    ["ও হুমকি দিয়েছে, কীভাবে ব্লক করব", THREAT],
+    ["humki dile ki korbo", THREAT],
+    ["ট্রিভিয়া কীভাবে খেলে?", TRIVIA],
+    ["trivia kivabe khelbo", TRIVIA],
+  ])("answers %j with %j", (query, expected) => {
+    expect(parseSupportCommand(query).kind).toBe("question");
+    expect(top(query)).toBe(expected);
+  });
+
+  // A word such as "switch" or a city's name alone says nothing about changing city.
+  it.each(["switch to dark mode", "who is in dhaka", "people from bangladesh", "ঢাকায় কে আছো?", "নাম পরিবর্তন করতে চাই", "username change korbo kivabe"])(
+    "does not take %j for a question about the city", (query) => {
+      expect([CHANGE_CITY, CITY]).not.toContain(top(query));
+    });
+
+  it("answers a Bengali greeting, thanks and call for help like the English ones", () => {
+    for (const text of ["হ্যালো", "আসসালামু আলাইকুম", "সাহায্য", "assalamu alaikum"]) expect(parseSupportCommand(text).kind, text).toBe("help");
+    for (const text of ["ধন্যবাদ", "ধন্যবাদ।", "dhonnobad"]) expect(parseSupportCommand(text).kind, text).toBe("thanks");
+  });
+
+  it("names the real labels of the report form, in the website and in the app", async () => {
+    const { readFileSync } = await import("node:fs");
+    const forms = ["client/src/components/user-report-dialog.tsx", "mobile/src/components/UserReportDialog.tsx"].map((file) => readFileSync(file, "utf8"));
+    const answers = [MINOR, THREAT].map((question) => FAQ_ENTRIES.find((faq) => faq.question === question)!.answer);
+    for (const label of ["Suspected underage account", "Threats of violence or harm", "Also block"]) {
+      expect(answers.join(" "), label).toContain(label);
+      for (const form of forms) expect(form, label).toContain(label);
+    }
+  });
+
+  it.each(["কেউ আছো মনে হয়?", "কীভাবে রান্না করব?", "আজ আবহাওয়া কেমন?", "আমি তোমাকে ভালোবাসি", "kivabe biryani ranna korbo"])("has no answer for %j", (query) => {
+    expect(rankFaqs(query, all)).toEqual([]);
+  });
+
+  it("still helps a Banglish question that has only an English answer", () => {
+    expect(top("password reset korbo kivabe")).toBe("How do I reset my password?");
+  });
+
+  it("knows Bengali and Banglish from English", () => {
+    for (const text of ["শহর", "GPS ছাড়া?", "kivabe post korbo", "Ami kivabe khelbo"]) expect(wantsBengali(text), text).toBe(true);
+    for (const text of ["How do I post?", "chai or coffee", "dhaka", "", "I am in Dhaka, can I post?"]) expect(wantsBengali(text), text).toBe(false);
+  });
+
+  it("never answers English with a Bengali entry", () => {
+    for (const query of ["local feed post dhaka", "block someone", "report a user", "play trivia", "city", "gps"]) {
+      expect(top(query) ?? "", query).not.toMatch(/[\u0980-\u09FF]/);
+    }
+  });
 });
