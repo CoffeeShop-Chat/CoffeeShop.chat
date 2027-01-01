@@ -40,7 +40,9 @@ In `.env.production`, these are the settings that matter on a server of your own
 | `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | optional: a Cloudflare Turnstile widget for your own host name, to keep automated sign-ups out. Set both or neither, and name Cloudflare in your privacy policy |
 
 In `deploy/Caddyfile`, replace the site address with your host name and the `email` in the global
-block with your own (it receives certificate notices).
+block with your own (it receives certificate notices). The last block redirects
+`www.coffeeshop.chat` to the main address: put your own `www` name and address in it, or delete
+it if you have no `www` DNS record. Left as it is, Caddy keeps asking for a certificate it cannot get.
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
