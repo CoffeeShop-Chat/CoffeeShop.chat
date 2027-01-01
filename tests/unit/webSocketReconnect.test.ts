@@ -103,6 +103,18 @@ describe("WebSocketProvider reconnection", () => {
     ]);
   });
 
+  it("reads the friend state with one person again when the server says it changed", async () => {
+    await mountProvider();
+    await act(async () => {
+      latest().serverOpens();
+      latest().onmessage?.({ data: JSON.stringify({ type: "authenticated", userId: "u1" }) });
+      latest().onmessage?.({ data: JSON.stringify({ type: "friendsChanged", userId: "u2" }) });
+    });
+    expect(invalidateQueries.mock.calls.map(([filter]) => filter.queryKey)).toEqual([
+      ["friend-status", "u2"], ["friends"], ["friend-requests"],
+    ]);
+  });
+
   it("waits for the backoff delay instead of reconnecting at once", async () => {
     await mountProvider();
     await act(async () => latest().serverOpens());

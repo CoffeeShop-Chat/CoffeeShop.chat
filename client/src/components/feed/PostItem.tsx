@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { StampAvatar } from '@/components/ui/StampAvatar';
 import {
@@ -52,14 +52,22 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
   };
 
   // Fetch comments for this post
-  const { data: comments = [] } = useQuery<PostCommentWithAuthor[]>({
+  const { data: comments = [], isFetching, isError, refetch } = useQuery<PostCommentWithAuthor[]>({
     queryKey: ['comments', post.id],
     queryFn: async () => {
       const response = await apiClient.get(`/api/posts/${post.id}/comments`);
       return response.data;
     },
     enabled: showComments, // Only fetch when comments are shown
+    staleTime: 0, // Opened again: load again
   });
+
+  // The feed is read again every 45 s and brings a new count. Without this an
+  // open thread kept saying "No replies yet" under "1 reply".
+  const commentCount = post.commentCount || 0;
+  useEffect(() => {
+    if (showComments && comments.length !== commentCount) void refetch();
+  }, [commentCount]); // only on a new count
 
   // Create comment mutation
   const createCommentMutation = useMutation({
@@ -104,8 +112,6 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
   });
   const liked = like.isPending ? like.variables : !!post.likedByMe;
   const likeCount = Math.max(0, (post.likeCount ?? 0) + Number(liked) - Number(!!post.likedByMe));
-
-  const commentCount = post.commentCount || 0;
 
   return (
     <article className="rounded-xl border border-border bg-card p-4 shadow-paper-1" data-testid={`post-item-${post.id}`}>
@@ -218,6 +224,8 @@ export function PostItem({ post, currentUser, deletePostMutation, onUserClick, o
               currentUser={currentUser}
               deleteCommentMutation={deleteCommentMutation}
               onUserClick={onUserClick}
+              loading={isFetching}
+              onRetry={isError ? () => void refetch() : undefined}
             />
             <CommentInput
               postId={post.id}

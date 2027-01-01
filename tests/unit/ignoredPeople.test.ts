@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { peopleCount, ignoredPeopleFrom, withoutPerson, QUERIES_AFFECTED_BY_IGNORE, IGNORED_QUERY_KEY } from "@/lib/ignoredPeople";
+import { QueryClient } from "@tanstack/react-query";
+import { peopleCount, ignoredPeopleFrom, withoutPerson, refreshAfterIgnore, IGNORED_QUERY_KEY } from "@/lib/ignoredPeople";
 
 const read = (file: string) => readFileSync(resolve(__dirname, "../..", file), "utf8");
 
@@ -35,11 +36,29 @@ describe("Ignored people (web)", () => {
     expect(withoutPerson(undefined, "a1")).toBeUndefined();
   });
 
-  it("refreshes every screen that hides ignored people", () => {
-    for (const key of ["/api/users/ignored", "/api/users/active", "/api/conversations", "/api/posts", "friend-status"]) {
-      expect(QUERIES_AFFECTED_BY_IGNORE).toContain(key);
-    }
+  it("refreshes every screen that hides ignored people, and nothing else", () => {
+    const client = new QueryClient();
+    const affected = [
+      ["/api/users/ignored"], ["/api/users/active", "gps"], ["/api/conversations"], ["/api/messages/unread/count"],
+      ["/api/posts", "local", "me", "v1"], ["comments", "post-1"], ["friends"], ["friend-requests"], ["friend-status", "a1"],
+    ];
+    const others = [["/api/users/me"], ["/api/messages", "a1"], ["/api/duels"]];
+    for (const key of [...affected, ...others]) client.setQueryData(key, {});
+    refreshAfterIgnore(client);
+    for (const key of affected) expect(client.getQueryState(key)?.isInvalidated, String(key)).toBe(true);
+    for (const key of others) expect(client.getQueryState(key)?.isInvalidated, String(key)).toBe(false);
     expect(IGNORED_QUERY_KEY).toEqual(["/api/users/ignored"]);
+  });
+
+  // Each menu had its own list of what to refresh, and four of them left
+  // "Nobody ignored" on the page until a reload (found 2027-01-01).
+  it("every place that ignores or un-ignores someone refreshes through that one helper", () => {
+    const files = readdirSync(resolve(__dirname, "../../client/src"), { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file)).map((file) => `client/src/${file}`);
+    const calls = /apiRequest\(\s*['"](?:POST|DELETE)['"],\s*[`'"]\/api\/users\/(?:ignore|\$\{[^}]+\}\/ignore)[`'"]|blockApplied/;
+    const places = files.filter((file) => calls.test(read(file)));
+    expect(places.length).toBeGreaterThanOrEqual(7);
+    for (const file of places) expect(read(file), file).toMatch(/refreshAfterIgnore\(queryClient\)/);
   });
 
   it("is reachable: a route, and a row in Profile", () => {

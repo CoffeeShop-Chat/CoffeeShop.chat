@@ -12,6 +12,8 @@ import { PostReportDialog } from './PostReportDialog';
 import { trackFeedPostCreated, trackFeedPostViewed } from '@/lib/analytics';
 import { FeedList } from './FeedList';
 import { serverSentence } from '@/lib/errorText';
+import { refreshAfterIgnore } from '@/lib/ignoredPeople';
+import { openLocationSettings } from '@/lib/profileSection';
 import type { PostWithAuthor } from '@shared/schema';
 
 export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: (value: string) => void }) {
@@ -24,6 +26,7 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
   const hasLocation = hasGPS || hasCity;
   // Use local mode for users with location, global for users without location
   const feedMode = hasLocation ? 'local' : 'global';
+  const scope = hasCity ? 'city only' : hasGPS ? '50 km' : 'global';
   const [selectedUser, setSelectedUser] = useState<{ id: string; username: string } | null>(null);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [reportingPost, setReportingPost] = useState<{ id: string; content: string } | null>(null);
@@ -124,8 +127,7 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/users/ignored'] });
+      refreshAfterIgnore(queryClient);
       toast({
         title: "User ignored",
         description: "You won't see posts from this user anymore."
@@ -185,7 +187,7 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
           </h2>
         </div>
         <span className="font-mono text-[11px] text-muted-foreground">
-          {hasCity ? 'city only' : hasGPS ? '50 km' : 'global'}
+          {scope}
         </span>
       </div>
 
@@ -196,7 +198,7 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
             {locationStatus === "pending" ? "Checking location…" : hasCity
               ? `Posting from ${user.city}, ${user.country}` : hasGPS ? "Posting nearby · GPS" : "Posting globally"}
           </span>
-          <a href="#profile" className="text-primary underline">Change</a>
+          <a href="#profile" onClick={openLocationSettings} className="text-primary underline">Change</a>
         </div>
         {user.newAccountPostLimit != null && (
           <p className="mb-2 text-sm text-muted-foreground">
@@ -262,7 +264,7 @@ export function FeedTab({ newPost, setNewPost }: { newPost: string; setNewPost: 
       ) : <FeedList
         posts={posts}
         isLoading={isLoading || locationStatus === "pending"}
-        feedMode={feedMode}
+        scope={scope}
         currentUser={user}
         deletePostMutation={deletePostMutation}
         onUserClick={(userId, username) => setSelectedUser({ id: userId, username })}

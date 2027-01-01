@@ -72,11 +72,21 @@ describe("TriviaBot during a game", () => {
   });
   it("reads a typed answer that starts with a digit as that answer", () => {
     expect(TriviaGameEngine.parseAnswer("2 fast 2 furious", options)).toBe("2 Fast 2 Furious");
-    expect(TriviaGameEngine.parseAnswer("4 weddings", options)).toBe("4 weddings");
     expect(TriviaGameEngine.parseAnswer(" 4 ", options)).toBe("Toy Story");
     expect(TriviaGameEngine.parseAnswer("4.", options)).toBe("Toy Story");
     expect(TriviaGameEngine.parseAnswer("3", ["1", "2", "3", "4"])).toBe("3");
     // The number names an option even when another option is that number.
     expect(TriviaGameEngine.parseAnswer("3", ["3", "5", "7", "9"])).toBe("7");
+  });
+  it("reads Bengali digits like the others", () => {
+    expect(TriviaGameEngine.parseAnswer("২", options)).toBe("Restart");
+    expect(TriviaGameEngine.parseAnswer("৪।", options)).toBe("Toy Story");
+    expect(TriviaGameEngine.parseAnswer("৫", ["3", "5", "7", "9"])).toBe("5");
+  });
+  it("finds no answer in a message that names none of the options", () => {
+    for (const text of ["5", "0", "-1", "", "hint", "ok?", "4 weddings", "৭", "22", "1 2"]) {
+      expect(TriviaGameEngine.parseAnswer(text, options), text).toBeNull();
+    }
+    expect(TriviaGameEngine.parseAnswer("4", ["True", "False"])).toBeNull();
   });
 });

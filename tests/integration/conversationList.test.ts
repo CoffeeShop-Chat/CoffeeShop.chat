@@ -3,7 +3,7 @@
  * 2026-12-16): one inbox statement returns the latest message and unread
  * count per partner. A single conversation returns at most the latest 500.
  */
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import request from "supertest";
 import { sql } from "drizzle-orm";
 import type { Express } from "express";
@@ -113,7 +113,7 @@ describe("conversation list", () => {
     expect(byId[b.id]).toBe(0);
   });
 
-  it("leaves out people who ignored me but keeps people I ignored", async () => {
+  it("leaves out people on either side of an ignore, and brings the chat back when it is lifted", async () => {
     const me = await createAuthedUser();
     const ignoresMe = await createAuthedUser();
     const iIgnore = await createAuthedUser();
@@ -122,8 +122,13 @@ describe("conversation list", () => {
     await storage.ignoreUser(ignoresMe.id, me.id);
     await storage.ignoreUser(me.id, iIgnore.id);
 
-    const ids = (await storage.getConversations(me.id)).map(c => c.otherUser.id);
-    expect(ids).toEqual([iIgnore.id]);
+    const ids = async () => (await storage.getConversations(me.id)).map(c => c.otherUser.id);
+    expect(await ids()).toEqual([]);
+    // Nothing was deleted: the chat is back, with its messages, once the ignore is lifted.
+    await storage.unignoreUser(me.id, iIgnore.id);
+    const [back] = await storage.getConversations(me.id);
+    expect(back).toMatchObject({ otherUser: { id: iIgnore.id }, lastMessage: { content: "m2" }, unreadCount: 1 });
+    expect(await ids()).toEqual([iIgnore.id]);
   });
 
   it("marks favourites", async () => {
@@ -171,6 +176,25 @@ describe("single conversation", () => {
     expect(history).toHaveLength(CONVERSATION_HISTORY_LIMIT);
     expect(history[0].content).toBe("m10");
     expect(history[history.length - 1].content).toBe(`m${CONVERSATION_HISTORY_LIMIT + 9}`);
+  });
+
+  // TriviaBot answers with two messages at once. Saved in one millisecond they
+  // had no order, and a reloaded chat could show the second one first.
+  it("keeps the order of messages saved in the same millisecond", async () => {
+    const me = await createAuthedUser();
+    const bot = await createAuthedUser();
+    vi.useFakeTimers({ toFake: ["Date"], now: base });
+    try {
+      for (let i = 0; i < 8; i++) await storage.createMessage({ senderId: bot.id, receiverId: me.id, content: `m${i}` });
+      // A clock set back by more than a moment is followed, not resisted.
+      vi.setSystemTime(base - 3600_000);
+      const early = await storage.createMessage({ senderId: bot.id, receiverId: me.id, content: "early" });
+      expect(early.createdAt!.getTime()).toBe(base - 3600_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    const texts = (await storage.getConversation(me.id, bot.id)).map(m => m.content);
+    expect(texts).toEqual(["early", ...Array.from({ length: 8 }, (_, i) => `m${i}`)]);
   });
 
   it("POST /api/conversations still reports whether a conversation exists", async () => {

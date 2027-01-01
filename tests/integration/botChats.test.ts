@@ -8,7 +8,7 @@ import request from "supertest";
 import { randomUUID } from "crypto";
 import { createApp } from "../../server/app";
 import { storage } from "../../server/storage";
-import { botUsers, supportFaqEntries } from "@shared/schema";
+import { botUsers, supportFaqEntries, triviaQuestions } from "@shared/schema";
 import { cookie, createAuthedUser, type TestUser } from "../helpers/auth";
 import { db, resetDb } from "../helpers/testDb";
 import { pool } from "../../server/db";
@@ -138,6 +138,35 @@ describe("TriviaBot", () => {
       expect(active.id).not.toBe(stuck.id);
       await storage.endGameSession(active.id);
     }
+  });
+
+  it("does not use up the question for a message that is not one of the answers", async () => {
+    // One known question: among the real ones "5" can be an answer.
+    await db.update(triviaQuestions).set({ isActive: false });
+    await db.insert(triviaQuestions).values({
+      interest: "Science", difficulty: "easy", question: "Which gas do plants take in?",
+      correctAnswer: "Carbon dioxide", wrongAnswers: ["Oxygen", "Helium", "Neon"],
+    });
+    const [asked] = await say("triviabot", "play");
+    const options = (text: string) => text.match(/^\d\. .+$/gm);
+    const before = (await storage.getActiveGameSession(user.id))!;
+    for (const text of ["5", "0", "hint", "what?"]) {
+      const replies = await say("triviabot", text);
+      expect(replies, text).toHaveLength(2);
+      expect(replies[0]).toMatch(/number from 1 to 4/);
+      expect(replies[0]).not.toMatch(/answer was|Incorrect/);
+      // The same question again, with the same numbers: its buttons work again in every app.
+      expect(replies[1]).toContain(asked.split("\n\n")[1]);
+      expect(options(replies[1])).toEqual(options(asked));
+    }
+    const after = (await storage.getActiveGameSession(user.id))!;
+    for (const key of ["currentQuestionId", "currentDifficulty", "score", "correctStreak", "totalQuestionsAnswered"] as const) {
+      expect(after[key], key).toEqual(before[key]);
+    }
+    const question = (await storage.getTriviaQuestion(after.currentQuestionId!))!;
+    const place = after.currentAnswerOrder!.indexOf(question.correctAnswer) + 1;
+    expect((await say("triviabot", "০১২৩৪"[place]))[0]).toMatch(/^Correct!/);
+    expect((await storage.getActiveGameSession(user.id))?.totalQuestionsAnswered).toBe(1);
   });
 
   it("still scores an answer", async () => {

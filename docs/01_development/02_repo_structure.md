@@ -86,7 +86,7 @@ client/
                            #   useSignupFull.ts — polls GET /api/signup/status every 30 s while the tab is visible
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
-    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: `loadJoinPolicy` with three tries that reports an unreadable rule instead of guessing one, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: `loadJoinPolicy` with three tries that reports an unreadable rule instead of guessing one, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), stillSending (drops a temporary chat row once the reloaded history holds the message), profileSection (the feed's "Change" link opens the location settings), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
                            #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
                            #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
                            #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers

@@ -253,9 +253,11 @@ async function flagMinorContact(input: FlagInput & { receiverId: string }, plain
 }
 
 function routeMessageFlag(input: FlagInput & { receiverId: string }): void {
+  const { receiverId, ...flag } = input;
+  // Found by checkOutreach, which has looked at the conversation already.
+  if (input.categories?.length) return queueContentFlag(flag);
   const result = scanText(input.text);
   if (!result) return sampleMessage(input.itemId);
-  const { receiverId, ...flag } = input;
   if (result.categories.includes("csae") || result.categories.includes("direct_threat")) {
     queueContentFlag(flag);
     return;
