@@ -328,7 +328,7 @@ When a server's joining rule is `nearby` or `nearby_or_code`, a newcomer may off
 
 **Venue position.** The venue's coordinates are never returned by the public API, but the yes/no nearby check plus the public radius lets someone determined recover the position to within metres in a few minutes. This is acceptable for a public venue and is why a venue must never be a private address.
 
-Limits: a device position can be faked, so this is a convenience for real visitors, not access control. A server whose published Terms treat invitations as its age control (coffeeshop.chat's do, §2.2) must keep the `code` rule, or change its Terms and Privacy Policy first.
+Limits: a device position can be faked, so this is a convenience for real visitors, not access control. A server whose published Terms treat invitations as its age control must keep the `code` rule, or change its Terms and Privacy Policy first. coffeeshop.chat's Terms no longer do: section 1 (Beta 1.4) asks for an 18+ confirmation and says that joining may be limited.
 
 ## Age and child-safety reviews
 
