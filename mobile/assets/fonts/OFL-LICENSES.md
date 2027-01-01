@@ -14,7 +14,7 @@ via `fontTools.ttLib` before being committed.
 
 ## Bricolage Grotesque — SemiBold (600)
 
-- **File:** `BricolageGrotesque_600SemiBold.ttf`
+- **File:** `BricolageGrotesque-SemiBold.ttf`
 - **Family / style:** Bricolage Grotesque SemiBold, Regular (static instance; not the variable font)
 - **Version:** 1.001
 - **Copyright:** Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)
@@ -41,7 +41,7 @@ via `fontTools.ttLib` before being committed.
 
 ## Geist — Regular (400)
 
-- **File:** `Geist_400Regular.ttf`
+- **File:** `Geist-Regular.ttf`
 - **Family / style:** Geist, Regular (static)
 - **Version:** 1.800
 - **Copyright:** Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
@@ -59,7 +59,7 @@ via `fontTools.ttLib` before being committed.
 
 ## Geist — Medium (500)
 
-- **File:** `Geist_500Medium.ttf`
+- **File:** `Geist-Medium.ttf`
 - **Family / style:** Geist Medium, Regular (static)
 - **Version:** 1.800
 - **Copyright:** Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
@@ -73,7 +73,7 @@ via `fontTools.ttLib` before being committed.
 
 ## JetBrains Mono — Regular (400)
 
-- **File:** `JetBrainsMono_400Regular.ttf`
+- **File:** `JetBrainsMono-Regular.ttf`
 - **Family / style:** JetBrains Mono, Regular (static)
 - **Version:** 2.305
 - **Copyright:** Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

@@ -993,7 +993,7 @@ const makeStyles = (t: AppTheme) => {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    loadingText: {marginTop: 12, color: t.colors.onSurfaceVariant, fontFamily: 'JetBrainsMono_400Regular', fontSize: 12},
+    loadingText: {marginTop: 12, color: t.colors.onSurfaceVariant, fontFamily: 'JetBrainsMono-Regular', fontSize: 12},
 
     // top bar
     topBar: {
@@ -1015,7 +1015,7 @@ const makeStyles = (t: AppTheme) => {
     iconBtnText: {color: t.colors.onSurfaceVariant, fontSize: 13},
     pips: {flexDirection: 'row', gap: 4, flex: 1},
     pip: {flex: 1, height: 4, borderRadius: 2},
-    qCount: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 11, color: t.colors.onSurfaceVariant},
+    qCount: {fontFamily: 'JetBrainsMono-Regular', fontSize: 11, color: t.colors.onSurfaceVariant},
     oppPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1027,10 +1027,10 @@ const makeStyles = (t: AppTheme) => {
       paddingHorizontal: 8,
       paddingVertical: 3,
     },
-    oppPillText: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 10.5, color: t.colors.onSurfaceVariant},
+    oppPillText: {fontFamily: 'JetBrainsMono-Regular', fontSize: 10.5, color: t.colors.onSurfaceVariant},
     dot: {width: 6, height: 6, borderRadius: 3},
     monoCap: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: d.ink3,
       textTransform: 'uppercase',
@@ -1067,14 +1067,14 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 3,
     },
     qNumBadgeText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onPrimary,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
     ticketMeta: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       color: d.ink3,
       textTransform: 'uppercase',
@@ -1109,11 +1109,11 @@ const makeStyles = (t: AppTheme) => {
       justifyContent: 'center',
     },
     optKeyPicked: {backgroundColor: t.colors.primary},
-    optKeyText: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 12, color: t.colors.onPrimary},
+    optKeyText: {fontFamily: 'JetBrainsMono-Regular', fontSize: 12, color: t.colors.onPrimary},
     optKeyTextPicked: {color: t.colors.onPrimary},
     optText: {flex: 1, fontSize: 15, color: t.colors.onSurface},
     hint: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10.5,
       color: d.ink3,
       textAlign: 'center',
@@ -1136,13 +1136,13 @@ const makeStyles = (t: AppTheme) => {
     },
     feedbackStamp: {borderRadius: 5, paddingHorizontal: 8, paddingVertical: 3},
     feedbackStampText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onPrimary,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
-    feedbackSub: {flex: 1, fontFamily: 'JetBrainsMono_400Regular', fontSize: 10.5, color: t.colors.onSurfaceVariant},
+    feedbackSub: {flex: 1, fontFamily: 'JetBrainsMono-Regular', fontSize: 10.5, color: t.colors.onSurfaceVariant},
     feedbackBig: {fontSize: 22, fontWeight: '800'},
     retryBtn: {minHeight: 48, justifyContent: 'center'},
     retryText: {fontWeight: '700'},
@@ -1150,7 +1150,7 @@ const makeStyles = (t: AppTheme) => {
     // waiting
     waitingAvatarWrap: {marginBottom: 18},
     eyebrow: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       color: t.colors.primary,
       textTransform: 'uppercase',
@@ -1166,7 +1166,7 @@ const makeStyles = (t: AppTheme) => {
       marginBottom: 12,
     },
     asyncBadgeText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
@@ -1206,7 +1206,7 @@ const makeStyles = (t: AppTheme) => {
     },
     ghostBtnText: {color: t.colors.onSurface, fontWeight: '600', fontSize: 14},
     fineprint: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10.5,
       color: d.ink3,
       letterSpacing: 1,
@@ -1240,7 +1240,7 @@ const makeStyles = (t: AppTheme) => {
       marginBottom: 14,
     },
     sheetEyebrow: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       color: t.colors.primary,
       textTransform: 'uppercase',
@@ -1279,7 +1279,7 @@ const makeStyles = (t: AppTheme) => {
       marginTop: 8,
     },
     sheetFineprint: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       color: d.ink3,
       letterSpacing: 0.5,
@@ -1291,7 +1291,7 @@ const makeStyles = (t: AppTheme) => {
     resultScroll: {flex: 1},
     resultContent: {paddingHorizontal: 22, paddingTop: 8, paddingBottom: 24},
     resultCap: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
@@ -1321,7 +1321,7 @@ const makeStyles = (t: AppTheme) => {
       paddingHorizontal: 10,
     },
     moreText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
@@ -1339,7 +1339,7 @@ const makeStyles = (t: AppTheme) => {
     },
     bannerStamp: {borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3},
     bannerStampText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onPrimary,
       textTransform: 'uppercase',
@@ -1347,9 +1347,9 @@ const makeStyles = (t: AppTheme) => {
     },
     vs: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 14},
     vsSide: {alignItems: 'center', gap: 6},
-    vsScore: {fontFamily: 'BricolageGrotesque_600SemiBold', fontSize: 48, lineHeight: 50},
+    vsScore: {fontFamily: 'BricolageGrotesque-SemiBold', fontSize: 48, lineHeight: 50},
     vsWho: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
@@ -1372,11 +1372,11 @@ const makeStyles = (t: AppTheme) => {
     },
     ratingNoteDashed: {borderStyle: 'dashed'},
     ratingNoteText: {flex: 1, fontSize: 13.5, color: t.colors.onSurfaceVariant},
-    ratingNum: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 13, color: t.colors.onSurfaceVariant},
-    ratingDelta: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 18, fontWeight: '800'},
-    ratingArrow: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 16, color: d.ink3},
+    ratingNum: {fontFamily: 'JetBrainsMono-Regular', fontSize: 13, color: t.colors.onSurfaceVariant},
+    ratingDelta: {fontFamily: 'JetBrainsMono-Regular', fontSize: 18, fontWeight: '800'},
+    ratingArrow: {fontFamily: 'JetBrainsMono-Regular', fontSize: 16, color: d.ink3},
     ratingNew: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 18,
       fontWeight: '800',
       color: t.colors.onSurface,
@@ -1388,7 +1388,7 @@ const makeStyles = (t: AppTheme) => {
     cmpHeadCol: {
       width: 26,
       textAlign: 'center',
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 8.5,
       color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
@@ -1411,7 +1411,7 @@ const makeStyles = (t: AppTheme) => {
       justifyContent: 'center',
     },
     markText: {fontSize: 13, fontWeight: '700'},
-    markPts: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 9, color: t.colors.onSurfaceVariant},
+    markPts: {fontFamily: 'JetBrainsMono-Regular', fontSize: 9, color: t.colors.onSurfaceVariant},
 
     ghostBtnFlex: {
       flex: 1,

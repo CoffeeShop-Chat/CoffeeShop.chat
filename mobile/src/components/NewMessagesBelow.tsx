@@ -47,7 +47,7 @@ const makeStyles = (t: AppTheme) =>
       gap: 6,
     },
     text: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 11,
       letterSpacing: 1.4,
       textTransform: 'uppercase',

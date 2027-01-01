@@ -79,14 +79,14 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 2,
     },
     qBadgeText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9,
       color: t.colors.onPrimary,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
     ticketMeta: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: d.ink3,
       textTransform: 'uppercase',
@@ -127,14 +127,14 @@ const makeStyles = (t: AppTheme) => {
       justifyContent: 'center',
     },
     optKeyText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 11,
       color: t.colors.onSecondary,
     },
     optText: {flex: 1, fontSize: 14, color: t.colors.onSurface},
     hint: {
       marginTop: 10,
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: d.ink3,
       textAlign: 'center',

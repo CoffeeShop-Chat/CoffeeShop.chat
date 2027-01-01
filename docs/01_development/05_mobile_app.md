@@ -89,8 +89,10 @@ Bundled as OFL-licensed assets (sources + licenses in
 `mobile/assets/fonts/OFL-LICENSES.md`): Bricolage Grotesque SemiBold, Geist Regular +
 Medium, JetBrains Mono Regular, and Young Serif Regular. Young Serif is the name's font
 only (`wordmarkStyle` in `theme/cafeQuotidien.ts`: "CoffeeShop.Chat" on the welcome screen,
-"Coffeeshop" in the step-2 headline); its file is named after its PostScript name
-(`YoungSerif-Regular.ttf`), so the one `fontFamily` string resolves on iOS and Android. Linked via `mobile/react-native.config.js`
+"Coffeeshop" in the step-2 headline). **Every font file is named after its PostScript name**
+(`Geist-Regular.ttf`, `JetBrainsMono-Regular.ttf`): Android finds a font by its file name, iOS by
+the PostScript name inside, and iOS falls back to its own font without a word. Until app build 11
+three of them had other names and never showed on an iPhone; `theme/fontNames.test.ts` pins it. Linked via `mobile/react-native.config.js`
 (`assets: ['./assets/fonts']`) + `react-native-asset` — Android copies the `.ttf` files into
 `android/app/src/main/assets/fonts/`; iOS registers them in `Info.plist` (`UIAppFonts`) and
 the Xcode project (`project.pbxproj`).
