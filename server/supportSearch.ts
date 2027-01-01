@@ -5,7 +5,7 @@ import type { SupportFaqEntry } from "@shared/schema";
 const BENGALI = /[\u0980-\u09FF]/;
 // Common Banglish words that are no English words, so not "chai" or "pari".
 const BANGLISH = new Set(("ami amar amake tumi apni kivabe kibhabe kivabhe kemne kemon keno kothay koyta koto kauke chara chhara theke jonno "
-  + "kore kora korbo korte korle korben dibo dite deya jabe parbo parchi hobe hocche lagbe bondho kichu khelbo khelte ranna").split(" "));
+  + "kore kora korbo korte korle korben dibo dite deya jabe parbo parchi hobe hocche lagbe bondho kichu khelbo khelte ranna humki dicche dichhe dile").split(" "));
 
 // A Bengali word carries its case at the end: শহর, শহরে, শহরের, শহরটা. Take that
 // off, on both sides of the comparison, as long as a word is left.
@@ -19,8 +19,8 @@ function stem(word: string): string {
 const split = (text: string) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 const filler = new Set([
   ..."a an the how do does did i my me you can why what is are it to and or in on of if for with someone please help t s".split(" "),
-  ...split("কীভাবে কিভাবে কেমনে কেন কি কী আমি আমার আমাকে তুমি আপনি কেমন করব করবো করি করে করা করতে চাই যায় দেওয়া দিতে পারি পারব হবে আজ এই বা ও").map(stem),
-  ...Array.from(BANGLISH).filter(word => !["chara", "chhara", "bondho", "khelbo", "khelte", "ranna"].includes(word)), "ki",
+  ...split("কীভাবে কিভাবে কেমনে কেন কি কী আমি আমার আমাকে তুমি আপনি কেমন করব করবো করি করে করা করতে চাই যায় দেওয়া দিতে পারি পারব হবে আজ এই বা ও কেউ মনে হলে হয় দিলে").map(stem),
+  ...Array.from(BANGLISH).filter(word => !["chara", "chhara", "bondho", "khelbo", "khelte", "ranna", "humki"].includes(word)), "ki",
 ]);
 const words = (text: string) => split(text).map(stem).filter(word => word.length > 1 && !filler.has(word));
 

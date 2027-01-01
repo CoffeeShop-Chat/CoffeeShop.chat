@@ -69,6 +69,10 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   'How do I ignore or report a user?': [
     'If someone is bothering you or violating community guidelines, go to their profile and select "Ignore" or "Report". Ignoring prevents them from messaging you and hides their posts from your feed. You can also report users or posts - reports are sent to our moderation team for review. All reports are confidential and taken seriously.',
   ],
+  // until 2027-01-02: no word about a mistaken child-safety ban (Terms, Beta 1.4)
+  "Why is my account limited or banned, and how do I appeal?": [
+    "A moderator can limit an account after a report or a broken rule. A warning limits nothing. A restriction is temporary, normally 72 hours: you cannot post, comment, send friend requests or challenge people to duels, and you can message only people who wrote to you first. “Account under review” is a pause while a moderator looks at a safety concern; no decision has been made yet. A ban ends your access for a set time or for good, and the ban screen says which. To appeal a ban, use the appeal form on that screen (one appeal per ban). For a restriction or removed content, write to appeals@coffeeshop.chat and ask for the reasons. For a pause you think is a mistake, write to safety@coffeeshop.chat. Bans under the child safety policy cannot be appealed. Never send ID documents.",
+  ],
 };
 
 /**
@@ -271,7 +275,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: "Why is my account limited or banned, and how do I appeal?",
-    answer: "A moderator can limit an account after a report or a broken rule. A warning limits nothing. A restriction is temporary, normally 72 hours: you cannot post, comment, send friend requests or challenge people to duels, and you can message only people who wrote to you first. “Account under review” is a pause while a moderator looks at a safety concern; no decision has been made yet. A ban ends your access for a set time or for good, and the ban screen says which. To appeal a ban, use the appeal form on that screen (one appeal per ban). For a restriction or removed content, write to appeals@coffeeshop.chat and ask for the reasons. For a pause you think is a mistake, write to safety@coffeeshop.chat. Bans under the child safety policy cannot be appealed. Never send ID documents.",
+    answer: "A moderator can limit an account after a report or a broken rule. A warning limits nothing. A restriction is temporary, normally 72 hours: you cannot post, comment, send friend requests or challenge people to duels, and you can message only people who wrote to you first. “Account under review” is a pause while a moderator looks at a safety concern; no decision has been made yet. A ban ends your access for a set time or for good, and the ban screen says which. To appeal a ban, use the appeal form on that screen (one appeal per ban). For a restriction or removed content, write to appeals@coffeeshop.chat and ask for the reasons. For a pause you think is a mistake, write to safety@coffeeshop.chat. Bans under the child safety policy cannot be appealed, but if you think it was a mistake, write to safety@coffeeshop.chat. Never send ID documents.",
     category: 'safety',
     keywords: ["banned", "ban", "restricted", "restriction", "suspended", "suspension", "appeal", "appeals", "limited", "under review", "warning", "unban", "account limited"],
     isActive: true
@@ -424,7 +428,23 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
     question: "কীভাবে ব্লক বা রিপোর্ট করব?",
     answer: "ব্লক করতে Ignore ব্যবহার করুন। ওয়েবসাইটে: চ্যাটের মেনু (⋮) → Ignore। অ্যাপে: চ্যাটের ওপরে নামে চাপ দিয়ে Ignore। তিনি আর মেসেজ দিতে পারবেন না, আর বন্ধুত্ব থাকলে তা শেষ হবে। রিপোর্ট করতে ওয়েবসাইটে একই মেনুর Report User, অ্যাপে পতাকা চিহ্ন চাপুন, তারপর কারণ বেছে পাঠান।",
     category: "safety",
-    keywords: ["ব্লক", "রিপোর্ট", "অভিযোগ", "বিরক্ত", "হয়রানি", "গালি", "ignore", "block", "report", "birokto", "gali", "হুমকি", "ভয়", "humki", "নাবালক", "নাবালিকা", "অপ্রাপ্তবয়স্ক", "শিশু", "বাচ্চা", "১৮ বছরের কম", "১৮ এর কম", "nabalok", "baccha"],
+    keywords: ["ব্লক", "রিপোর্ট", "অভিযোগ", "বিরক্ত", "হয়রানি", "গালি", "ignore", "block", "report", "birokto", "gali"],
+    isActive: true
+  },
+  // A word and its inflected forms each count, so these two come before the
+  // general answer above when a question names both ("হুমকি … ব্লক").
+  {
+    question: "কেউ ১৮ বছরের কম বয়সী মনে হলে কী করব?",
+    answer: "চ্যাট বন্ধ করুন এবং রিপোর্ট করুন। রিপোর্টে “Suspected underage account” বেছে নিন, অথবা safety@coffeeshop.chat-এ লিখুন। অন্য অ্যাপে বা অন্য অ্যাকাউন্ট থেকে তার সঙ্গে যোগাযোগ করবেন না, আর বয়সের প্রমাণ বা পরিচয়পত্র চাইবেন না। শিশু নিরাপত্তার রিপোর্ট ২৪ ঘণ্টার মধ্যে দেখা হয়। কোনো শিশু এখনই বিপদে থাকলে বাংলাদেশে ৯৯৯ নম্বরে ফোন করুন। শিশু সহায়তার নম্বর ১০৯৮।",
+    category: "safety",
+    keywords: ["শিশু", "শিশুকে", "শিশুর", "বাচ্চা", "বাচ্চাকে", "বাচ্চার", "নাবালক", "নাবালকের", "নাবালিকা", "নাবালিকার", "অপ্রাপ্তবয়স্ক", "অপ্রাপ্তবয়স্কের", "১৮ বছরের কম", "১৮ এর কম", "nabalok", "nabalika", "baccha", "shishu", "underage", "under 18"],
+    isActive: true
+  },
+  {
+    question: "কেউ হুমকি দিলে কী করব?",
+    answer: "এখনই বিপদে থাকলে আগে পুলিশকে জানান, বাংলাদেশে ৯৯৯ নম্বরে। হুমকির উত্তর দেবেন না। রিপোর্টে “Threats of violence or harm” বেছে নিন এবং “Also block” চালু করুন, তাহলে তিনি আর মেসেজ দিতে পারবেন না। safety@coffeeshop.chat-এও লিখতে পারেন। তাঁর সঙ্গে দেখা করবেন না, অন্য অ্যাপেও কথা চালাবেন না।",
+    category: "safety",
+    keywords: ["হুমকি", "হুমকির", "হুমকিটা", "ভয়", "বিপদ", "বিপদে", "পুলিশ", "humki", "threat", "bipod"],
     isActive: true
   },
   {

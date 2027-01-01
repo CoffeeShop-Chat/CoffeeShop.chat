@@ -88,7 +88,7 @@ describe("seedSupportFaqs", () => {
   // 43. Production held the old texts, so each must be replaced there, and the
   // keywords must come along: "invite code" found nothing before.
   it("brings every corrected stock answer, with its keywords, to a database that holds an old one", async () => {
-    expect(Object.keys(FAQ_ANSWERS_SHIPPED_BEFORE)).toHaveLength(10);
+    expect(Object.keys(FAQ_ANSWERS_SHIPPED_BEFORE)).toHaveLength(11);
     for (const [question, earlier] of Object.entries(FAQ_ANSWERS_SHIPPED_BEFORE)) {
       const current = FAQ_ENTRIES.find((f) => f.question === question)!;
       expect(current, question).toBeDefined();
@@ -160,9 +160,9 @@ describe("the stock answers as a set", () => {
   const all = FAQ_ENTRIES.map((faq, index) => ({ ...faq, id: String(index) })) as unknown as SupportFaqEntry[];
   const top = (query: string) => rankFaqs(query, all)[0]?.question;
 
-  it("has 48 answers, each under a topic of the FAQ menu, with keywords and a readable length", () => {
-    expect(all).toHaveLength(48);
-    expect(new Set(all.map((faq) => faq.question)).size).toBe(48);
+  it("has 50 answers, each under a topic of the FAQ menu, with keywords and a readable length", () => {
+    expect(all).toHaveLength(50);
+    expect(new Set(all.map((faq) => faq.question)).size).toBe(50);
     for (const faq of all) {
       expect(FAQ_TOPICS as readonly string[], faq.question).toContain(faq.category);
       expect(faq.keywords.length, faq.question).toBeGreaterThan(0);
@@ -275,6 +275,7 @@ it("shows only active FAQ content to signed-in users", async () => {
 describe("questions in Bengali and Banglish", () => {
   const all = FAQ_ENTRIES.map((faq, index) => ({ ...faq, id: String(index) })) as unknown as SupportFaqEntry[];
   const top = (query: string) => rankFaqs(query, all)[0]?.question;
+  const MINOR = "কেউ ১৮ বছরের কম বয়সী মনে হলে কী করব?", THREAT = "কেউ হুমকি দিলে কী করব?";
   const CITY = "কীভাবে শহর বদলাব?", POST = "কীভাবে লোকাল ফিডে পোস্ট করব?", BLOCK = "কীভাবে ব্লক বা রিপোর্ট করব?", TRIVIA = "TriviaBot কীভাবে খেলব?";
   const CHANGE_CITY = "How do I change my city?";
 
@@ -303,13 +304,16 @@ describe("questions in Bengali and Banglish", () => {
     ["kauke block korbo kivabe", BLOCK],
     ["জায়গায় জায়গায় বদলাব কীভাবে", CITY],
     // Whoever needs help most must not read "I don't know".
-    ["কেউ আমাকে হুমকি দিচ্ছে", BLOCK],
-    ["আমি হুমকির শিকার", BLOCK],
-    ["আমার ভয় লাগছে", BLOCK],
-    ["keu amake humki dicche", BLOCK],
-    ["মেয়েটা নাবালিকা মনে হয়", BLOCK],
-    ["একটা বাচ্চা আমাকে মেসেজ দিচ্ছে", BLOCK],
-    ["ওর বয়স ১৮ বছরের কম", BLOCK],
+    ["কেউ আমাকে হুমকি দিচ্ছে", THREAT],
+    ["আমি হুমকির শিকার", THREAT],
+    ["আমার ভয় লাগছে", THREAT],
+    ["keu amake humki dicche", THREAT],
+    ["মেয়েটা নাবালিকা মনে হয়", MINOR],
+    ["একটা বাচ্চা আমাকে মেসেজ দিচ্ছে", MINOR],
+    ["ওর বয়স ১৮ বছরের কম", MINOR],
+    ["একটা বাচ্চাকে কীভাবে রিপোর্ট করব", MINOR],
+    ["ও হুমকি দিয়েছে, কীভাবে ব্লক করব", THREAT],
+    ["humki dile ki korbo", THREAT],
     ["ট্রিভিয়া কীভাবে খেলে?", TRIVIA],
     ["trivia kivabe khelbo", TRIVIA],
   ])("answers %j with %j", (query, expected) => {
@@ -328,7 +332,17 @@ describe("questions in Bengali and Banglish", () => {
     for (const text of ["ধন্যবাদ", "ধন্যবাদ।", "dhonnobad"]) expect(parseSupportCommand(text).kind, text).toBe("thanks");
   });
 
-  it.each(["কীভাবে রান্না করব?", "আজ আবহাওয়া কেমন?", "আমি তোমাকে ভালোবাসি", "kivabe biryani ranna korbo"])("has no answer for %j", (query) => {
+  it("names the real labels of the report form, in the website and in the app", async () => {
+    const { readFileSync } = await import("node:fs");
+    const forms = ["client/src/components/user-report-dialog.tsx", "mobile/src/components/UserReportDialog.tsx"].map((file) => readFileSync(file, "utf8"));
+    const answers = [MINOR, THREAT].map((question) => FAQ_ENTRIES.find((faq) => faq.question === question)!.answer);
+    for (const label of ["Suspected underage account", "Threats of violence or harm", "Also block"]) {
+      expect(answers.join(" "), label).toContain(label);
+      for (const form of forms) expect(form, label).toContain(label);
+    }
+  });
+
+  it.each(["কেউ আছো মনে হয়?", "কীভাবে রান্না করব?", "আজ আবহাওয়া কেমন?", "আমি তোমাকে ভালোবাসি", "kivabe biryani ranna korbo"])("has no answer for %j", (query) => {
     expect(rankFaqs(query, all)).toEqual([]);
   });
 

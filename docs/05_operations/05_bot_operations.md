@@ -225,7 +225,7 @@ Unlike TriviaBot, a missing FAQ database does **not** cause a hard startup failu
 
 ### FAQ Dataset (`server/seedSupportFaqs.ts`)
 
-`FAQ_ENTRIES` holds **48 stock answers** (four of them in Bengali) in the six topics of the FAQ menu. `seedSupportFaqs()` runs at every boot and adds the ones whose question is missing, so a new answer reaches an existing database with the next deploy.
+`FAQ_ENTRIES` holds **50 stock answers** (six of them in Bengali) in the six topics of the FAQ menu. `seedSupportFaqs()` runs at every boot and adds the ones whose question is missing, so a new answer reaches an existing database with the next deploy.
 
 | Category | Answers | About |
 |---|---|---|
@@ -250,7 +250,7 @@ Unlike TriviaBot, a missing FAQ database does **not** cause a hard startup failu
 
 **Matching** (`server/supportSearch.ts#rankFaqs`, pure). A keyword of the entry found in the message as whole words nominates it (10 points for one word, 24 for several); words shared with the entry's question add 5 each; words of the answer only break ties. Filler words are dropped first, so a keyword such as "sign in" counts as "sign". When adding an answer, run the set test: every question must find its own answer, and the listed phrasings must keep finding theirs. A question typed word for word as listed always finds its own answer.
 
-**Bengali** (since 2027-01-02). `wantsBengali()` is true for Bengali script and for Banglish (a list of common Banglish words that are not English ones). Such a question looks at the entries whose question is in Bengali; if none fits, at the English ones (a Banglish question often names its topic in English); if none fits there either, the reply is a Bengali "I don't know" with the operator's contact. An English question never gets a Bengali entry, so Bengali entries may carry English and Banglish keywords. Common Bengali endings are taken off before comparing (শহরের → শহর). Keep keywords specific: with "switch" or "dhaka" alone, "switch to dark mode" and "who is in dhaka" got the city answer.
+**Bengali** (since 2027-01-02). `wantsBengali()` is true for Bengali script and for Banglish (a list of common Banglish words that are not English ones). Such a question looks at the entries whose question is in Bengali; if none fits, at the English ones (a Banglish question often names its topic in English); if none fits there either, the reply is a Bengali "I don't know" with the operator's contact. An English question never gets a Bengali entry, so Bengali entries may carry English and Banglish keywords. Common Bengali endings are taken off before comparing (শহরের → শহর). A question about a threat or a child finds its own Bengali answer before the general one on blocking and reporting; the tests pin that and the labels those answers quote from the report forms. Keep keywords specific: with "switch" or "dhaka" alone, "switch to dark mode" and "who is in dhaka" got the city answer.
 
 ### SupportBot Commands Reference
 
