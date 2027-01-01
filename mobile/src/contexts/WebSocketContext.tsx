@@ -48,6 +48,16 @@ interface WebSocketContextType {
   checkConnection: () => void;
 }
 
+/**
+ * The longest wait between two tries. Short while the app is on screen: a phone
+ * is online again about 3 s after airplane mode, and someone is waiting. The
+ * wait itself is up to an eighth longer or shorter (`calculateBackoff`).
+ */
+const MAX_WAIT_ON_SCREEN_MS = 4400;
+const MAX_WAIT_MS = 60_000;
+/** An attempt the server has not let in by then is given up. */
+const CONNECT_TIMEOUT_MS = 15_000;
+
 const WebSocketContext = createContext<WebSocketContextType | undefined>(
   undefined,
 );
@@ -105,6 +115,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   const caughtUpAtRef = useRef(0);
   const missedHeartbeats = useRef(0);
   const maxMissedHeartbeats = 3;
+  const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The wait for a sign of life after a send: its one pending timer, or null.
   const checkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Gives up a connection that has gone quiet; set by the connection effect.
@@ -177,8 +188,11 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
    * Calculate exponential backoff with jitter
    */
   const calculateBackoff = (attempt: number): number => {
-    const baseDelay = Math.min(1000 * Math.pow(2, attempt), 60000); // Max 60s
-    const jitter = baseDelay * 0.25 * (Math.random() - 0.5); // ±25%
+    const longest = appIsOnScreen(appStateRef.current)
+      ? MAX_WAIT_ON_SCREEN_MS
+      : MAX_WAIT_MS;
+    const baseDelay = Math.min(1000 * Math.pow(2, attempt), longest);
+    const jitter = baseDelay * 0.25 * (Math.random() - 0.5); // ±12.5%
     return Math.max(100, baseDelay + jitter);
   };
 
@@ -214,6 +228,10 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
    */
   const cleanup = useCallback(() => {
     endCheck();
+    if (connectTimerRef.current) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
@@ -230,7 +248,9 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
    */
   const startHeartbeat = useCallback(
     (ws: WebSocket) => {
-      cleanup();
+      // Not `cleanup`: the limit on being let in goes on after the line opens.
+      if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+      missedHeartbeats.current = 0;
       heartbeatIntervalRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({type: 'ping', timestamp: Date.now()}));
@@ -243,7 +263,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         }
       }, 30000); // Ping every 30 seconds
     },
-    [cleanup],
+    [],
   );
 
   // WebSocket connection
@@ -263,6 +283,29 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     }
 
     let isCleaningUp = false;
+
+    const scheduleReconnect = () => {
+      // Retry forever with exponential backoff (capped, see MAX_WAIT_MS). A chat
+      // socket should keep trying so it recovers whenever the network returns —
+      // there is no give-up state. Foregrounding the app cancels the pending
+      // backoff and retries immediately (see the AppState listener), so a user
+      // opening the app never waits out a long delay.
+      const delay = calculateBackoff(reconnectAttempts.current);
+      console.log(
+        `Reconnecting in ${Math.round(delay)}ms (attempt ${
+          reconnectAttempts.current + 1
+        })`,
+      );
+
+      setStatus('reconnecting');
+      reconnectAttempts.current += 1;
+
+      reconnectTimeoutRef.current = setTimeout(() => {
+        if (!isCleaningUp) {
+          connectWebSocket();
+        }
+      }, delay);
+    };
 
     const connectWebSocket = async () => {
       if (isCleaningUp) return;
@@ -453,26 +496,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
             return;
           }
 
-          // Retry forever with exponential backoff (capped at 60s). A chat
-          // socket should keep trying so it recovers whenever the network
-          // returns — there is no give-up state. Foregrounding the app cancels
-          // the pending backoff and retries immediately (see the AppState
-          // listener), so a user opening the app never waits out a long delay.
-          const delay = calculateBackoff(reconnectAttempts.current);
-          console.log(
-            `Reconnecting in ${Math.round(delay)}ms (attempt ${
-              reconnectAttempts.current + 1
-            })`,
-          );
-
-          setStatus('reconnecting');
-          reconnectAttempts.current += 1;
-
-          reconnectTimeoutRef.current = setTimeout(() => {
-            if (!isCleaningUp) {
-              connectWebSocket();
-            }
-          }, delay);
+          scheduleReconnect();
         };
 
         ws.onerror = error => {
@@ -484,6 +508,24 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
 
         socketRef.current = ws;
         setSocket(ws);
+
+        // Nothing else ends an attempt that hangs: Android waits without limit
+        // for the server's answer once the line is open.
+        connectTimerRef.current = setTimeout(() => {
+          connectTimerRef.current = null;
+          if (!isCurrent() || admittedSocketRef.current === ws) return;
+          console.log('No answer to the connection attempt, trying again');
+          socketRef.current = null;
+          connectingRef.current = false;
+          cleanup();
+          setIsConnected(false);
+          try {
+            ws.close();
+          } catch {
+            // Never opened.
+          }
+          scheduleReconnect();
+        }, CONNECT_TIMEOUT_MS);
       } catch (error) {
         console.error('Failed to connect WebSocket:', error);
         connectingRef.current = false;
@@ -533,6 +575,8 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
       appStateRef.current = nextState;
       reportAppState();
       if (
+        // An attempt under way goes on, with its time limit.
+        !connectingRef.current &&
         shouldReconnectOnForeground({
           appState: nextState,
           connectionStatus: connectionStatusRef.current,

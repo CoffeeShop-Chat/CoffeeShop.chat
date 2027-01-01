@@ -543,6 +543,8 @@ In production, the server also validates the `Origin` header against `runtimeOri
 
 The client sends `{ type: "ping", timestamp: <ms> }` every 30 seconds. The server responds with `{ type: "pong", timestamp: <ms> }`. If 3 consecutive pings go unanswered the client closes the connection to trigger reconnection.
 
+**Reconnecting in the mobile app.** Waits grow from 1 s (±12.5% jitter) and never reach more than 5 s while the app is on screen; off screen they grow to about a minute. Coming back to the app tries at once. An attempt the server has not let in (`authenticated`) within 15 s is given up and tried again. Until 2027-01-01 the long waits applied on screen too: after 15 s of airplane mode a Pixel was online again in 3 s, but the app waited up to 17 s before its next try.
+
 **The mobile app also checks the connection after every send** (`checkConnection` in `mobile/src/contexts/WebSocketContext.tsx`, since 2027-01-01). On a weak link the connection can look open while nothing comes through, and iOS moves new HTTP requests to mobile data but not this connection: two bot replies were 20 and 25 s late on an iPhone. If no frame of any kind arrives within 1.5 s of a send the app sends a `ping`; if still nothing has come after 5 s in all, it gives that connection up without waiting for it to close, connects again and reloads the open chat at once over HTTP. The `ping` is held back because every frame counts towards the limit of 30 a minute.
 
 The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`CLOSING` entries from the in-memory `wsConnections` map.
