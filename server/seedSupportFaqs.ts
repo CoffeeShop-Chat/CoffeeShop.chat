@@ -67,6 +67,15 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Keywords shipped earlier, by question, for an entry whose answer did not
+ * change. Replaced only where the table still holds exactly these.
+ */
+export const FAQ_KEYWORDS_SHIPPED_BEFORE: Record<string, string[]> = {
+  // until "How many posts can I make?" found the answer about the feed (2027-01-02)
+  "Why can’t I post again?": ["post", "posting", "post limit", "posting limit", "posts per", "new account limit"],
+};
+
 export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   // ACCOUNT CATEGORY
   {
@@ -106,6 +115,13 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
 
   {
+    question: "How do I change my city?",
+    answer: "You can pick a city without sharing GPS. Website: open Profile, find Location, tap City, choose the country and city, then “Confirm location”. App: Profile → Edit Profile → Location → “Select Country & City”, then the tick at the top. For the worldwide feed choose Anywhere (website) or “No Location (Browse All)” (app). Your older posts stay where you posted them. You can change your location 10 times an hour.",
+    category: "features",
+    keywords: ["city", "change city", "change my city", "change location", "change my location", "switch city", "pick a city", "choose a city", "another city", "without gps", "without sharing gps", "gps permission", "denied gps", "turn off gps", "global", "back to global", "from global", "to global"],
+    isActive: true
+  },
+  {
     question: "Why can’t I change my city?",
     answer: "You can change location 10 times per hour. If you reach the limit, your previous location stays selected. Check the retry time in Profile and confirm the destination above your draft before posting.",
     category: "features",
@@ -116,7 +132,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
     question: "Why can’t I post again?",
     answer: "New accounts can publish 3 posts every 15 minutes. After the new account period the limit is 10 per 15 minutes. Wait for the time shown and try again. A post can be up to 200 characters, and the website also keeps it to 20 words. Check that your location is confirmed.",
     category: "features",
-    keywords: ["post", "posting", "post limit", "posting limit", "posts per", "new account limit"],
+    keywords: ["post", "posting", "post limit", "posting limit", "posts per", "new account limit", "many posts"],
     isActive: true
   },
   {
@@ -381,7 +397,39 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
     category: 'general',
     keywords: ["different server", "another server", "other server", "switch server", "own server", "self host", "use a different server", "server address"],
     isActive: true
-  }
+  },
+
+  // BENGALI (wording approved 2027-01-02). Asked in Bengali script or Banglish,
+  // these come before the English answers; see server/supportSearch.ts. Button
+  // names stay in English, as people see them.
+  {
+    question: "কীভাবে শহর বদলাব?",
+    answer: "GPS চালু না করেও শহর বেছে নেওয়া যায়। ওয়েবসাইটে: Profile খুলে Location অংশে City চাপুন, দেশ ও শহর বেছে “Confirm location” চাপুন। অ্যাপে: Profile → Edit Profile → Location → “Select Country & City”, তারপর ওপরের টিক চিহ্ন। সারা বিশ্বের ফিডের জন্য ওয়েবসাইটে Anywhere, অ্যাপে “No Location (Browse All)” বেছে নিন। আগের পোস্ট আগের জায়গাতেই থাকবে। ঘণ্টায় ১০ বার পর্যন্ত জায়গা বদলানো যায়।",
+    category: "features",
+    keywords: ["শহর", "জায়গা", "লোকেশন", "জিপিএস", "গ্লোবাল", "গ্লোবাল ফিড", "gps", "city", "shohor", "location", "global", "global feed"],
+    isActive: true
+  },
+  {
+    question: "কীভাবে লোকাল ফিডে পোস্ট করব?",
+    answer: "আগে Profile থেকে আপনার শহর বা GPS বেছে নিন। তারপর ওয়েবসাইটে Local ট্যাবে, অ্যাপে Feed ট্যাবে লিখে পোস্ট করুন। পোস্ট ২০০ অক্ষরের মধ্যে হতে হবে, ওয়েবসাইটে ২০ শব্দের মধ্যে। নতুন অ্যাকাউন্ট ১৫ মিনিটে ৩টি পোস্ট দিতে পারে, পরে ১০টি।",
+    category: "features",
+    keywords: ["পোস্ট", "ফিড", "লোকাল", "লোকাল ফিড", "post", "posts", "feed", "local", "local feed"],
+    isActive: true
+  },
+  {
+    question: "কীভাবে ব্লক বা রিপোর্ট করব?",
+    answer: "ব্লক করতে Ignore ব্যবহার করুন। ওয়েবসাইটে: চ্যাটের মেনু (⋮) → Ignore। অ্যাপে: চ্যাটের ওপরে নামে চাপ দিয়ে Ignore। তিনি আর মেসেজ দিতে পারবেন না, আর বন্ধুত্ব থাকলে তা শেষ হবে। রিপোর্ট করতে ওয়েবসাইটে একই মেনুর Report User, অ্যাপে পতাকা চিহ্ন চাপুন, তারপর কারণ বেছে পাঠান।",
+    category: "safety",
+    keywords: ["ব্লক", "রিপোর্ট", "অভিযোগ", "বিরক্ত", "হয়রানি", "গালি", "ignore", "block", "report", "birokto", "gali"],
+    isActive: true
+  },
+  {
+    question: "TriviaBot কীভাবে খেলব?",
+    answer: "Chat থেকে TriviaBot খুলে “start” লিখুন। উত্তরে চাপ দিন, অথবা ১ থেকে ৪ লিখুন। “skip” লিখলে প্রশ্ন বাদ যায়, “stop” লিখলে খেলা শেষ হয়। মানুষের সঙ্গে খেলতে Duels ট্যাবে যান।",
+    category: "features",
+    keywords: ["ট্রিভিয়া", "ট্রিভিয়াবট", "কুইজ", "খেলা", "খেলব", "খেলবো", "trivia", "triviabot", "quiz", "khelbo", "khela"],
+    isActive: true
+  },
 ];
 
 /**
@@ -421,6 +469,12 @@ export async function seedSupportFaqs(): Promise<void> {
         // The keywords go with the stock answer: a corrected answer can cover
         // words the old one did not ("invite code").
         await storage.updateFaqEntry(stored.id, {answer: current.answer, keywords: current.keywords});
+      }
+    }
+    for (const [question, earlier] of Object.entries(FAQ_KEYWORDS_SHIPPED_BEFORE)) {
+      const stored = entries.find(f => f.question === question);
+      if (stored && JSON.stringify(stored.keywords) === JSON.stringify(earlier)) {
+        await storage.updateFaqEntry(stored.id, {keywords: FAQ_ENTRIES.find(f => f.question === question)!.keywords});
       }
     }
     const missing = FAQ_ENTRIES.filter((f) => !existing.has(f.question));

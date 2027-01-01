@@ -121,6 +121,7 @@ import { registerBadgeRoutes } from "./badgeRoutes";
 import { registerWellKnownRoutes } from "./wellKnown";
 import { getServerIdentity, registerServerInfoRoutes } from "./serverInfo";
 import { countSupportQuestion } from "./supportCounts";
+import { wantsBengali } from "./supportSearch";
 import { outwaitTheProxy } from "./httpTimeouts";
 import { getBadgesForUsers, NO_BADGES } from "./badges";
 import { expireStaleDuels } from "./duelEngine";
@@ -1561,6 +1562,14 @@ We appreciate your feedback and will review your suggestion!`);
       await countSupportQuestion(faqs.length > 0)
         .catch(() => console.error('SupportBot question count failed'));
 
+      const contactAddress = () => getServerIdentity().then(identity => identity.operatorContact).catch(() => null);
+      if (wantsBengali(userMessage) && (faqs.length === 0 || wantsBengali(faqs[0].question))) {
+        const contact = faqs.length === 0 && await contactAddress();
+        await sendBotMessage(ws, userId, supportBot, faqs[0]?.answer
+          ?? `এই প্রশ্নের উত্তর আমার জানা নেই। অন্যভাবে লিখে দেখুন${contact ? `, অথবা ${contact}-এ লিখুন` : ''}।`);
+        return;
+      }
+
       if (faqs.length > 0) {
         const bestMatch = faqs[0];
         const answer = `${bestMatch.answer}
@@ -1575,7 +1584,7 @@ We appreciate your feedback and will review your suggestion!`);
 
       // No match found. Whoever runs this server may have named a contact
       // (admin panel, Joining tab): it is the way to a person.
-      const contact = await getServerIdentity().then(identity => identity.operatorContact).catch(() => null);
+      const contact = await contactAddress();
       const noMatchMessage = `❓ I couldn't find an answer to that question.
 
 Here's how I can help:
