@@ -85,10 +85,10 @@ describe("linkArchivePath", () => {
   });
 
   it("links the address everywhere the live Terms and Privacy Policy print it", () => {
-    for (const name of ["TOS.md", "PRIVACY.md"]) {
+    for (const [name, times] of [["TOS.md", 1], ["PRIVACY.md", 2]] as const) {
       const linked = linkArchivePath(live(name));
       const link = "[/legal/archive](/legal/archive)";
-      expect(linked.split(link).length - 1, name).toBe(2);
+      expect(linked.split(link).length - 1, name).toBe(times);
       // Nothing is left that still prints the address as plain text.
       expect(linked.split(link).join(""), name).not.toContain("/legal/archive");
     }

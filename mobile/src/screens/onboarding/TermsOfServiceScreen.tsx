@@ -218,9 +218,9 @@ export function TermsOfServiceScreen() {
                     • Report users who violate our terms{'\n'}
                     • Block users you don't wish to interact with{'\n'}
                     • We review all reports promptly{'\n'}
-                    • Automated systems may scan message and post content for
-                    safety; human moderators review content only when it is
-                    reported or flagged{'\n'}
+                    • Our own systems check text, including private messages,
+                    for safety. The Privacy Policy explains when a person may
+                    read your content{'\n'}
                     • Serious violations may be reported to authorities
                   </Text>
 

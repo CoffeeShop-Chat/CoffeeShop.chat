@@ -4,7 +4,7 @@
 (not a company) ("**CoffeeShop**", "**the Operator**", "**we**").
 **Contact:** privacy@coffeeshop.chat
 
-**Last updated:** 30 December 2026, effective 1 January 2027. Versions: /legal/archive.
+**Last updated:** 2 January 2027, effective 7 January 2027. Versions: /legal/archive.
 
 This policy explains what personal data the public beta of CoffeeShop.chat collects, why, and
 your rights. We operate from Bangladesh, where the [Personal Data Protection Act, 2026](https://bdlaws.minlaw.gov.bd/act-print-1692.html)
@@ -38,7 +38,7 @@ a rating.
 | Invitation requests | If you ask for an invitation: your email address, your note, and our decision | Decide on the request and send you a code |
 | Profile | Username, interests, optional age range, optional gender, optional bio, avatar. Other people can see these | Operate your account and matching |
 | City and country | The city or country you set. Other people can see them | Show you local people and posts |
-| Approximate location | If you grant permission: coordinates **rounded to ~111 m (0.001°)** before storage — never your exact position. Other users see only a **broad range** (such as "under 10 km"), never the distance | Find nearby users |
+| Approximate location | If you grant permission: coordinates **rounded to ~111 m (0.001°)** before storage — never your exact position. Other users see only a **broad range** (such as "under 10 km"), never the distance. Each post also keeps the rounded position or city you had when you wrote it, until the post is deleted | Find nearby users and show posts in the right area |
 | Who can find you | Your profile appears in the people list for others in your area. When few people are near someone, it can also appear to people **further away, anywhere**, for up to **24 hours** after you last used the app. They are not told when that was. Ghost Mode removes you from the list | Help people find someone to talk to |
 | Online status | When you last used the app. Other people can see it unless you turn off **online status** in the mobile app’s Settings, or ask us to | Show who is around |
 | People you connect with | Friends and friend requests, favourites, and people you block | Run these features and respect your blocks |
@@ -158,7 +158,7 @@ conversations out of curiosity, but you should assume that **nothing you write i
 technically beyond the Operator's reach**, and treat the beta accordingly.
 
 **Data resets:** beta data, including content and Bean balances, may be wiped or reset during
-or at the end of the beta (Terms, Section 1.4).
+or at the end of the beta (Terms, Section 2).
 
 ## 3. Sharing and processors
 
@@ -186,7 +186,7 @@ No payment processors are engaged: the Service takes no payments. No data is sha
 advertisers or data brokers.
 
 **Third-party clients.** If you choose to use the Service through software that is not one of
-our official apps (Terms, Section 3.6), that software can see your login session and the data
+our official apps (Terms, Section 8), that software can see your login session and the data
 you access through it. Its developer is not our processor, and this policy does not cover what
 it does with your data.
 
@@ -208,7 +208,7 @@ believe disclosure is necessary to prevent or investigate harm to any person —
 the exploitation or abuse of a minor. Apparent child sexual abuse material is reported to the
 appropriate authorities, including Bangladesh law enforcement and, where applicable, NCMEC.
 Data relevant to a safety investigation or legal process may be preserved beyond normal
-deletion timelines (Terms, Section 5.4).
+deletion timelines (Terms, Section 5).
 
 ## 6. Retention
 
@@ -252,7 +252,8 @@ At any time, free of charge, you can:
   active systems immediately and from backups within **30 days**, apart from the safety records
   in Section 6.
 - **Withdraw your consent.** For location, turn off the permission in your device settings; to
-  remove a location we already saved, change your location to **Anywhere**. For notifications, turn
+  remove a location we already saved, change your location to **Anywhere**. Posts you already wrote
+  keep theirs until you delete them. For notifications, turn
   them off in the app or your device. For Google Analytics, use the switch on this page or in
   **Profile → Settings** on the website. You can clear optional profile details at any time. This does
   not affect what we did before you withdrew.
