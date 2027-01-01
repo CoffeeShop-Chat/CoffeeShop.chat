@@ -7,6 +7,8 @@ import {useWebSocket} from '@contexts/WebSocketContext';
 type Query = {
   /** The last load failed. Not for a failed "Load more": that keeps its own button. */
   failed: boolean;
+  /** A load is running. Not for "Load more". */
+  loading: boolean;
   refetch: (options: {cancelRefetch: boolean}) => unknown;
 };
 
@@ -23,14 +25,15 @@ type Query = {
  * refusing would otherwise be asked without end. A query that is fine is left
  * alone.
  */
-export function useRetryAfterOffline({failed, refetch}: Query): void {
+export function useRetryAfterOffline({failed, loading, refetch}: Query): void {
   const {user} = useUser();
   const {isConnected} = useWebSocket();
   // `refetch` ignores the query's own `enabled`, so being signed in is checked here.
   const wanted = failed && !!user;
-  const latest = useRef({wanted, refetch});
-  latest.current = {wanted, refetch};
+  const latest = useRef({wanted, loading, refetch});
+  latest.current = {wanted, loading, refetch};
   const focused = useRef(false);
+  const cameBackDuringLoad = useRef(false);
 
   const retry = useCallback(() => {
     if (focused.current && latest.current.wanted) {
@@ -39,6 +42,24 @@ export function useRetryAfterOffline({failed, refetch}: Query): void {
     }
   }, []);
 
+  // A load sent before the connection was back may still be waiting to fail.
+  // Joining it would lose the event, so it is kept until that load has ended.
+  const comeBack = useCallback(() => {
+    if (latest.current.loading) {
+      cameBackDuringLoad.current = true;
+    } else {
+      retry();
+    }
+  }, [retry]);
+
+  useEffect(() => {
+    if (!loading && cameBackDuringLoad.current) {
+      // Cleared first: if this try fails too, nothing follows.
+      cameBackDuringLoad.current = false;
+      retry();
+    }
+  }, [loading, retry]);
+
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
@@ -46,7 +67,7 @@ export function useRetryAfterOffline({failed, refetch}: Query): void {
       let last: AppStateStatus = AppState.currentState;
       const subscription = AppState.addEventListener('change', next => {
         if (next === 'active' && last !== 'active') {
-          retry();
+          comeBack();
         }
         last = next;
       });
@@ -54,14 +75,14 @@ export function useRetryAfterOffline({failed, refetch}: Query): void {
         focused.current = false;
         subscription.remove();
       };
-    }, [retry]),
+    }, [retry, comeBack]),
   );
 
   const wasConnected = useRef(isConnected);
   useEffect(() => {
     if (isConnected && !wasConnected.current) {
-      retry();
+      comeBack();
     }
     wasConnected.current = isConnected;
-  }, [isConnected, retry]);
+  }, [isConnected, comeBack]);
 }

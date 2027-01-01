@@ -31,19 +31,20 @@ jest.mock('@contexts/WebSocketContext', () => ({useWebSocket: () => ({isConnecte
 import {useRetryAfterOffline} from './useRetryAfterOffline';
 
 const refetch = jest.fn();
-function Probe({failed}: {failed: boolean}) {
-  useRetryAfterOffline({failed, refetch});
+function Probe(query: {failed: boolean; loading: boolean}) {
+  useRetryAfterOffline({...query, refetch});
   return null;
 }
 
 let tree: renderer.ReactTestRenderer;
 let failed: boolean;
+let loading: boolean;
 const draw = () =>
   act(() => {
     if (tree) {
-      tree.update(<Probe failed={failed} />);
+      tree.update(<Probe failed={failed} loading={loading} />);
     } else {
-      tree = renderer.create(<Probe failed={failed} />);
+      tree = renderer.create(<Probe failed={failed} loading={loading} />);
     }
   });
 const openTab = () => {
@@ -67,6 +68,7 @@ beforeEach(() => {
   mockConnected = true;
   mockUser = {id: 'me'};
   failed = true;
+  loading = false;
 });
 afterEach(() => act(() => tree.unmount()));
 
@@ -140,6 +142,68 @@ describe('nothing is sent', () => {
     draw();
     connection(true);
     app('background', 'active');
+    expect(refetch).not.toHaveBeenCalled();
+  });
+});
+
+// The connection can come back while a load sent without it is still waiting to
+// fail. That event must not be lost, or the error page stays after all.
+describe('an event during a load', () => {
+  const startLoad = () => {
+    failed = false;
+    loading = true;
+    draw();
+  };
+  const endLoad = (result: 'failed' | 'fine') => {
+    failed = result === 'failed';
+    loading = false;
+    draw();
+  };
+
+  it.each([
+    ['the connection comes back', () => { connection(false); connection(true); }],
+    ['the app comes back on screen', () => app('background', 'active')],
+  ])('%s: one more try if that load fails, and no more after that', (_name, event) => {
+    startLoad();
+    event();
+    expect(refetch).not.toHaveBeenCalled();
+    endLoad('failed');
+    expect(refetch).toHaveBeenCalledTimes(1);
+    loading = true;
+    draw();
+    endLoad('failed');
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is forgotten when the load succeeds', () => {
+    startLoad();
+    app('background', 'active');
+    endLoad('fine');
+    failed = true;
+    draw();
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('opening the tab is no reason for a second try: it is what started the load', () => {
+    mockFocused = false;
+    startLoad();
+    openTab();
+    endLoad('failed');
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing if the tab was left or the person signed out before the load failed', () => {
+    startLoad();
+    app('background', 'active');
+    leaveTab();
+    endLoad('failed');
+    expect(refetch).not.toHaveBeenCalled();
+    openTab();
+    refetch.mockClear();
+    startLoad();
+    app('background', 'active');
+    mockUser = null;
+    endLoad('failed');
     expect(refetch).not.toHaveBeenCalled();
   });
 });

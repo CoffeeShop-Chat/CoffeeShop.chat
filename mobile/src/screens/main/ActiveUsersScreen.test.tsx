@@ -181,4 +181,53 @@ describe('after being offline', () => {
     expect(get).toHaveBeenCalledTimes(2);
     expect(texts()).toEqual(expect.arrayContaining(['CozyOtter21', 'Try again']));
   });
+
+  const slow = () => {
+    let fail!: () => Promise<void>;
+    get.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = async () => {
+        await act(async () => { reject(offline); });
+        await settle();
+      };
+    }));
+    return () => fail();
+  };
+
+  it('loads when the connection came back before the first load had failed', async () => {
+    mockConnected = false;
+    const fail = slow();
+    await open();
+    await connection(true);
+    expect(get).toHaveBeenCalledTimes(1);
+    get.mockResolvedValueOnce(page(1, false, [...bots, user('CozyOtter21')]));
+    await fail();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(texts()).toContain('CozyOtter21');
+  });
+
+  it('loads when the app came back before the connection did', async () => {
+    mockConnected = false;
+    get.mockRejectedValueOnce(offline);
+    await open();
+    const fail = slow();
+    await act(async () => { appState('background'); appState('active'); });
+    await settle();
+    await connection(true);
+    get.mockResolvedValueOnce(page(1, false, [...bots, user('CozyOtter21')]));
+    await fail();
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(texts()).toContain('CozyOtter21');
+  });
+
+  it('does not reload the list when "Load more" fails after the connection came back', async () => {
+    get.mockResolvedValueOnce(page(1, true, [...bots, user('CozyOtter21')]));
+    await open();
+    await connection(false);
+    const fail = slow();
+    await press('Load more');
+    await connection(true);
+    await fail();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(texts()).toEqual(expect.arrayContaining(['CozyOtter21', 'Try again']));
+  });
 });

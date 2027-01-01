@@ -102,3 +102,17 @@ it('asks for nothing once nobody is signed in', async () => {
   await redraw();
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+it('loads when the connection came back before the first load had failed', async () => {
+  mockConnected = false;
+  let fail!: (error: Error) => void;
+  get.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  await open();
+  mockConnected = true;
+  await redraw();
+  get.mockResolvedValueOnce(profile('Tea over coffee'));
+  await act(async () => { fail(offline); });
+  await settle();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(texts()).toContain('Tea over coffee');
+});

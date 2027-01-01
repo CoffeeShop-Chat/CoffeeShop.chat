@@ -33,6 +33,7 @@ export function ProfileScreen() {
     data: profileData,
     isLoading,
     isError,
+    isFetching,
     error,
     refetch,
   } = useQuery({
@@ -42,7 +43,7 @@ export function ProfileScreen() {
     },
     enabled: !!contextUser,
   });
-  useRetryAfterOffline({failed: isError, refetch});
+  useRetryAfterOffline({failed: isError, loading: isFetching, refetch});
 
   // Use fetched data if available, otherwise use context user
   const user = profileData || contextUser;

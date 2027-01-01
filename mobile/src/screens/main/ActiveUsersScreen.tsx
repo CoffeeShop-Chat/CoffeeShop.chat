@@ -70,6 +70,7 @@ export function ActiveUsersScreen() {
     data: activeUsersData,
     isLoading,
     isError,
+    isFetching,
     error,
     refetch,
     hasNextPage,
@@ -101,7 +102,11 @@ export function ActiveUsersScreen() {
     getNextPageParam: nextPage,
     staleTime: 30000, // 30 seconds
   });
-  useRetryAfterOffline({failed: isError && !isFetchNextPageError, refetch});
+  useRetryAfterOffline({
+    failed: isError && !isFetchNextPageError,
+    loading: isFetching && !isFetchingNextPage,
+    refetch,
+  });
 
   // Mutations for user actions
   const ignoreMutation = useMutation({
