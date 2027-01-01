@@ -119,14 +119,16 @@ jest.mock('@components/MessageBubble', () => {
 
 // Capture the composer's onSend so a test can send without simulating the native
 // text input (which pulls in the audio recorder).
-const mockInput: {onSend: (m: string) => void; onTyping: (t: boolean) => void} = {
+const mockInput: {onSend: (m: string) => void; onTyping: (t: boolean) => void; restore: any} = {
   onSend: () => {},
   onTyping: () => {},
+  restore: null,
 };
 jest.mock('@components/MessageInput', () => ({
   MessageInput: (props: any) => {
     mockInput.onSend = props.onSend;
     mockInput.onTyping = props.onTyping;
+    mockInput.restore = props.restore;
     return null;
   },
 }));
@@ -476,6 +478,55 @@ describe('ChatScreen message ordering', () => {
 // frame changed), and once more 350 ms after the last request of a burst
 // (mobile/src/utils/followEnd.ts). Someone who starts to scroll back inside
 // that time is reading: the second pass must leave them be.
+const TRIVIA_QUESTION = `Here's an easy question about Technology:
+
+What company makes the iPhone?
+
+1. Google
+2. Samsung
+3. Microsoft
+4. Apple
+
+Type the number (1-4) of your answer!`;
+
+// A message typed while offline was lost: the box had been cleared, and the row
+// went away with the alert (found on a Pixel, 2027-01-01).
+describe('a message that could not be sent', () => {
+  const failToSend = async (send: () => void | Promise<void>) => {
+    const alert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => {});
+    mockPost.mockRejectedValue(new Error('Network request failed'));
+    await act(async () => send());
+    await flush();
+    expect(alert).toHaveBeenCalledWith('Message not sent', 'Network request failed');
+    alert.mockRestore();
+  };
+
+  it('goes back to the text box', async () => {
+    mockChatName = 'Sam';
+    mockGet.mockResolvedValue([]);
+    const tree = await renderScreen();
+    await failToSend(() => mockInput.onSend('hello there'));
+
+    expect(mockInput.restore).toEqual(expect.objectContaining({text: 'hello there'}));
+    expect(bubbles(tree)).toHaveLength(0);
+    // The same words failing again are given back again.
+    const first = mockInput.restore;
+    await failToSend(() => mockInput.onSend('hello there'));
+    expect(mockInput.restore).not.toBe(first);
+    expect(mockInput.restore.text).toBe('hello there');
+  });
+
+  it('does not put a tapped trivia answer in the text box', async () => {
+    mockGet.mockResolvedValue([
+      {id: 'q1', senderId: 'bot-1', receiverId: 'user-1', createdAt: '2026-07-14T10:00:00.000Z', content: TRIVIA_QUESTION},
+    ]);
+    const tree = await renderScreen();
+    await flushUntil(() => tree.root.findAll(n => typeof n.props.onAnswer === 'function').length > 0);
+    await failToSend(() => tree.root.findAll(n => typeof n.props.onAnswer === 'function')[0].props.onAnswer(2));
+    expect(mockInput.restore).toBeNull();
+  });
+});
+
 describe('staying at the newest message', () => {
   let toEnd: jest.Mock;
   let responder: jest.SpyInstance;

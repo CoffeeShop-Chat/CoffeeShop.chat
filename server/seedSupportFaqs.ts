@@ -34,6 +34,8 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   ],
   'I can\'t send messages. Help!': [
     'If message sending isn\'t working: 1) Check that you\'re logged in and your session hasn\'t expired. 2) Refresh the page to reconnect. 3) Make sure your message isn\'t empty and is under the character limit. 4) Check if the recipient has blocked you. 5) Try logging out and back in. If the send button stays greyed out, refresh the page.',
+    // until 2027-01-01 (links: only the first-day rule)
+    '1) Check your internet connection. 2) In a browser, refresh the page. In the app, close it fully and open it again. 3) Make sure your message isn\'t empty and is under the character limit. 4) New accounts can start a limited number of new chats a day and cannot send links yet. 5) The other person may not be accepting messages from you. Do not sign out to fix this unless you have linked an email: an account without one cannot be recovered.',
   ],
   // until the answer set grew to 43 (written 2026-12-31)
   "How do I create an account?": [
@@ -201,7 +203,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: 'I can\'t send messages. Help!',
-    answer: '1) Check your internet connection. 2) In a browser, refresh the page. In the app, close it fully and open it again. 3) Make sure your message isn\'t empty and is under the character limit. 4) New accounts can start a limited number of new chats a day and cannot send links yet. 5) The other person may not be accepting messages from you. Do not sign out to fix this unless you have linked an email: an account without one cannot be recovered.',
+    answer: '1) Check your internet connection. 2) In a browser, refresh the page. In the app, close it fully and open it again. 3) Make sure your message isn\'t empty and is under the character limit. 4) New accounts can start a limited number of new chats a day. Links need a confirmed email, an account more than a day old, and in a chat 5 minutes and 10 replies from the other person. 5) The other person may not be accepting messages from you. Do not sign out to fix this unless you have linked an email: an account without one cannot be recovered.',
     category: 'technical',
     keywords: ['message', 'send', 'chat', 'not working', 'greyed out', 'disabled', 'button'],
     isActive: true

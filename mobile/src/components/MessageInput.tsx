@@ -14,6 +14,8 @@ interface MessageInputProps {
   placeholder?: string;
   /** When this changes to a new value, the text box takes the keyboard (a reply was started). */
   focusKey?: string | null;
+  /** A message that was not sent, to put back in the box: a new object each time. */
+  restore?: {text: string} | null;
 }
 
 export function MessageInput({
@@ -23,6 +25,7 @@ export function MessageInput({
   disabled = false,
   placeholder = 'Type a message...',
   focusKey = null,
+  restore = null,
 }: MessageInputProps) {
   const theme = useAppTheme();
   const inputRef = useRef<{focus: () => void} | null>(null);
@@ -31,6 +34,9 @@ export function MessageInput({
   }, [focusKey]);
   const [message, setMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  useEffect(() => {
+    if (restore) setMessage(now => (now ? `${restore.text}\n${now}` : restore.text));
+  }, [restore]);
 
   // Voice recording hook
   const {

@@ -4,8 +4,9 @@ import {Text, TouchableOpacity} from 'react-native';
 import {DuelScreen} from './DuelScreen';
 import {duelApi} from '@services/duelApi';
 
+let mockDuelId = 'game';
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({params: {duelId: 'game'}}),
+  useRoute: () => ({params: {duelId: mockDuelId}}),
   useNavigation: () => ({goBack: jest.fn()}),
 }));
 jest.mock('react-native-safe-area-context', () => ({
@@ -31,6 +32,7 @@ let screen: renderer.ReactTestRenderer;
 beforeEach(async () => {
   jest.useFakeTimers();
   jest.resetAllMocks();
+  mockDuelId = 'game';
   api.detail.mockResolvedValue({detail:{
     id: 'game', status: 'pending', isBotOpponent: false, playMode: 'choose',
     you: {rating:1500,finished:false}, opponent: null,
@@ -73,4 +75,25 @@ it('never requests proof for casual play or advances after leaving the screen', 
   act(() => screen.unmount());
   await act(async () => { jest.advanceTimersByTime(2000); });
   expect(api.next).toHaveBeenCalledTimes(1);
+});
+
+// Challenging someone while another duel's screen was still on the Duels tab
+// showed that duel's result: the navigator keeps the screen and only changes
+// its duelId (found on an iPhone, 2027-01-01).
+it('starts afresh when the same screen is given another duel', async () => {
+  api.next.mockResolvedValue({question: question(0, 15000), verified: false});
+  await press('Play casual');
+  expect(api.detail).toHaveBeenCalledTimes(1);
+
+  mockDuelId = 'next-game';
+  await act(async () => { screen.update(<DuelScreen />); });
+  expect(api.detail).toHaveBeenLastCalledWith('next-game');
+  // The new duel's own first step, not the question of the one before.
+  await press('Play casual');
+  expect(api.next).toHaveBeenLastCalledWith('next-game', undefined);
+
+  // The old duel's clock is gone with it.
+  api.answer.mockClear();
+  await act(async () => { jest.advanceTimersByTime(16000); });
+  expect(api.answer.mock.calls.every(call => call[0] === 'next-game')).toBe(true);
 });
