@@ -14,6 +14,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+import {Platform} from 'react-native';
 import {
   DEFAULT_SERVER,
   getActiveServer,
@@ -41,9 +42,15 @@ const info = (over: Record<string, unknown> = {}) => ({
 });
 
 const fetchMock = jest.fn();
-const respond = (status: number, body: unknown) => ({
+const respond = (
+  status: number,
+  body: unknown,
+  from: {url?: string; headers?: Record<string, string>} = {},
+) => ({
   ok: status >= 200 && status < 300,
   status,
+  url: from.url,
+  headers: {get: (name: string) => from.headers?.[name.toLowerCase()] ?? null},
   json: async () => body,
 });
 
@@ -125,7 +132,7 @@ describe('knownServers', () => {
 describe('fetchServerInfo', () => {
   it('ok: asks <server>/api/server-info without credentials and returns the checked answer', async () => {
     fetchMock.mockResolvedValue(respond(200, info()));
-    expect(await fetchServerInfo(OTHER)).toEqual({outcome: 'ok', info: info()});
+    expect(await fetchServerInfo(OTHER)).toEqual({outcome: 'ok', url: OTHER, info: info()});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('https://chat.example.org/api/server-info');
     expect(fetchMock.mock.calls[0][1].credentials).toBe('omit');
@@ -177,6 +184,97 @@ describe('fetchServerInfo', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+// A redirect turns a POST into a GET, so an address that only redirects passes
+// the check (a GET) and then fails at sign-up. The app must go on with the
+// address that answered (found 2027-01-02 with www.coffeeshop.chat).
+describe('fetchServerInfo — an address that redirects', () => {
+  const WWW = 'https://www.coffeeshop.chat';
+  const answeredAt = (url: string) => fetchMock.mockResolvedValue(respond(200, info(), {url}));
+
+  it('returns the address that answered, not the one that was asked', async () => {
+    answeredAt('https://coffeeshop.chat/api/server-info');
+    expect(await fetchServerInfo(WWW)).toEqual({outcome: 'ok', url: DEFAULT_SERVER, info: info()});
+  });
+
+  it('keeps the address, port included, when nothing redirects', async () => {
+    answeredAt('https://chat.example.org:8443/api/server-info');
+    expect(await fetchServerInfo(`${OTHER}:8443`)).toMatchObject({outcome: 'ok', url: `${OTHER}:8443`});
+  });
+
+  it('keeps the address when the platform does not say who answered', async () => {
+    answeredAt('');
+    expect(await fetchServerInfo(OTHER)).toMatchObject({outcome: 'ok', url: OTHER});
+  });
+
+  it('not_a_server: the redirect ends somewhere that cannot be a server address', async () => {
+    answeredAt('https://chat.example.org/some/folder/api/server-info');
+    expect(await fetchServerInfo(OTHER)).toEqual({outcome: 'not_a_server'});
+    answeredAt('https://chat.example.org/somewhere-else');
+    expect(await fetchServerInfo(OTHER)).toEqual({outcome: 'not_a_server'});
+  });
+
+  it('loading the active server\'s info never changes which server is active', async () => {
+    await setActiveServer(OTHER);
+    answeredAt('https://third.example.org/api/server-info');
+    expect(await loadActiveServerInfo()).toEqual(info());
+    expect(getActiveServer()).toBe(OTHER);
+  });
+
+  // React Native on Android reports the address that was asked for, redirect or
+  // not. ServerInfoAddressInterceptor.kt puts the real one in a header.
+  describe('on Android', () => {
+    const os = Platform.OS;
+    beforeEach(() => {
+      Platform.OS = 'android';
+    });
+    afterEach(() => {
+      Platform.OS = os;
+    });
+
+    it('reads the address from the app\'s own header', async () => {
+      fetchMock.mockResolvedValue(
+        respond(200, info(), {
+          url: `${WWW}/api/server-info`,
+          headers: {'x-app-final-url': 'https://coffeeshop.chat/api/server-info'},
+        }),
+      );
+      expect(await fetchServerInfo(WWW)).toMatchObject({outcome: 'ok', url: DEFAULT_SERVER});
+    });
+
+    // What a missing or broken interceptor looks like from here: no error, only
+    // the typed address back. Nothing in Jest can notice that; a phone must.
+    it('without the header the typed address is all there is', async () => {
+      fetchMock.mockResolvedValue(respond(200, info(), {url: `${WWW}/api/server-info`}));
+      expect(await fetchServerInfo(WWW)).toMatchObject({outcome: 'ok', url: WWW});
+    });
+  });
+
+  it('not_a_server: a release build is not led from https to http', async () => {
+    const dev = (globalThis as any).__DEV__;
+    (globalThis as any).__DEV__ = false;
+    try {
+      let release!: typeof import('./serverStore');
+      jest.isolateModules(() => {
+        release = require('./serverStore');
+      });
+      answeredAt('http://chat.example.org/api/server-info');
+      expect(await release.fetchServerInfo(OTHER)).toEqual({outcome: 'not_a_server'});
+    } finally {
+      (globalThis as any).__DEV__ = dev;
+    }
+  });
+
+  it('elsewhere the header is only something a server sent, and is ignored', async () => {
+    fetchMock.mockResolvedValue(
+      respond(200, info(), {
+        url: `${OTHER}/api/server-info`,
+        headers: {'x-app-final-url': `${THIRD}/api/server-info`},
+      }),
+    );
+    expect(await fetchServerInfo(OTHER)).toMatchObject({outcome: 'ok', url: OTHER});
   });
 });
 
