@@ -9,14 +9,14 @@ import type {MD3Theme} from 'react-native-paper';
 
 const fonts = configureFonts({
   config: {
-    displayLarge: {fontFamily: 'BricolageGrotesque_600SemiBold'},
-    headlineMedium: {fontFamily: 'BricolageGrotesque_600SemiBold'},
-    titleMedium: {fontFamily: 'Geist_500Medium'},
-    titleSmall: {fontFamily: 'Geist_500Medium'},
-    bodyLarge: {fontFamily: 'Geist_400Regular'},
-    bodyMedium: {fontFamily: 'Geist_400Regular'},
-    bodySmall: {fontFamily: 'Geist_400Regular'},
-    labelSmall: {fontFamily: 'JetBrainsMono_400Regular', letterSpacing: 1.4},
+    displayLarge: {fontFamily: 'BricolageGrotesque-SemiBold'},
+    headlineMedium: {fontFamily: 'BricolageGrotesque-SemiBold'},
+    titleMedium: {fontFamily: 'Geist-Medium'},
+    titleSmall: {fontFamily: 'Geist-Medium'},
+    bodyLarge: {fontFamily: 'Geist-Regular'},
+    bodyMedium: {fontFamily: 'Geist-Regular'},
+    bodySmall: {fontFamily: 'Geist-Regular'},
+    labelSmall: {fontFamily: 'JetBrainsMono-Regular', letterSpacing: 1.4},
   },
 });
 

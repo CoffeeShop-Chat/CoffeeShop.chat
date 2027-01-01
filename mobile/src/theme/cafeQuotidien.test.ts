@@ -24,12 +24,12 @@ describe('cafeQuotidien themes', () => {
   it('sets the Café shape and type', () => {
     expect(cafeLightTheme.roundness).toBe(3);
     expect((cafeLightTheme.fonts as any).headlineMedium.fontFamily).toBe(
-      'BricolageGrotesque_600SemiBold',
+      'BricolageGrotesque-SemiBold',
     );
-    expect((cafeLightTheme.fonts as any).labelSmall.fontFamily).toBe('JetBrainsMono_400Regular');
-    expect((cafeLightTheme.fonts as any).titleSmall.fontFamily).toBe('Geist_500Medium');
-    expect((cafeLightTheme.fonts as any).bodyLarge.fontFamily).toBe('Geist_400Regular');
-    expect((cafeLightTheme.fonts as any).bodySmall.fontFamily).toBe('Geist_400Regular');
+    expect((cafeLightTheme.fonts as any).labelSmall.fontFamily).toBe('JetBrainsMono-Regular');
+    expect((cafeLightTheme.fonts as any).titleSmall.fontFamily).toBe('Geist-Medium');
+    expect((cafeLightTheme.fonts as any).bodyLarge.fontFamily).toBe('Geist-Regular');
+    expect((cafeLightTheme.fonts as any).bodySmall.fontFamily).toBe('Geist-Regular');
   });
   it('overrides the error-container pair in both themes (contrast-adjusted from the token sheet)', () => {
     expect(cafeLightTheme.colors.errorContainer).toBe('#FBE6E1');

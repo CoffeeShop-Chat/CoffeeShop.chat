@@ -70,14 +70,14 @@ const makeStyles = (t: AppTheme) =>
       borderColor: t.colors.outline,
     },
     moreText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 11,
       letterSpacing: 1.4,
       textTransform: 'uppercase',
       color: t.colors.cremaText,
     },
     beginningText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       letterSpacing: 1.4,
       textTransform: 'uppercase',
