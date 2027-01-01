@@ -6,6 +6,7 @@ import {useNavigation} from '@react-navigation/native';
 import {useServer} from '@contexts/ServerContext';
 import {useUser} from '@contexts/UserContext';
 import apiClient from '@services/apiClient';
+import {refreshAfterIgnore} from '@services/afterIgnore';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import AvatarTile from '@components/AvatarTile';
 
@@ -48,9 +49,7 @@ export function IgnoredUsersScreen() {
       return await apiClient.delete(`/api/users/${userId}/ignore`);
     },
     onSuccess: () => {
-      for (const key of ['ignoredUsers', 'activeUsers', 'conversations', 'posts', 'friend-status']) {
-        queryClient.invalidateQueries({queryKey: [key]});
-      }
+      refreshAfterIgnore(queryClient);
       Alert.alert('Stopped ignoring', 'You can see each other again.');
     },
     onError: (err: any) => {
