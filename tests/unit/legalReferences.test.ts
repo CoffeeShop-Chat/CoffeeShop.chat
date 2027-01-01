@@ -36,6 +36,12 @@ describe("what the documents say about the product", () => {
     expect(privacy).toContain("Posts you already wrote keep theirs until you delete them.");
   });
 
+  it("the Privacy Policy gives the retention time the server uses for invitation requests", () => {
+    const days = Number(read("server/inviteRequests.ts").match(/INVITE_REQUEST_RETENTION_DAYS = (\d+);/)?.[1]);
+    expect(days).toBeGreaterThan(0);
+    expect(privacy).toContain(`| Invitation requests | Deleted automatically ${days} days after we approve or refuse the request.`);
+  });
+
   it("neither the Terms nor the app's summary claim that only reported or flagged content is read", () => {
     const claim = /only when it is\s+reported or flagged/;
     expect(terms).not.toMatch(claim);
@@ -47,6 +53,7 @@ describe("what the documents say about the product", () => {
     for (const [file, mark] of [
       ["TOS-beta-1.3.1_2027-01-01", "**Version:** Beta-1.3.1"],
       ["PRIVACY-beta-1.3.7_2027-01-01", "effective 1 January 2027"],
+      ["PRIVACY-beta-1.3.8_2027-01-07", "| Invitation requests | Until we delete them."],
     ]) {
       expect(read(`client/public/legal/archive/${file}.md`)).toContain(mark);
       expect(index).toContain(`/legal/archive/${file}.md`);

@@ -267,6 +267,8 @@ try {
   startObservations();
   const { startPilot } = await import("./moderationPilot");
   startPilot();
+  const { startInviteRequestCleanup } = await import("./inviteRequests");
+  startInviteRequestCleanup();
 
   // Auto-complete trivia sessions idle for more than the configured window
   // (SESSION_IDLE_MS, default 24h). They are marked status='expired' — NOT
