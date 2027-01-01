@@ -18,7 +18,8 @@ import {
 } from '@services/duelApi';
 import {useUser} from '@contexts/UserContext';
 import {useAppTheme, type AppTheme} from '@/theme/cafeQuotidien';
-import {duelTokens, initialOf, stampTint} from '@/theme/duelTokens';
+import {duelTokens, initialOf, stampTint, STAMP_INITIAL_COLOR} from '@/theme/duelTokens';
+import {questionsBelow} from '@utils/questionsBelow';
 
 // react-native-svg is NOT a dependency (would need a native rebuild), so the
 // countdown uses a depleting horizontal progress bar instead of an SVG ring.
@@ -54,7 +55,13 @@ function StampAvatar({
         // Dark-only hairline ring (sheet §2c) — stamps float on near-black.
         theme.dark && styles.stampRing,
       ]}>
-      <Text style={[styles.stampGlyph, {fontSize: size * 0.45}]}>
+      {/* The name tints are dark in both themes, so their initial is light in
+          both; only a bot's accent tile turns light in dark mode. */}
+      <Text
+        style={[
+          styles.stampGlyph,
+          {fontSize: size * 0.45, color: isBot ? theme.colors.onPrimary : STAMP_INITIAL_COLOR},
+        ]}>
         {initialOf(name)}
       </Text>
     </View>
@@ -737,7 +744,12 @@ function SaveRankSheet({
 }
 
 // ── results view ─────────────────────────────────────────────────────────────
-function ResultsView({
+/**
+ * The outcome and the questions scroll; the two actions stay in a bar above the
+ * tab bar, so neither is ever out of reach. Design: docs/design/2027-01-01-duel-
+ * result-fits-claude-design-prompt.md.
+ */
+export function ResultsView({
   result,
   oppName,
   onRematch,
@@ -758,125 +770,196 @@ function ResultsView({
   const outcome = result.outcome;
   const banner =
     outcome === 'won'
-      ? {stamp: 'YOU WON 🏆', color: theme.colors.success, bg: tokens.successSoft}
+      ? {stamp: 'YOU WON 🏆', color: theme.colors.success, bg: tokens.successSoft, ink: theme.colors.onPrimary}
       : outcome === 'lost'
-      ? {stamp: 'YOU LOST', color: tokens.ink3, bg: theme.colors.surface}
-      : {stamp: 'DRAW', color: theme.colors.warn, bg: tokens.warnSoft};
+      ? {
+          stamp: 'YOU LOST',
+          color: theme.dark ? tokens.ink3 : theme.colors.onSurfaceVariant,
+          bg: theme.colors.surface,
+          ink: theme.colors.onPrimary,
+        }
+      : {
+          stamp: 'DRAW',
+          color: theme.colors.warn,
+          bg: tokens.warnSoft,
+          ink: theme.dark ? theme.colors.onPrimary : theme.colors.onSurface,
+        };
 
   const youWins = outcome === 'won';
   const oppWins = outcome === 'lost';
 
-  return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, {paddingTop: insets.top + 8}]}>
-      {/* outcome banner + versus block */}
-      <View
-        style={[
-          styles.banner,
-          {borderColor: banner.color, backgroundColor: banner.bg},
-        ]}>
-        <View style={[styles.bannerStamp, {backgroundColor: banner.color}]}>
-          <Text style={styles.bannerStampText}>{banner.stamp}</Text>
-        </View>
-        <View style={styles.vs}>
-          <View style={styles.vsSide}>
-            <StampAvatar name="You" size={36} />
-            <Text
-              style={[
-                styles.vsScore,
-                {color: youWins ? theme.colors.primary : theme.colors.onSurface, opacity: oppWins ? 0.55 : 1},
-              ]}>
-              {result.yourScore}
-            </Text>
-            <Text style={styles.vsWho}>you</Text>
-          </View>
-          <Text style={styles.vsDash}>—</Text>
-          <View style={styles.vsSide}>
-            <StampAvatar name={opp} isBot={result.isBotOpponent} size={36} />
-            <Text
-              style={[
-                styles.vsScore,
-                {color: oppWins ? theme.colors.primary : theme.colors.onSurface, opacity: youWins ? 0.55 : 1},
-              ]}>
-              {result.opponentScore}
-            </Text>
-            <Text style={styles.vsWho}>{opp}</Text>
-          </View>
-        </View>
-      </View>
+  // How many questions are still below the part in view, for the marker.
+  const scrolledTo = useRef(0);
+  const viewHeight = useRef(0);
+  const questionsTop = useRef(0);
+  const rows = useRef<({y: number; height: number} | undefined)[]>([]);
+  const [below, setBelow] = useState(0);
+  const count = () =>
+    setBelow(
+      questionsBelow(
+        result.answers.map((_, i) => {
+          const row = rows.current[i];
+          return row && questionsTop.current + row.y + row.height;
+        }),
+        scrolledTo.current,
+        viewHeight.current,
+      ),
+    );
 
-      {/* rating / practice note */}
-      {result.isBotOpponent ? (
-        <View style={[styles.ratingNote, styles.ratingNoteDashed]}>
-          <Text style={styles.ratingNoteText}>
-            Practice duel · <Text style={styles.bold}>rating unchanged</Text>
-          </Text>
-        </View>
-      ) : result.yourRatingAfter !== null ? (
-        (() => {
-          const after = result.yourRatingAfter;
-          const delta = after - (result.yourRatingBefore ?? after);
-          return (
-            <View style={styles.ratingNote}>
-              <Text style={styles.monoCap}>rating</Text>
-              <View style={{flex: 1}} />
+  return (
+    <View style={[styles.screen, {paddingTop: insets.top}]}>
+      <ScrollView
+        style={styles.resultScroll}
+        contentContainerStyle={styles.resultContent}
+        scrollEventThrottle={16}
+        onLayout={e => {
+          viewHeight.current = e.nativeEvent.layout.height;
+          count();
+        }}
+        onScroll={e => {
+          scrolledTo.current = e.nativeEvent.contentOffset.y;
+          count();
+        }}>
+        {/* outcome banner + versus block */}
+        <View
+          style={[
+            styles.banner,
+            {borderColor: banner.color, backgroundColor: banner.bg},
+          ]}>
+          <View style={[styles.bannerStamp, {backgroundColor: banner.color}]}>
+            <Text style={[styles.bannerStampText, {color: banner.ink}]}>{banner.stamp}</Text>
+          </View>
+          <View style={styles.vs}>
+            <View style={styles.vsSide}>
+              <StampAvatar name="You" size={36} />
               <Text
                 style={[
-                  styles.ratingDelta,
-                  {color: delta >= 0 ? theme.colors.success : theme.colors.error},
+                  styles.vsScore,
+                  {color: youWins ? theme.colors.primary : theme.colors.onSurface, opacity: oppWins ? 0.7 : 1},
                 ]}>
-                {delta >= 0 ? '+' : ''}
-                {delta}
+                {result.yourScore}
               </Text>
-              <Text style={styles.ratingArrow}>→</Text>
-              <Text style={styles.ratingNew}>{after}</Text>
+              <Text style={styles.vsWho}>you</Text>
             </View>
-          );
-        })()
-      ) : (
-        <View style={styles.ratingNote}>
-          <Text style={styles.ratingNoteText}>Casual duel · No rating change or Beans</Text>
+            <Text style={styles.vsDash}>—</Text>
+            <View style={styles.vsSide}>
+              <StampAvatar name={opp} isBot={result.isBotOpponent} size={36} />
+              <Text
+                style={[
+                  styles.vsScore,
+                  {color: oppWins ? theme.colors.primary : theme.colors.onSurface, opacity: youWins ? 0.7 : 1},
+                ]}>
+                {result.opponentScore}
+              </Text>
+              <Text style={styles.vsWho}>{opp}</Text>
+            </View>
+          </View>
         </View>
-      )}
 
-      {/* per-question comparison */}
-      <View style={styles.sectionHead}>
-        <Text style={styles.monoCap}>question by question</Text>
-        <View style={styles.sectionLine} />
-      </View>
-      <View style={styles.cmpHead}>
-        <Text style={styles.cmpHeadCol}>you</Text>
-        <View style={{flex: 1}} />
-        <Text style={styles.cmpHeadCol}>
-          {result.isBotOpponent ? 'bot' : 'them'}
-        </Text>
-      </View>
-      {result.answers.map((a, i) => (
-        <View key={a.questionId || i} style={styles.cmpRow}>
-          <Mark ok={a.yourCorrect} points={a.yourPoints} />
-          <Text style={styles.cmpQ} numberOfLines={3}>
-            {a.question}
+        {/* rating / practice note */}
+        {result.isBotOpponent ? (
+          <View style={[styles.ratingNote, styles.ratingNoteDashed]}>
+            <Text style={styles.ratingNoteText}>
+              Practice duel · <Text style={styles.bold}>rating unchanged</Text>
+            </Text>
+          </View>
+        ) : result.yourRatingAfter !== null ? (
+          (() => {
+            const after = result.yourRatingAfter;
+            const delta = after - (result.yourRatingBefore ?? after);
+            return (
+              <View style={styles.ratingNote}>
+                <Text style={styles.resultCap}>rating</Text>
+                <View style={{flex: 1}} />
+                <Text
+                  style={[
+                    styles.ratingDelta,
+                    {color: delta >= 0 ? theme.colors.success : theme.colors.error},
+                  ]}>
+                  {delta >= 0 ? '+' : ''}
+                  {delta}
+                </Text>
+                <Text style={styles.ratingArrow}>→</Text>
+                <Text style={styles.ratingNew}>{after}</Text>
+              </View>
+            );
+          })()
+        ) : (
+          <View style={styles.ratingNote}>
+            <Text style={styles.ratingNoteText}>Casual duel · No rating change or Beans</Text>
+          </View>
+        )}
+
+        {/* per-question comparison */}
+        <View style={styles.sectionHead}>
+          <Text style={styles.resultCap}>question by question</Text>
+          <View style={styles.sectionLine} />
+        </View>
+        <View style={styles.cmpHead}>
+          <Text style={styles.cmpHeadCol}>you</Text>
+          <View style={{flex: 1}} />
+          <Text style={styles.cmpHeadCol}>
+            {result.isBotOpponent ? 'bot' : 'them'}
           </Text>
-          <Mark ok={a.opponentCorrect} points={a.opponentPoints} />
         </View>
-      ))}
+        <View
+          testID="questions"
+          onLayout={e => {
+            questionsTop.current = e.nativeEvent.layout.y;
+            count();
+          }}>
+          {result.answers.map((a, i) => (
+            <View
+              key={a.questionId || i}
+              testID={`question-${i}`}
+              onLayout={e => {
+                rows.current[i] = e.nativeEvent.layout;
+                count();
+              }}
+              style={styles.cmpRow}>
+              <Mark ok={a.yourCorrect} points={a.yourPoints} />
+              <Text style={styles.cmpQ} numberOfLines={3}>
+                {a.question}
+              </Text>
+              <Mark ok={a.opponentCorrect} points={a.opponentPoints} />
+            </View>
+          ))}
+        </View>
+      </ScrollView>
 
-      <View style={styles.resultBtns}>
-        <TouchableOpacity style={styles.ghostBtnFlex} onPress={onBack}>
-          <Text style={styles.ghostBtnText}>Back to Duels</Text>
+      <View style={styles.resultBar}>
+        {below > 0 && (
+          <View style={styles.moreWrap} pointerEvents="none">
+            <View testID="more-questions" style={styles.more}>
+              <Text style={styles.moreText} maxFontSizeMultiplier={1.2}>
+                {below} more ↓
+              </Text>
+            </View>
+          </View>
+        )}
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={[styles.resultBtn, styles.resultBtnBack]}
+          onPress={onBack}>
+          <Text style={styles.ghostBtnText} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+            Back to Duels
+          </Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.primaryBtnFlex} onPress={onRematch}>
-          <Text style={styles.primaryBtnText}>↻ Rematch</Text>
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={[styles.resultBtn, styles.resultBtnRematch]}
+          onPress={onRematch}>
+          <Text style={styles.primaryBtnText} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+            ↻ Rematch
+          </Text>
         </TouchableOpacity>
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
 function Mark({ok, points}: {ok: boolean; points: number}) {
   const theme = useAppTheme();
-  const tokens = useMemo(() => duelTokens(theme), [theme]);
   const styles = useMemo(() => makeStyles(theme), [theme]);
   return (
     <View style={styles.markCol}>
@@ -885,7 +968,7 @@ function Mark({ok, points}: {ok: boolean; points: number}) {
           styles.mark,
           {backgroundColor: ok ? theme.colors.success : theme.colors.surface},
         ]}>
-        <Text style={[styles.markText, {color: ok ? theme.colors.onPrimary : tokens.ink3}]}>
+        <Text style={[styles.markText, {color: ok ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}]}>
           {ok ? '✓' : '✗'}
         </Text>
       </View>
@@ -898,7 +981,6 @@ const makeStyles = (t: AppTheme) => {
   const d = duelTokens(t);
   return StyleSheet.create({
     screen: {flex: 1, backgroundColor: t.colors.background},
-    content: {padding: 22, paddingBottom: 48},
     gameContent: {paddingBottom: 40},
     centerContent: {
       padding: 22,
@@ -1205,6 +1287,47 @@ const makeStyles = (t: AppTheme) => {
       marginTop: 12,
     },
 
+    // result: what scrolls, and the bar with the two actions that does not
+    resultScroll: {flex: 1},
+    resultContent: {paddingHorizontal: 22, paddingTop: 8, paddingBottom: 24},
+    resultCap: {
+      fontFamily: 'JetBrainsMono_400Regular',
+      fontSize: 9.5,
+      color: t.colors.onSurfaceVariant,
+      textTransform: 'uppercase',
+      letterSpacing: 1,
+    },
+    resultBar: {
+      flexDirection: 'row',
+      gap: 10,
+      paddingHorizontal: 22,
+      paddingVertical: 12,
+      borderTopWidth: 1,
+      borderTopColor: t.colors.outline,
+      backgroundColor: t.colors.background,
+    },
+    resultBtn: {minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center'},
+    resultBtnBack: {flex: 2, borderWidth: 1, borderColor: t.colors.outline},
+    resultBtnRematch: {flex: 3, backgroundColor: t.colors.primary},
+    // Centred on the bar's upper line.
+    moreWrap: {position: 'absolute', top: -12, left: 0, right: 0, alignItems: 'center'},
+    more: {
+      minHeight: 22,
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: t.colors.outline,
+      borderRadius: 6,
+      backgroundColor: t.colors.background,
+      paddingHorizontal: 10,
+    },
+    moreText: {
+      fontFamily: 'JetBrainsMono_400Regular',
+      fontSize: 9.5,
+      color: t.colors.onSurfaceVariant,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+    },
+
     // results banner / versus
     banner: {
       borderWidth: 1,
@@ -1212,7 +1335,7 @@ const makeStyles = (t: AppTheme) => {
       paddingHorizontal: 18,
       paddingVertical: 16,
       alignItems: 'center',
-      marginBottom: 18,
+      marginBottom: 14,
     },
     bannerStamp: {borderRadius: 6, paddingHorizontal: 9, paddingVertical: 3},
     bannerStampText: {
@@ -1224,11 +1347,11 @@ const makeStyles = (t: AppTheme) => {
     },
     vs: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 14},
     vsSide: {alignItems: 'center', gap: 6},
-    vsScore: {fontSize: 48, fontWeight: '800', lineHeight: 50},
+    vsScore: {fontFamily: 'BricolageGrotesque_600SemiBold', fontSize: 48, lineHeight: 50},
     vsWho: {
       fontFamily: 'JetBrainsMono_400Regular',
       fontSize: 9.5,
-      color: d.ink3,
+      color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
@@ -1243,8 +1366,9 @@ const makeStyles = (t: AppTheme) => {
       borderRadius: 12,
       backgroundColor: t.colors.surface,
       paddingHorizontal: 14,
-      paddingVertical: 11,
-      marginBottom: 18,
+      paddingVertical: 10,
+      minHeight: 44,
+      marginBottom: 14,
     },
     ratingNoteDashed: {borderStyle: 'dashed'},
     ratingNoteText: {flex: 1, fontSize: 13.5, color: t.colors.onSurfaceVariant},
@@ -1266,7 +1390,7 @@ const makeStyles = (t: AppTheme) => {
       textAlign: 'center',
       fontFamily: 'JetBrainsMono_400Regular',
       fontSize: 8.5,
-      color: d.ink3,
+      color: t.colors.onSurfaceVariant,
       textTransform: 'uppercase',
     },
     cmpRow: {
@@ -1287,9 +1411,8 @@ const makeStyles = (t: AppTheme) => {
       justifyContent: 'center',
     },
     markText: {fontSize: 13, fontWeight: '700'},
-    markPts: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 9, color: d.ink3},
+    markPts: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 9, color: t.colors.onSurfaceVariant},
 
-    resultBtns: {flexDirection: 'row', gap: 10, marginTop: 22},
     ghostBtnFlex: {
       flex: 1,
       borderWidth: 1,

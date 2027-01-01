@@ -5,9 +5,12 @@
 > existing screen: the result of a trivia duel in the app. It continues the existing Café
 > Quotidien export and the implemented Duels screens.
 >
-> **Status (2027-01-01):** not yet designed. Asked for by the founder on 2027-01-01, after a
-> phone test showed that both buttons of this screen are below the visible area on an
-> iPhone 12.
+> **Status (2027-01-01):** designed (canvas "Duel result with its buttons in reach"), approved by
+> the founder and implemented in the app on 2027-01-01 (`ResultsView` in
+> `mobile/src/screens/main/DuelScreen.tsx`, `mobile/src/utils/questionsBelow.ts`). The two
+> buttons stay in a bar above the tab bar, the rest scrolls, and "N more ↓" stands on the bar's
+> line while questions are out of sight. Asked for after a phone test showed that both buttons
+> were below the visible area on an iPhone 12. The website's result screen is unchanged.
 
 ## Why this exists
 
