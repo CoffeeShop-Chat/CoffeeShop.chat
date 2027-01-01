@@ -279,6 +279,9 @@ mobile/
                       #   BadgeProgress.tsx — own-progress cards (react-native-paper idiom)
                       #   AvatarTile.tsx — card avatar tile: resolveAvatarUrl → PNG proxy render with
                       #     stamp-initial fallback (never blank)
+                      #   EarlierMessages.tsx — above the oldest message a chat shows: "Show earlier messages",
+                      #     or the mark of the conversation's beginning
+                      #   NewMessagesBelow.tsx — "3 new" marker over the chat list for someone reading further up
                       #   ui/ — Café Quotidien design primitives: Eyebrow.tsx (mono uppercase
                       #     micro-label), WarnCallout.tsx (boxed warn-toned callout)
     ├── contexts/     # ServerContext (loads the server choice first; a switch remounts everything below),
@@ -315,6 +318,10 @@ mobile/
                       #   serverCopy.ts — pure: choose-a-server messages, pushAllowed / attestationAllowed,
                       #     the "On this server" lines
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
+                      #   chatWindow.ts — pure: which messages a chat lays out (the newest 50, more on request), what stands
+                      #     above them, and SERVER_HISTORY_LIMIT (pinned to the server's by tests/unit/chatHistoryLimitMirror.test.ts)
+                      #   followEnd.ts — going to a chat's newest message: only for a reason (a message, the frame changing),
+                      #     and for a short while after one; never because the list merely changed size
                       #   signupHold.ts / apiError.ts — refused-as-full helpers (refusalKind, countdown text) and the ApiError the client throws
                       #   joinPolicy.ts — pure joining-rule helpers: readPublicJoinPolicy (null for anything that is not a rule), rule-dependent copy,
                       #     joinRefusalAlert (no native imports, so screens can use it under Jest)
