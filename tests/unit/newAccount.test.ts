@@ -49,6 +49,12 @@ describe("containsLink", () => {
       "cheap-stuff.shop/deal",
       "bit.ly/abc",
       "mysite.io",
+      // The same endings, written the way only an address is.
+      "t.me/x",
+      "https://free.today",
+      "free-gift.today",
+      "win2.life",
+      "login.bank.in",
     ]) {
       expect(containsLink(text), text).toBe(true);
     }
@@ -61,6 +67,11 @@ describe("containsLink", () => {
       "I scored 9.5 out of 10",
       "see you at 5.30",
       "end of sentence.Next one",
+      // A missing space before a common short word is not a link.
+      "see you.in an hour",
+      "Nice.to meet you",
+      "ok.me too",
+      "great.today was fun",
       "my email is not here",
       "",
     ]) {

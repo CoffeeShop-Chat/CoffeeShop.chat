@@ -64,8 +64,8 @@ import {
   isLocationChange,
   maxNewContactsPerDay,
   newAccountMaxNewContactsPerDay,
+  LINK_CHAT_REPLIES,
   LINKS_CHAT_TOO_NEW_MESSAGE,
-  LINKS_NEED_EMAIL_MESSAGE,
   chatOldEnoughForLinks,
   linkRefusal,
   NEW_ACCOUNT_POSTS_PER_15_MIN,
@@ -217,7 +217,8 @@ const OUTREACH_WINDOW_MS = 24 * 60 * 60 * 1000;
 /**
  * Limits on writing to people who have not written back:
  *  - no links from an account without a confirmed email or in its first day,
- *    nor in a chat until both people have been writing for LINK_CHAT_MINUTES;
+ *    nor in a chat before LINK_CHAT_MINUTES and LINK_CHAT_REPLIES replies, nor
+ *    ever to a known dangerous site;
  *  - the same text, link, number or handle to at most REPEAT_MESSAGE_MAX_PEOPLE
  *    of them a day (server/repeatMessages.ts), and moderators get a flag;
  *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY (first day) or
@@ -237,10 +238,13 @@ async function checkOutreach(
   // In ANY message, not only the first to a stranger: that let an account say
   // "hi" and then send an off-platform link (founder decisions 2026-12-22 and
   // 2027-01-01).
-  if (containsLink(content)) {
-    const message = linkRefusal(sender, content)
-      ?? (chatOldEnoughForLinks(await storage.chattingSince(sender.id, receiverId)) ? null : LINKS_CHAT_TOO_NEW_MESSAGE);
-    if (message) return { status: 400, message };
+  const noLink = linkRefusal(sender, content);
+  if (noLink) return { status: 400, message: noLink };
+  if (containsLink(content) && !(
+    chatOldEnoughForLinks(await storage.chattingSince(sender.id, receiverId))
+    && await storage.hasSentAtLeast(receiverId, sender.id, LINK_CHAT_REPLIES)
+  )) {
+    return { status: 400, message: LINKS_CHAT_TOO_NEW_MESSAGE };
   }
   if (await storage.hasEverMessaged(receiverId, sender.id)) return null;
   if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return null;
@@ -1920,9 +1924,8 @@ I'm always learning! Your feedback helps me improve.`;
       }
 
       // No account has a confirmed email at sign-up: no links in the bio yet (server/newAccount.ts).
-      if (containsLink(sanitizedBio)) {
-        return res.status(400).json({ message: LINKS_NEED_EMAIL_MESSAGE });
-      }
+      const signupLinkRefusal = linkRefusal({ createdAt: null, isRegistered: false }, sanitizedBio);
+      if (signupLinkRefusal) return res.status(400).json({ message: signupLinkRefusal });
 
       // Step 2: Create user with all related data in one optimized flow
       const userCreationStart = Date.now();

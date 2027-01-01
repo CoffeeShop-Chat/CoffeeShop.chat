@@ -280,6 +280,7 @@ export interface IStorage {
   getModerationHistory(userId: string): Promise<ModerationAction[]>;
   hasEverMessaged(senderId: string, receiverId: string): Promise<boolean>;
   chattingSince(a: string, b: string): Promise<Date | null>;
+  hasSentAtLeast(from: string, to: string, count: number): Promise<boolean>;
   recentTextsTo(senderId: string, receiverId: string, since: Date): Promise<string[]>;
   getActiveIpBan(ipHash: string): Promise<IpBan | undefined>;
   createIpBan(ban: { ipHash: string; reason: string; createdBy: string | null; expiresAt: Date }): Promise<IpBan>;
@@ -2003,6 +2004,13 @@ export class DatabaseStorage implements IStorage {
     const [one, other] = await Promise.all([first(a, b), first(b, a)]);
     if (!one || !other) return null;
     return one > other ? one : other;
+  }
+
+  /** Whether `from` has sent `to` at least `count` messages. */
+  async hasSentAtLeast(from: string, to: string, count: number): Promise<boolean> {
+    const rows = await db.select({ id: messages.id }).from(messages)
+      .where(and(eq(messages.senderId, from), eq(messages.receiverId, to))).limit(count);
+    return rows.length >= count;
   }
 
   /** The latest texts (at most 50) `senderId` sent this person since `since`. */

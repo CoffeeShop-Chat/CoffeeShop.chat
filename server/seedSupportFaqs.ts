@@ -55,11 +55,11 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   "How do ranked trivia duels and Beans work?": [
     'Both players must choose ranked in the official mobile app and pass verification throughout the duel. Otherwise the match is casual with no Beans or rating change. Answer on your own without AI, lookups or outside help. Correct answers earn a small speed bonus. You get the full bonus for the first few seconds.',
   ],
-  // until links needed a confirmed email and a five-minute chat (2027-01-01)
+  // until links needed a confirmed email and a real chat (2027-01-01)
   "What limits does a new account have?": [
     "For its first 24 hours an account has a few limits. It can start up to 10 new conversations a day; replies, and chats with friends, do not count. It cannot send or post links. It can publish 3 posts every 15 minutes. After the first day: up to 40 new conversations a day, links are allowed, and 10 posts every 15 minutes. Linking an email does not remove these limits.",
   ],
-  // until links needed a confirmed email and a five-minute chat (2027-01-01)
+  // until links needed a confirmed email and a real chat (2027-01-01)
   "Can I send photos, links or voice messages?": [
     "Chats and posts are text only: there are no photos, files or voice messages. Emoji work. Links: an account cannot send or post links during its first day. After that, links are allowed in chats, posts, comments and your bio, but sending the same message to many people who have not replied is blocked.",
   ],
@@ -298,7 +298,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: "Can I send photos, links or voice messages?",
-    answer: "Chats and posts are text only: there are no photos, files or voice messages. Emoji work. Links: you need a confirmed email, and your account must be more than a day old. Then links are allowed in posts, comments and your bio, and in a chat once you have both been writing for 5 minutes. Sending the same message to many people who have not replied is blocked.",
+    answer: "Chats and posts are text only: there are no photos, files or voice messages. Emoji work. Links: you need a confirmed email, and your account must be more than a day old. Then links are allowed in posts, comments and your bio, and in a chat after 5 minutes and 10 replies from the other person. Links to sites known to be dangerous are always refused. Sending the same message to many people who have not replied is blocked.",
     category: 'features',
     keywords: ["photo", "photos", "picture", "pictures", "image", "images", "pic", "pics", "voice", "voice message", "voice note", "audio", "links", "send a link", "url", "attachment", "file", "files", "gif", "video", "emoji"],
     isActive: true

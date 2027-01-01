@@ -15,6 +15,7 @@ import { resetDb, db } from "../helpers/testDb";
 import { createAuthedUser, cookie, type TestUser } from "../helpers/auth";
 import { storage } from "../../server/storage";
 import { waitForPendingFlags } from "../../server/contentFlagReports";
+import { clearDangerousSites, useDangerousSites } from "../../server/dangerousSites";
 import { initializeSupportbot } from "../../server/initializeSupportbot";
 import { friendships, messages, userReports, users } from "@shared/schema";
 
@@ -220,8 +221,8 @@ describe("links need a confirmed email", () => {
   });
 });
 
-describe("links in a chat need five minutes of chatting", () => {
-  const CHAT_MESSAGE = "You can send links here once you have both been chatting for 5 minutes.";
+describe("links in a chat need five minutes and ten replies", () => {
+  const CHAT_MESSAGE = "You can send links here after 5 minutes of chatting and 10 replies from the other person.";
   const sender = async () => { const a = await registered(); await makeOld(a); return a; };
 
   it("refuses one to someone who has not written back, however long ago the first message was", async () => {
@@ -237,14 +238,26 @@ describe("links in a chat need five minutes of chatting", () => {
     const a = await sender();
     const s = await createAuthedUser();
     await wrote(a, s, 600);
-    await wrote(s, a, 4);
+    for (let i = 0; i < 12; i++) await wrote(s, a, 4);
     expect((await dm(a, s.id, "see example.com")).body.message).toBe(CHAT_MESSAGE);
 
     const t = await createAuthedUser();
     await wrote(a, t, 600);
     await wrote(t, a, 6);
-    await wrote(t, a, 1); // a later message does not start the time again
+    for (let i = 0; i < 9; i++) await wrote(t, a, 1); // later messages do not start the time again
     expect((await dm(a, t.id, "see example.com")).status).toBe(200);
+  });
+
+  it("needs ten messages from the other person, not from the sender", async () => {
+    const a = await sender();
+    const s = await createAuthedUser();
+    for (let i = 0; i < 20; i++) await wrote(a, s, 60);
+    for (let i = 0; i < 9; i++) await wrote(s, a, 60);
+    const ninth = await dm(a, s.id, "see example.com");
+    expect(ninth.status).toBe(400);
+    expect(ninth.body.message).toBe(CHAT_MESSAGE);
+    await wrote(s, a, 1);
+    expect((await dm(a, s.id, "see example.com")).status).toBe(200);
   });
 
   it("holds for friends too, and says nothing about a message without a link", async () => {
@@ -260,6 +273,27 @@ describe("links in a chat need five minutes of chatting", () => {
     const a = await sender();
     for (let i = 0; i < 3; i++) expect((await dm(a, (await createAuthedUser()).id, "see example.com")).status).toBe(400);
     expect((await dm(a, (await createAuthedUser()).id, "hello")).status).toBe(200);
+  });
+});
+
+describe("links to known dangerous sites", () => {
+  const DANGER_MESSAGE = "That link goes to a site reported as dangerous, so it can't be shared here.";
+  const filler = Array.from({ length: 10_000 }, (_, i) => `filler${i}.example.net`);
+  afterEach(() => clearDangerousSites());
+
+  it("are refused everywhere, whoever sends them, even when written so it does not count as a link", async () => {
+    await useDangerousSites([...filler, "evil.com", "scam.today"].join("\n"));
+    const a = await registered();
+    await makeOld(a);
+    const s = await createAuthedUser();
+    for (let i = 0; i < 12; i++) await chatting(a, s, 60);
+    for (const text of ["look https://login.evil.com/x", "look scam.today"]) {
+      for (const res of [await dm(a, s.id, text), await post(a, text)]) {
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe(DANGER_MESSAGE);
+      }
+    }
+    expect((await dm(a, s.id, "look https://example.com")).status).toBe(200);
   });
 });
 
