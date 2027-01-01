@@ -81,3 +81,7 @@ coffeeshop.chat {
 	# proxy's log on 2026-12-31). The filter in the global options above blanks the
 	# token in every line; keep it.
 }
+
+www.coffeeshop.chat {
+	redir https://coffeeshop.chat{uri} permanent
+}
