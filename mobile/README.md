@@ -507,6 +507,12 @@ per host name and ignore the port: `10.0.2.2:5001` (the dev default) and
 9. On the second server, start sign-up, stop that server before the Terms step, continue: the
    Terms step shows an error and "Try again" with Accept disabled; start the server, Try again.
 
+One step uses the real address, in a release build, and changes nothing there. On
+`coffeeshop.chat`, type `www.coffeeshop.chat` and press Check server. Expected: "You are already on
+this server." If the confirmation screen opens with the `www` address, the final address after a
+redirect is not reaching the app (on Android: `ServerInfoAddressInterceptor.kt`). Do not press its
+button. Repeat after every React Native upgrade.
+
 Last run: 2026-12-09, Android emulator, debug build 1.5 — every step above passed.
 
 Tips learned on that run: type addresses slowly (`adb shell input text` drops characters in this

@@ -338,6 +338,15 @@ and is the only module that does; everything else asks `getActiveServer()`.
   `joinRuleSummary` in `utils/joinPolicy.ts`), pinned by their tests. Kept apart from the canvas
   on purpose: Settings uses the existing option rows; the "On this server" lines follow what the
   server reports, so push and Beans read "Works:" on a server that supports them.
+- **An address that redirects** (`www.coffeeshop.chat` → `coffeeshop.chat`). The app goes on with
+  the address that answered, so that is what the confirmation screen shows and what is saved. The
+  typed one would pass the check, which is a GET, and then fail at sign-up, because a 301 turns a
+  POST into a GET. If it leads back to the server in use, the screen says "You are already on this
+  server." iOS reports the final address in `response.url`. React Native on Android reports the
+  one that was asked for, so `ServerInfoAddressInterceptor.kt` (registered in `MainApplication`,
+  acts on `/api/server-info` only) passes it on in the header `X-App-Final-Url`. Jest cannot notice
+  a broken interceptor: the app would only show the typed address again. Look at it on a phone after
+  a React Native upgrade.
 - **What differs on a server that is not the default.** Push: the device token is registered only
   when the server's `features.pushProjectId` is the Firebase project the app was built with
   (`services/pushRegistration.ts`); otherwise nothing is registered and Settings says so. Bean
