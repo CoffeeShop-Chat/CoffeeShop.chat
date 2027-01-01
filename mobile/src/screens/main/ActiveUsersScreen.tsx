@@ -15,6 +15,7 @@ import {
   Appbar,
 } from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useRetryAfterOffline} from '@/hooks/useRetryAfterOffline';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import type {UserWithInterests} from '@shared/schema';
@@ -69,6 +70,7 @@ export function ActiveUsersScreen() {
     data: activeUsersData,
     isLoading,
     isError,
+    isFetching,
     error,
     refetch,
     hasNextPage,
@@ -99,6 +101,11 @@ export function ActiveUsersScreen() {
     initialPageParam: 1,
     getNextPageParam: nextPage,
     staleTime: 30000, // 30 seconds
+  });
+  useRetryAfterOffline({
+    failed: isError && !isFetchNextPageError,
+    loading: isFetching && !isFetchingNextPage,
+    refetch,
   });
 
   // Mutations for user actions
@@ -296,8 +303,8 @@ export function ActiveUsersScreen() {
       </View>
     ) : null;
 
-  // Render error state
-  if (isError && !isFetchNextPageError) {
+  // Error state. A refresh or "Load more" that fails keeps the people already on screen.
+  if (isError && !activeUsersData) {
     return (
       <View
         style={[styles.centerContainer, {backgroundColor: theme.colors.background}]}>
