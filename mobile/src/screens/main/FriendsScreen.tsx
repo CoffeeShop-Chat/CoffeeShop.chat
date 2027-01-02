@@ -154,6 +154,8 @@ function FriendMenu({user, onRemove}: {user: FriendUser; onRemove: () => void}) 
       <Menu.Item
         leadingIcon="account-minus-outline"
         title="Remove friend"
+        // Without it a screen reader starts with the icon's character.
+        accessibilityLabel="Remove friend"
         titleStyle={{color: theme.colors.onSurface}}
         onPress={() => {
           setOpen(false);
