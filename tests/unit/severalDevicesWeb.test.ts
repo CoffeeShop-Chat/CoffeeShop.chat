@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-const { invalidateQueries, sound, notify } = vi.hoisted(() => ({ invalidateQueries: vi.fn(), sound: vi.fn(), notify: vi.fn() }));
+const { invalidateQueries, unread, sound, notify } = vi.hoisted(() => ({
+  invalidateQueries: vi.fn(), unread: { count: 0 }, sound: vi.fn(), notify: vi.fn(),
+}));
 vi.mock("@/contexts/UserContext", () => {
   const value = { user: { id: "me", username: "tester" } };
   return { useUser: () => value };
@@ -16,9 +18,10 @@ vi.mock("@/contexts/UserContext", () => {
 vi.mock("@/lib/notificationSound", () => ({
   getNotificationSettings: () => ({ soundEnabled: true, pushEnabled: true }), playNotificationSound: sound, showBrowserNotification: notify,
 }));
-vi.mock("@/lib/queryClient", () => ({ queryClient: { invalidateQueries } }));
+vi.mock("@/lib/queryClient", () => ({ queryClient: { invalidateQueries, getQueryState: () => ({ data: unread }) } }));
 
 import { useWebSocket, WebSocketProvider } from "@/contexts/WebSocketContext";
+import { setOpenChat } from "@/lib/chatLists";
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -95,9 +98,20 @@ it("shows a message of one's own from another device without announcing it", asy
   expect(notify).toHaveBeenCalledTimes(1);
 });
 
-it("loads the chat list and the unread count again when a chat was read elsewhere", async () => {
+it("loads the chat list again when a chat was read elsewhere, and the unread count if the dot is on", async () => {
   await admit();
   invalidateQueries.mockClear();
+  unread.count = 0;
+  await receive({ type: "conversationRead", userId: "ben" });
+  await pass(1000);
+  expect(invalidateQueries.mock.calls.map(([f]) => f.queryKey)).toEqual([["/api/conversations"]]);
+  invalidateQueries.mockClear();
+  unread.count = 2;
+  setOpenChat("ben"); // in front of the person here: this page marks it read itself
+  await receive({ type: "conversationRead", userId: "ben" });
+  await pass(1000);
+  expect(invalidateQueries).not.toHaveBeenCalled();
+  setOpenChat(null);
   await receive({ type: "conversationRead", userId: "ben" });
   await pass(1000);
   expect(invalidateQueries.mock.calls.map(([f]) => f.queryKey)).toEqual([["/api/conversations"], ["/api/messages/unread/count"]]);
@@ -145,6 +159,35 @@ it("with too many tabs open, waits until this one is looked at instead of pushin
   expect(all()).toHaveLength(1);
   await show(true);
   expect(all()).toHaveLength(2);
+
+  // Two windows side by side: this one stays visible, and is clicked.
+  await admit();
+  await ended(4001, "Too many connections");
+  await pass(60_000);
+  expect(all()).toHaveLength(2);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(all()).toHaveLength(3);
+});
+
+describe("when its sign-in has ended elsewhere (a password reset, for example)", () => {
+  it("does not knock for ever, and asks once, which shows the sign-in page", async () => {
+    await admit();
+    invalidateQueries.mockClear();
+    await ended(1008, "Session ended");
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await pass(10 * 60_000);
+    expect(all()).toHaveLength(1);
+    expect(invalidateQueries.mock.calls.map(([f]) => f.queryKey)).toEqual([["/api/messages/unread/count"]]);
+  });
+
+  it("asks nothing when this page is signing out itself", async () => {
+    await admit();
+    invalidateQueries.mockClear();
+    await ended(1008, "Session ended");
+    await act(async () => root.render(null));
+    await pass(10_000);
+    expect(invalidateQueries).not.toHaveBeenCalled();
+  });
 });
 
 it("loads missed messages in a hidden tab only when it is looked at: loading a chat marks it read", async () => {

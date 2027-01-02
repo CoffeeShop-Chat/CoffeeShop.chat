@@ -8,7 +8,7 @@ import {
 } from '@/lib/notificationSound';
 import { queryClient } from '@/lib/queryClient';
 import { reconnectDelayMs } from '@/lib/reconnectBackoff';
-import { refreshChatLists } from '@/lib/chatLists';
+import { isInFront, refreshAfterRead } from '@/lib/chatLists';
 
 // This page among the person's devices and tabs: when it connects again, the
 // server drops its earlier connection and no other (server/liveConnections.ts).
@@ -98,6 +98,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     let reportScreen = () => {};
     // Given up until somebody looks at this tab again.
     let parked = false;
+    let endedTimer: ReturnType<typeof setTimeout> | undefined;
     // The connection was lost for a while. Loading a chat marks it read, so a
     // hidden tab waits until somebody looks.
     let missed = false;
@@ -251,8 +252,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
               readHandlersRef.current.forEach(handler => handler(data.readerId));
             }
           } else if (data.type === 'conversationRead') {
-            // Read on another device of this person: the unread dot can go.
-            refreshChatLists(queryClient);
+            // Read on another device of this person: the unread dot can go. A
+            // chat in front of them here is marked read by this page.
+            if (!isInFront(data.userId)) refreshAfterRead(queryClient);
           } else if (data.type === 'friendsChanged') {
             // A request came, was accepted or was withdrawn: read it again.
             void queryClient.invalidateQueries({ queryKey: ['friend-status', data.userId] });
@@ -306,6 +308,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           setConnectionStatus('failed');
           return;
         }
+        // No new connection will be let in. Any request now answers 401, and
+        // that signs this page out; not at once, because it may be signing out.
+        if (event.code === 1008 && event.reason === "Session ended") {
+          setConnectionStatus('disconnected');
+          endedTimer = setTimeout(() => {
+            void queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+          }, 2000);
+          return;
+        }
         // Connecting again at once would push out the next tab, and so on.
         if (event.code === CLOSE_TOO_MANY) {
           setConnectionStatus('disconnected');
@@ -352,6 +363,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       reportScreen();
     };
     window.addEventListener('online', retryNow);
+    window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
 
     connect();
@@ -359,8 +371,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     return () => {
       isCleaningUp = true;
       stopTimers();
+      clearTimeout(endedTimer);
       setIsConnected(false);
       window.removeEventListener('online', retryNow);
+      window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
       cleanup();
       if (wsRef.current) {

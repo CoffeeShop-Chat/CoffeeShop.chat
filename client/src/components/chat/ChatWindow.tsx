@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
-import { refreshChatLists } from '@/lib/chatLists';
+import { refreshAfterRead, refreshChatLists, setOpenChat } from '@/lib/chatLists';
 import { coalesce } from '@/lib/coalesce';
 import { ignoredNotice, refreshAfterIgnore } from '@/lib/ignoredPeople';
 import { withoutArrived } from '@/lib/stillSending';
@@ -222,9 +222,12 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
   // Mark this person's messages as read: one request for a burst of them (the
   // server marks the whole chat), then the list and the tab's dot follow.
+  const unreadSince = useRef<number>();
   const readMarker = useMemo(() => coalesce(() => {
+    const arrivedAt = unreadSince.current;
+    unreadSince.current = undefined;
     apiRequest('POST', `/api/messages/${userId}/read`, undefined)
-      .then(() => refreshChatLists(queryClient))
+      .then(() => refreshAfterRead(queryClient, arrivedAt))
       .catch(error => console.error('Failed to mark messages as read:', error));
   }, MARK_READ_DELAY_MS), [userId, queryClient]);
   const readMarkerRef = useRef(readMarker);
@@ -233,6 +236,11 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     // Leaving within that moment must not lose it.
     return () => readMarker.flush();
   }, [readMarker]);
+
+  useEffect(() => {
+    setOpenChat(userId);
+    return () => setOpenChat(null);
+  }, [userId]);
 
   // What arrives in a hidden tab has not been seen: it stays unread, here and on
   // the phone, until somebody looks at this tab.
@@ -292,6 +300,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
         if (newMessage.senderId === currentUserId) {
           // They can write to me: an earlier "Unable to send…" may be out of date.
           setNotice('');
+          unreadSince.current ??= Date.now();
           if (document.hidden) unseenRef.current = true;
           else readMarkerRef.current.schedule();
           setTimeout(askMayRate, 0);
@@ -326,7 +335,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
       
       // Refresh the chat list so a brand-new (sent-only) conversation appears immediately,
       // without waiting for the recipient to reply or the 60s fallback refetch.
-      refreshChatLists(queryClient);
+      refreshChatLists(queryClient, { count: false });
 
       askMayRate();
     });
