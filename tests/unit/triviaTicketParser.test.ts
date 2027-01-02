@@ -55,7 +55,8 @@ it("keeps a question available after help and stats, and closes it on answer or 
   const me = (content: string) => ({ senderId: "player", content });
   const thread = [bot(SAMPLE), me("help"), bot("Commands"), me("stats"), bot("Score")];
   expect(activeTriviaIndex(thread, "bot")).toBe(0);
-  for (const answer of ["4", "Apple", "skip", "stop"]) {
+  expect(activeTriviaIndex([...thread, me("play science"), bot("Already playing")], "bot")).toBe(0);
+  for (const answer of ["4", "Apple", "skip", "stop", "restart"]) {
     expect(activeTriviaIndex([...thread, me(answer)], "bot")).toBe(-1);
   }
   expect(activeTriviaIndex([...thread, me("skip"), bot(SAMPLE)], "bot")).toBe(6);

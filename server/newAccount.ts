@@ -9,12 +9,20 @@
  *  - no links in posts, comments, the bio, or a first message to a stranger;
  *  - a lower post cap (NEW_ACCOUNT_POSTS_PER_15_MIN).
  *
- * Registered (email-linked) accounts are NOT exempt: linking an email is free
- * too, so it says nothing about intent. The window is short enough that real
+ * Two link rules hold for every account, whatever its age (founder, 2027-01-01):
+ * only an account with a confirmed email may share links, and in a chat only
+ * once LINK_CHAT_MINUTES have passed since both people had written and the other
+ * person has sent LINK_CHAT_REPLIES messages. Links to known dangerous sites
+ * are refused from everyone (server/dangerousSites.ts).
+ *
+ * Registered (email-linked) accounts are NOT exempt from the first-day rules:
+ * linking an email is free too, so it says nothing about intent. The window is short enough that real
  * people barely notice it.
  *
- * Pure functions only; the routes in server/routes.ts apply them.
+ * Pure functions (but for that list); the routes in server/routes.ts apply them.
  */
+
+import { hasDangerousLink } from "./dangerousSites";
 
 const DEFAULT_NEW_ACCOUNT_HOURS = 24;
 const DEFAULT_MAX_NEW_CONTACTS = 10;
@@ -30,6 +38,15 @@ export const LOCATION_CHANGES_PER_HOUR = 10;
 const LOCATION_CHANGE_MIN_KM = 1;
 
 export const LINKS_NOT_YET_MESSAGE = "Links are available after your first day.";
+export const LINKS_NEED_EMAIL_MESSAGE = "Only accounts with a confirmed email can share links. Add yours in your profile.";
+
+/** How long two people must have been chatting before either can send a link. */
+export const LINK_CHAT_MINUTES = 5;
+/** ...and how many messages the other person must have sent: one reply is not a chat. */
+export const LINK_CHAT_REPLIES = 10;
+export const LINKS_CHAT_TOO_NEW_MESSAGE =
+  `You can send links here after ${LINK_CHAT_MINUTES} minutes of chatting and ${LINK_CHAT_REPLIES} replies from the other person.`;
+export const DANGEROUS_LINK_MESSAGE = "That link goes to a site reported as dangerous, so it can't be shared here.";
 
 function positiveWholeNumber(raw: string | undefined): number | null {
   const value = (raw ?? "").trim();
@@ -88,10 +105,34 @@ export function findLinks(text: string): string[] {
   return text.match(new RegExp(LINK_RE.source, "gi")) ?? [];
 }
 
+// Web endings that are also common words: "see you.in an hour" is a missing
+// space. A plain "word.in" is taken for that; with a scheme, www., a path, a
+// digit or hyphen in the name, or a further dot it is still a link.
+const MISSING_SPACE = /^[a-z]+\.(?:in|me|to|us|de|today|life|live|world|fun)$/i;
+
 /** Whether the text holds something a person could follow as a link. */
 export function containsLink(text: string | null | undefined): boolean {
   if (!text) return false;
-  return LINK_RE.test(text);
+  return findLinks(text).some((link) => !MISSING_SPACE.test(link));
+}
+
+/**
+ * Why this account may not share the link in this text, or null when it may
+ * (or there is none). `isRegistered` is set only when an email is confirmed.
+ */
+export function linkRefusal(
+  user: { createdAt: Date | string | null | undefined; isRegistered?: boolean | null },
+  text: string | null | undefined,
+): string | null {
+  if (hasDangerousLink(text)) return DANGEROUS_LINK_MESSAGE;
+  if (!containsLink(text)) return null;
+  if (!user.isRegistered) return LINKS_NEED_EMAIL_MESSAGE;
+  return isNewAccount(user) ? LINKS_NOT_YET_MESSAGE : null;
+}
+
+/** Whether two people have been chatting long enough for a link. `since`: when the second of them first wrote. */
+export function chatOldEnoughForLinks(since: Date | null, now: Date = new Date()): boolean {
+  return !!since && now.getTime() - since.getTime() >= LINK_CHAT_MINUTES * 60_000;
 }
 
 type Coords = { latitude: number | null | undefined; longitude: number | null | undefined };

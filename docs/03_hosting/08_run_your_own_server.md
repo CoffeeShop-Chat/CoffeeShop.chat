@@ -40,7 +40,9 @@ In `.env.production`, these are the settings that matter on a server of your own
 | `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | optional: a Cloudflare Turnstile widget for your own host name, to keep automated sign-ups out. Set both or neither, and name Cloudflare in your privacy policy |
 
 In `deploy/Caddyfile`, replace the site address with your host name and the `email` in the global
-block with your own (it receives certificate notices).
+block with your own (it receives certificate notices). The last block redirects
+`www.coffeeshop.chat` to the main address: put your own `www` name and address in it, or delete
+it if you have no `www` DNS record. Left as it is, Caddy keeps asking for a certificate it cannot get.
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
@@ -94,6 +96,8 @@ Both apply at once; nothing needs a restart.
 The three documents in `client/public/` — `TOS.md`, `PRIVACY.md`, `CHILD-SAFETY.md` — are
 **CoffeeShop.chat's**. They name its operator, its jurisdiction and its promises. Replace all
 three with your own before you let anyone in, then rebuild (`up -d --build`).
+
+Someone who opens one of these files in a browser is sent to the page that draws it (`/terms`, `/privacy`, `/child-safety`); the apps and the website fetch the file itself.
 
 The app shows your `TOS.md` at sign-up and will not let anyone create an account on your server
 if it cannot load that file.

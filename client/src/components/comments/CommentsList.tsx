@@ -7,9 +7,13 @@ interface CommentsListProps {
   currentUser: User;
   deleteCommentMutation: UseMutationResult<any, Error, string, unknown>;
   onUserClick: (userId: string, username: string) => void;
+  /** Nothing to show yet: the replies are on their way. */
+  loading?: boolean;
+  /** Set when they could not be loaded. */
+  onRetry?: () => void;
 }
 
-export function CommentsList({ comments, currentUser, deleteCommentMutation, onUserClick }: CommentsListProps) {
+export function CommentsList({ comments, currentUser, deleteCommentMutation, onUserClick, loading, onRetry }: CommentsListProps) {
   const formatTimeAgo = (date: Date) => {
     const now = new Date();
     const diffInSeconds = Math.floor((now.getTime() - new Date(date).getTime()) / 1000);
@@ -21,11 +25,17 @@ export function CommentsList({ comments, currentUser, deleteCommentMutation, onU
   };
 
   if (comments.length === 0) {
-    return (
-      <div className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground px-1 py-2">
-        No replies yet.
-      </div>
-    );
+    const line = 'font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground px-1 py-2';
+    if (loading) return <div role="status" className={line}>Loading replies…</div>;
+    if (onRetry) {
+      return (
+        <div role="alert" className="flex items-center gap-2 px-1 py-2 text-sm text-destructive">
+          Couldn’t load the replies.
+          <button type="button" onClick={onRetry} className="text-primary underline">Try again</button>
+        </div>
+      );
+    }
+    return <div className={line}>No replies yet.</div>;
   }
 
   return (

@@ -23,6 +23,8 @@ import { apiRequest } from '@/lib/queryClient';
 import { useUser } from '@/contexts/UserContext';
 import { isBot } from '@/lib/botUtils';
 import { botAvatar } from '@/lib/avatar';
+import { ignoredNotice, refreshAfterIgnore } from '@/lib/ignoredPeople';
+import { useToast } from '@/hooks/use-toast';
 import { ChatWindow } from './ChatWindow';
 import type { Conversation } from '@shared/schema';
 
@@ -136,6 +138,7 @@ export function ChatTab() {
   const [activeFilter, setActiveFilter] = useState<'all' | 'unread' | 'bots' | 'favorites'>('all');
   const { user, authReady } = useUser();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   // Check for selected user from other tabs
   useEffect(() => {
@@ -156,7 +159,11 @@ export function ChatTab() {
       return response.json() as Promise<Conversation[]>;
     },
     enabled: authReady && !!user,
-    refetchInterval: 90000, // Fallback only, every 90 s: MainApp invalidates this on every WebSocket message
+    refetchInterval: 90000, // Fallback only, every 90 s: MainApp refreshes this on WebSocket messages
+    // An open chat covers the list: it catches up when the chat is closed,
+    // instead of reloading behind it with every message.
+    subscribed: !selectedConversation,
+    gcTime: Infinity,
   });
 
   const formatTimeAgo = (date: Date) => {
@@ -201,10 +208,13 @@ export function ChatTab() {
   const handleIgnoreUser = async (userId: string) => {
     try {
       await apiRequest('POST', `/api/users/ignore`, { userId });
-      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      refreshAfterIgnore(queryClient);
       setShowIgnoreAlert(null);
+      const name = conversations.find(c => c.otherUser.id === userId)?.otherUser.username ?? 'This person';
+      toast({ title: 'User ignored', description: ignoredNotice(name) });
     } catch (error) {
       console.error('Failed to ignore user:', error);
+      toast({ title: 'Error', description: 'Failed to ignore user. Please try again.', variant: 'destructive' });
     }
   };
 

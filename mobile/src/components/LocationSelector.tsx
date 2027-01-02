@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   accordionTitle: {
-    fontFamily: 'BricolageGrotesque_600SemiBold',
+    fontFamily: 'BricolageGrotesque-SemiBold',
   },
   cityItem: {
     paddingLeft: 32,

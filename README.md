@@ -8,7 +8,7 @@ The codebase is called **GeoWhisper** internally — you will see that name in p
 database names and paths.
 
 The reference instance runs at [coffeeshop.chat](https://coffeeshop.chat) (a public beta,
-open since 1 January 2027). It is run as a **non-commercial project**: nothing is sold, and no
+open since 7 January 2027). It is run as a **non-commercial project**: nothing is sold, and no
 revenue is taken from it.
 
 ## What's in the repository

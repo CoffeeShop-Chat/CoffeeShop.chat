@@ -115,12 +115,42 @@ describe('ChooseServerScreen — the address', () => {
 
 describe('ChooseServerScreen — Check server', () => {
   it('a good server: goes to the confirmation screen with its address and info, without switching', async () => {
-    mockFetchServerInfo.mockResolvedValue({outcome: 'ok', info});
+    mockFetchServerInfo.mockResolvedValue({outcome: 'ok', url: 'https://chat.example.org', info});
     const tree = await mount();
     await type(tree, ' Chat.Example.org/ ');
     await press(tree, 'button-check-server');
     expect(mockFetchServerInfo).toHaveBeenCalledWith('https://chat.example.org');
     expect(mockNavigation.navigate).toHaveBeenCalledWith('ConfirmServer', {url: 'https://chat.example.org', info});
+    expect(mockSwitchServer).not.toHaveBeenCalled();
+  });
+
+  it('an address that redirects: the confirmation screen gets the one that answered', async () => {
+    mockActive = 'https://chat.example.org';
+    mockFetchServerInfo.mockResolvedValue({outcome: 'ok', url: 'https://coffeeshop.chat', info});
+    const tree = await mount();
+    await type(tree, 'www.coffeeshop.chat');
+    await press(tree, 'button-check-server');
+    expect(mockFetchServerInfo).toHaveBeenCalledWith('https://www.coffeeshop.chat');
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('ConfirmServer', {url: 'https://coffeeshop.chat', info});
+  });
+
+  it('a share link to an address that redirects takes the same path and never switches by itself', async () => {
+    mockActive = 'https://chat.example.org';
+    mockParams = {address: 'www.coffeeshop.chat'};
+    mockFetchServerInfo.mockResolvedValue({outcome: 'ok', url: 'https://coffeeshop.chat', info});
+    const tree = await mount();
+    await press(tree, 'button-check-server');
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('ConfirmServer', {url: 'https://coffeeshop.chat', info});
+    expect(mockSwitchServer).not.toHaveBeenCalled();
+  });
+
+  it('an address that leads back to the server you are on: says so and goes nowhere', async () => {
+    mockFetchServerInfo.mockResolvedValue({outcome: 'ok', url: 'https://coffeeshop.chat', info});
+    const tree = await mount();
+    await type(tree, 'www.coffeeshop.chat');
+    await press(tree, 'button-check-server');
+    expect(text(tree)).toContain('You are already on this server.');
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
     expect(mockSwitchServer).not.toHaveBeenCalled();
   });
 

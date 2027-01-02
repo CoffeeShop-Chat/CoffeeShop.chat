@@ -44,7 +44,7 @@ export function activeTriviaIndex(messages: readonly { senderId: string; content
     const { senderId, content } = messages[i];
     if (senderId === botId) {
       if (parseTriviaQuestion(content)) return i;
-    } else if (!/^(?:help|\?|score|stats|interests|set .+)$/i.test(content.trim())) {
+    } else if (!/^(?:help|\?|score|stats|interests|set .+|start|yes|play(?: .+)?)$/i.test(content.trim())) {
       return -1;
     }
   }

@@ -10,7 +10,7 @@ import { visibleLastActive } from "./lastActive";
 import { bandDistance, distanceBand } from "./locationPrivacy";
 import { contactPaused, getSessionAccess, hasSafetyHold, heldResponse, checkBeforePublish } from "./safetyReview";
 import { assessAge, requiresHold } from "./ageAssessment";
-import { normalizeForScan } from "./contentFlagger";
+import { normalizeForScan, type FlagCategory } from "./contentFlagger";
 import type { FlaggedKind } from "./contentFlagReports";
 import { dmRefusal, getDmPrivacy, setDmPrivacy, recipientMessages, dismissPrompt } from "./chatSafety";
 import { resolveReplyTarget, withReplyPreviews } from "./messageReplies";
@@ -32,6 +32,7 @@ import { eq, sql } from "drizzle-orm";
 import { userCredentials, users, ruleUsesCode } from "@shared/schema";
 import { hashWebSocketIp, hashIpAddress as hashIpShared } from "./ipPseudonymization";
 import { TriviaGameEngine } from "./triviaGameEngine";
+import { midGameCommand, parseSupportCommand } from './botCommands';
 import { isLateAnswerToExpiredRound, expiredRoundReply } from "./triviaBotSession";
 import { setAppActive, wantsPush } from "./pushPresence";
 import { runtimeOrigins } from "./app";
@@ -63,11 +64,14 @@ import {
   isLocationChange,
   maxNewContactsPerDay,
   newAccountMaxNewContactsPerDay,
-  LINKS_NOT_YET_MESSAGE,
+  LINK_CHAT_REPLIES,
+  LINKS_CHAT_TOO_NEW_MESSAGE,
+  chatOldEnoughForLinks,
+  linkRefusal,
   NEW_ACCOUNT_POSTS_PER_15_MIN,
   LOCATION_CHANGES_PER_HOUR,
 } from "./newAccount";
-import { messageFingerprints, repeatMessageMaxPeople } from "./repeatMessages";
+import { messageFingerprints, repeatMessageMaxPeople, shortTextFingerprint } from "./repeatMessages";
 import {
   apiLimiter,
   signupStatusLimiter,
@@ -115,7 +119,10 @@ import { randomBytes } from "crypto";
 import { registerDuelRoutes } from "./duelRoutes";
 import { registerBadgeRoutes } from "./badgeRoutes";
 import { registerWellKnownRoutes } from "./wellKnown";
-import { registerServerInfoRoutes } from "./serverInfo";
+import { getServerIdentity, registerServerInfoRoutes } from "./serverInfo";
+import { countSupportQuestion } from "./supportCounts";
+import { wantsBengali } from "./supportSearch";
+import { outwaitTheProxy } from "./httpTimeouts";
 import { getBadgesForUsers, NO_BADGES } from "./badges";
 import { expireStaleDuels } from "./duelEngine";
 import { handleDuelWsMessage } from "./duelWebSocket";
@@ -210,43 +217,67 @@ const OUTREACH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Limits on writing to people who have not written back:
- *  - no links in any message during an account's first day;
+ *  - no links from an account without a confirmed email or in its first day,
+ *    nor in a chat before LINK_CHAT_MINUTES and LINK_CHAT_REPLIES replies, nor
+ *    ever to a known dangerous site;
  *  - the same text, link, number or handle to at most REPEAT_MESSAGE_MAX_PEOPLE
- *    of them a day (server/repeatMessages.ts), and moderators get a flag;
+ *    of them a day (server/repeatMessages.ts), and moderators get a flag. A
+ *    short text without any of these is delivered, and only flagged;
  *  - at most NEW_ACCOUNT_MAX_NEW_CONTACTS_PER_DAY (first day) or
  *    MAX_NEW_CONTACTS_PER_DAY (later) new conversations a day.
  * Accepted friends and anyone who ever wrote to the sender are exempt from the
- * last two. The counts live in `rate_limits`, not in the messages themselves:
+ * last two, but not from the link rules. The counts live in `rate_limits`, not in the messages themselves:
  * a sender can delete a conversation, which used to hand back the allowance.
- * Returns the refusal, or null to go ahead. Callers run it last, after the bot
- * branch, because it uses up the allowance.
+ * Returns the refusal, or the categories to flag the message with once it is
+ * saved. Callers run it last, after the bot branch, because it uses up the
+ * allowance.
  */
 async function checkOutreach(
   sender: User,
   receiverId: string,
   content: string | null | undefined,
-): Promise<{ status: number; message: string } | null> {
+): Promise<{ refusal?: { status: number; message: string }; categories?: FlagCategory[] }> {
+  const refuse = (status: number, message: string) => ({ refusal: { status, message } });
   const isNew = isNewAccount(sender);
-  // No links in ANY message during the first day (founder decision
-  // 2026-12-22): checking only the first message to a stranger let a new
-  // account say "hi" and then send an off-platform link.
-  if (isNew && containsLink(content)) {
-    return { status: 400, message: LINKS_NOT_YET_MESSAGE };
+  // In ANY message, not only the first to a stranger: that let an account say
+  // "hi" and then send an off-platform link (founder decisions 2026-12-22 and
+  // 2027-01-01).
+  const noLink = linkRefusal(sender, content);
+  if (noLink) return refuse(400, noLink);
+  if (containsLink(content) && !(
+    chatOldEnoughForLinks(await storage.chattingSince(sender.id, receiverId))
+    && await storage.hasSentAtLeast(receiverId, sender.id, LINK_CHAT_REPLIES)
+  )) {
+    return refuse(400, LINKS_CHAT_TOO_NEW_MESSAGE);
   }
-  if (await storage.hasEverMessaged(receiverId, sender.id)) return null;
-  if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return null;
+  if (await storage.hasEverMessaged(receiverId, sender.id)) return {};
+  if ((await storage.getFriendshipBetween(sender.id, receiverId))?.status === "accepted") return {};
 
   if (content && await isRepeatedToMany(sender.id, receiverId, content)) {
-    return { status: 429, message: REPEATED_MESSAGE };
+    return refuse(429, REPEATED_MESSAGE);
   }
 
-  if (await storage.hasEverMessaged(sender.id, receiverId)) return null;
-  const max = isNew ? newAccountMaxNewContactsPerDay() : maxNewContactsPerDay();
-  if (await storage.checkRateLimit(`newcontact:${sender.id}`, max, OUTREACH_WINDOW_MS)) return null;
-  return {
-    status: 429,
-    message: `${isNew ? "New accounts" : "You"} can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`,
-  };
+  if (!await storage.hasEverMessaged(sender.id, receiverId)) {
+    const max = isNew ? newAccountMaxNewContactsPerDay() : maxNewContactsPerDay();
+    if (!await storage.checkRateLimit(`newcontact:${sender.id}`, max, OUTREACH_WINDOW_MS)) {
+      return refuse(429, `${isNew ? "New accounts" : "You"} can start up to ${max} new conversations a day. You can still reply to anyone who writes to you.`);
+    }
+  }
+  if (content && await isShortRepeat(sender.id, receiverId, content)) return { categories: ["repeated_message"] };
+  return {};
+}
+
+/** One `repeated_message` flag a day per sender, whichever rule finds it. */
+const mayFlagRepeat = (senderId: string) => storage.checkRateLimit(`repeatflag:${senderId}`, 1, OUTREACH_WINDOW_MS);
+
+/** Counts a short text; true once it has gone to too many people and is to be flagged. */
+async function isShortRepeat(senderId: string, receiverId: string, content: string): Promise<boolean> {
+  const print = shortTextFingerprint(content);
+  if (!print) return false;
+  const sent = await storage.recentTextsTo(senderId, receiverId, new Date(Date.now() - OUTREACH_WINDOW_MS));
+  if (sent.some((text) => shortTextFingerprint(text) === print)) return false;
+  return !await storage.checkRateLimit(`repeat:${senderId}:${print}`, repeatMessageMaxPeople(), OUTREACH_WINDOW_MS)
+    && await mayFlagRepeat(senderId);
 }
 
 /** Counts this text for the sender; true when it has already gone to too many people. */
@@ -265,7 +296,7 @@ async function isRepeatedToMany(senderId: string, receiverId: string, content: s
     repeated = true;
   }
   // One flag a day per sender: the refused text itself was never saved.
-  if (repeated && await storage.checkRateLimit(`repeatflag:${senderId}`, 1, OUTREACH_WINDOW_MS)) {
+  if (repeated && await mayFlagRepeat(senderId)) {
     queueContentFlag({ userId: senderId, kind: "text", itemId: randomUUID(), text: sanitizeText(content, 5000), categories: ["repeated_message"] });
   }
   return repeated;
@@ -474,6 +505,9 @@ async function hashIpAddress(ipAddress: string): Promise<string> {
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
+  // Keep idle connections longer than the proxy in front reuses them for, or a
+  // request it sends on one the app has just closed is lost (a 502 on a POST).
+  outwaitTheProxy(httpServer);
   
   const admission = new Admission(admissionLimit(), wsConnections);
   // Automatic pauses close signups through the same gate as the limit, so the
@@ -921,9 +955,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           // Last check before saving: it uses up the sender's daily allowance.
-          const outreachRefusal = await checkOutreach(user, receiverId, isAudioMessage ? null : content);
-          if (outreachRefusal) {
-            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: outreachRefusal.message }));
+          const outreach = await checkOutreach(user, receiverId, isAudioMessage ? null : content);
+          if (outreach.refusal) {
+            ws.send(JSON.stringify({ type: 'error', receiverId, clientId, message: outreach.refusal.message }));
             return;
           }
 
@@ -954,7 +988,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const newMessage = await storage.createMessage(messageData);
           const [quotedMessage] = await withReplyPreviews([newMessage]);
           if (!isAudioMessage) {
-            queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
+            queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined, categories: outreach.categories });
           }
 
           // Send to receiver if online
@@ -1008,13 +1042,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Helper function to send bot messages
-  async function sendBotMessage(ws: WebSocket, userId: string, botUser: User, content: string) {
+  // `ws` may be missing or closed: the app sends messages over HTTP, also while
+  // its live connection is down. The reply is saved either way and shows when
+  // the chat is loaded again.
+  async function sendBotMessage(ws: WebSocket | undefined, userId: string, botUser: User, content: string) {
     const message = await storage.createMessage({
       senderId: botUser.id,
       receiverId: userId,
       content
     });
 
+    if (ws?.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
       type: 'newMessage',
       message: {
@@ -1025,7 +1063,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   // Handle TriviaBot messages
-  async function handleTriviaBotMessage(userId: string, userMessage: string, ws: WebSocket, authenticatedUser: User) {
+  async function handleTriviaBotMessage(userId: string, userMessage: string, ws: WebSocket | undefined, authenticatedUser: User) {
     const triviaBot = await storage.getBotUser('triviabot');
     if (!triviaBot) {
       console.error('TriviaBot not found');
@@ -1295,6 +1333,42 @@ Moving to ${newDifficulty} difficulty.`);
       return;
     }
 
+    // Commands typed while a question is open. They come before the answer
+    // below, which used to mark "restart" and "play science" as wrong answers.
+    // A game without an open question (loading the first one failed) starts
+    // again on either.
+    const openQuestion = !!session?.currentQuestionId;
+    const midGame = session
+      ? midGameCommand(userMessage, openQuestion ? session.currentAnswerOrder ?? [] : [])
+      : null;
+    if (midGame === 'play' && openQuestion) {
+      await sendBotMessage(ws, userId, triviaBot, 'You are already in a game. Answer the question above, or type "restart" for a new game or "set <interest>" to change the topic.');
+      return;
+    }
+    if (midGame && session) {
+      const oldScore = session.score || 0;
+      await storage.endGameSession(session.id);
+      await sendBotMessage(ws, userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);
+
+      // Start new game immediately
+      try {
+        const newSession = await storage.createGameSession(userId);
+        const question = await TriviaGameEngine.getNextQuestion(userId, newSession);
+        const formatted = TriviaGameEngine.formatQuestion(question);
+        const questionMessage = TriviaGameEngine.formatQuestionMessage(formatted);
+
+        await storage.updateGameSession(newSession.id, {
+          currentAnswerOrder: formatted.answers
+        });
+
+        await sendBotMessage(ws, userId, triviaBot, questionMessage);
+      } catch (error: any) {
+        console.error('Error restarting game:', error);
+        await sendBotMessage(ws, userId, triviaBot, `Sorry, there was an error starting a new game: ${error.message}`);
+      }
+      return;
+    }
+
     // Handle answer during active game
     if (session && session.currentQuestionId) {
       try {
@@ -1313,6 +1387,12 @@ Moving to ${newDifficulty} difficulty.`);
         }
 
         const userAnswer = TriviaGameEngine.parseAnswer(userMessage, storedAnswerOrder);
+        if (userAnswer === null) {
+          for (const reply of TriviaGameEngine.notAnAnswer(question, storedAnswerOrder)) {
+            await sendBotMessage(ws, userId, triviaBot, reply);
+          }
+          return;
+        }
 
         // Process trivia answer
         const result = await TriviaGameEngine.processAnswer(session.id, userAnswer);
@@ -1341,31 +1421,6 @@ Moving to ${newDifficulty} difficulty.`);
       return;
     }
 
-    // Handle restart game when already playing
-    if ((messageContent === 'restart' || messageContent === 'new game') && session) {
-      const oldScore = session.score || 0;
-      await storage.endGameSession(session.id);
-      await sendBotMessage(ws, userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);
-
-      // Start new game immediately
-      try {
-        const newSession = await storage.createGameSession(userId);
-        const question = await TriviaGameEngine.getNextQuestion(userId, newSession);
-        const formatted = TriviaGameEngine.formatQuestion(question);
-        const questionMessage = TriviaGameEngine.formatQuestionMessage(formatted);
-
-        await storage.updateGameSession(newSession.id, {
-          currentAnswerOrder: formatted.answers
-        });
-
-        await sendBotMessage(ws, userId, triviaBot, questionMessage);
-      } catch (error: any) {
-        console.error('Error restarting game:', error);
-        await sendBotMessage(ws, userId, triviaBot, `Sorry, there was an error starting a new game: ${error.message}`);
-      }
-      return;
-    }
-
     // Default response if no active session and not saying yes/no
     if (!session) {
       // A bare answer digit with no active game is almost certainly a late
@@ -1386,17 +1441,17 @@ Moving to ${newDifficulty} difficulty.`);
   }
 
   // Handle SupportBot messages
-  async function handleSupportBotMessage(userId: string, userMessage: string, ws: WebSocket, authenticatedUser: User) {
+  async function handleSupportBotMessage(userId: string, userMessage: string, ws: WebSocket | undefined, authenticatedUser: User) {
     const supportBot = await storage.getBotUser('supportbot');
     if (!supportBot) {
       console.error('SupportBot not found');
       return;
     }
 
-    const messageContent = userMessage.toLowerCase().trim();
+    const command = parseSupportCommand(userMessage);
 
     // Command 1: Help
-    if (messageContent === 'help' || messageContent === '?') {
+    if (command.kind === 'help') {
       const helpMessage = `🤝 SupportBot - I'm here to help!
 
 📖 Available Commands:
@@ -1417,40 +1472,63 @@ Ask me anything about the app!`;
     }
 
     // Command 2: FAQ List
-    if (messageContent === 'faq' || messageContent === 'faqs') {
+    if (command.kind === 'faq') {
       const faqMessage = `📚 FAQ Categories:
 
 🔐 Account
-• Creating accounts, passwords, profile settings
+• Creating an account, signing in on a new device, signing out, email, passwords, your profile
 
 ✨ Features
-• Location matching, interests, posts feed, TriviaBot, ranked duels and Beans
+• People nearby, interests, posts, TriviaBot, duels, friends, badges, ratings
 
 🛡️ Safety
-• Paused conversations and reporting underage accounts
+• Reports, threats, limits and bans, appeals, age
 
 🔒 Privacy
-• Privacy protection, blocking & reporting users
+• Your location, who can message you, online status, ignoring people
 
 ⚙️ Technical
-• Troubleshooting, loading issues, message problems
+• Troubleshooting, notifications, message problems
 
 📋 General
-• Community guidelines, feedback
+• Community guidelines, contacting us, cost, other servers
 
 💬 Ask me any question, or type a specific topic!`;
       await sendBotMessage(ws, userId, supportBot, faqMessage);
       return;
     }
 
+    // A topic from that list: its questions, each of which finds its answer
+    if (command.kind === 'topic') {
+      const entries = await storage.getFaqsByCategory(command.category);
+      if (entries.length > 0) {
+        await sendBotMessage(ws, userId, supportBot, `📚 ${command.category[0].toUpperCase()}${command.category.slice(1)}
+
+${entries.map(entry => `• ${entry.question}`).join('\n')}
+
+💬 Type any of these questions to see the answer.`);
+        return;
+      }
+    }
+
+    if (command.kind === 'thanks') {
+      await sendBotMessage(ws, userId, supportBot, `You're welcome! Ask me anything about the app, or type "help" to see what I can do.`);
+      return;
+    }
+
+    if (command.kind === 'howToReport') {
+      await sendBotMessage(ws, userId, supportBot, `🐞 To report a bug, send it here in one message, for example:
+
+report bug: The send button is greyed out`);
+      return;
+    }
+
     // Command 3: Report Bug
-    if (messageContent.startsWith('report bug:') || messageContent.startsWith('bug:')) {
-      const description = userMessage
-        .replace(/^(report\s+)?bug:\s*/i, '')
-        .trim();
+    if (command.kind === 'bug') {
+      const { description } = command;
 
       if (description.length < 10) {
-        await sendBotMessage(ws, userId, supportBot, '⚠️ Please provide more details about the bug (at least 10 characters).');
+        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the bug in the same message (at least 10 characters). For example: "report bug: The send button is greyed out"');
         return;
       }
 
@@ -1473,13 +1551,11 @@ Our team will investigate this issue. Thank you for helping us improve!`);
     }
 
     // Command 4: Feature Request
-    if (messageContent.startsWith('request feature:') || messageContent.startsWith('feature:')) {
-      const description = userMessage
-        .replace(/^(request\s+)?feature:\s*/i, '')
-        .trim();
+    if (command.kind === 'feature') {
+      const { description } = command;
 
       if (description.length < 10) {
-        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the feature in more detail (at least 10 characters).');
+        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the feature in the same message (at least 10 characters). For example: "request feature: Pin favourite chats to the top"');
         return;
       }
 
@@ -1504,6 +1580,18 @@ We appreciate your feedback and will review your suggestion!`);
     // Command 5: FAQ Search (default for unmatched messages)
     try {
       const faqs = await storage.searchFaqs(userMessage);
+      // How often there was no answer, never what was asked. A failed count
+      // must not cost the person their reply.
+      await countSupportQuestion(faqs.length > 0)
+        .catch(() => console.error('SupportBot question count failed'));
+
+      const contactAddress = () => getServerIdentity().then(identity => identity.operatorContact).catch(() => null);
+      if (wantsBengali(userMessage) && (faqs.length === 0 || wantsBengali(faqs[0].question))) {
+        const contact = faqs.length === 0 && await contactAddress();
+        await sendBotMessage(ws, userId, supportBot, faqs[0]?.answer
+          ?? `এই প্রশ্নের উত্তর আমার জানা নেই। অন্যভাবে লিখে দেখুন${contact ? `, অথবা ${contact}-এ লিখুন` : ''}।`);
+        return;
+      }
 
       if (faqs.length > 0) {
         const bestMatch = faqs[0];
@@ -1517,14 +1605,17 @@ We appreciate your feedback and will review your suggestion!`);
         return;
       }
 
-      // No match found
+      // No match found. Whoever runs this server may have named a contact
+      // (admin panel, Joining tab): it is the way to a person.
+      const contact = await contactAddress();
       const noMatchMessage = `❓ I couldn't find an answer to that question.
 
 Here's how I can help:
 • Type "faq" to browse all topics
 • Try asking in different words
 • "report bug: [description]" to report an issue
-• "request feature: [description]" to suggest something new
+• "request feature: [description]" to suggest something new${contact ? `
+• To reach a person: ${contact}` : ''}
 
 I'm always learning! Your feedback helps me improve.`;
       await sendBotMessage(ws, userId, supportBot, noMatchMessage);
@@ -1647,6 +1738,7 @@ I'm always learning! Your feedback helps me improve.`;
         }, { type: 'message', priority: 'normal' }))
         .catch((error) => console.error('Friend request push failed:', error?.message ?? error));
     },
+    notifyFriendsChanged: (userId, otherId) => { sendToUser(userId, { type: 'friendsChanged', userId: otherId }); },
   });
 
   registerBadgeRoutes(app, { authenticateSession, apiLimiter });
@@ -1864,10 +1956,9 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(403).json({ code:"SAFETY_SIGNUP", message:"This service is for adults aged 18 or older. We cannot create this profile." });
       }
 
-      // Every account is new at sign-up: no links in the bio yet (server/newAccount.ts).
-      if (containsLink(sanitizedBio)) {
-        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-      }
+      // No account has a confirmed email at sign-up: no links in the bio yet (server/newAccount.ts).
+      const signupLinkRefusal = linkRefusal({ createdAt: null, isRegistered: false }, sanitizedBio);
+      if (signupLinkRefusal) return res.status(400).json({ message: signupLinkRefusal });
 
       // Step 2: Create user with all related data in one optimized flow
       const userCreationStart = Date.now();
@@ -2125,9 +2216,9 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
       }
 
-      if (isNewAccount(user) && containsLink(sanitizedBio)) {
-        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-      }
+      // A bio that is saved again unchanged keeps the link it already had.
+      const bioLinkRefusal = sanitizedBio === user.bio ? null : linkRefusal(user, sanitizedBio);
+      if (bioLinkRefusal) return res.status(400).json({ message: bioLinkRefusal });
 
       // Add other fields to update — validate demographics against the canonical
       // enums (mirrors PATCH /api/users/me). A truthy non-enum value is rejected;
@@ -2846,9 +2937,9 @@ I'm always learning! Your feedback helps me improve.`;
         if (!validateTextLength(sanitizedBio, 0, 200)) {
           return res.status(400).json({ message: 'Bio must be 200 characters or less.' });
         }
-        if (isNewAccount(user) && containsLink(sanitizedBio)) {
-          return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-        }
+        // A bio that is saved again unchanged keeps the link it already had.
+        const bioLinkRefusal = sanitizedBio === user.bio ? null : linkRefusal(user, sanitizedBio);
+        if (bioLinkRefusal) return res.status(400).json({ message: bioLinkRefusal });
         updateData.bio = sanitizedBio;
       }
       
@@ -3317,11 +3408,11 @@ I'm always learning! Your feedback helps me improve.`;
         if (!current || locationVersion(current) !== expected) return conflict();
       }
 
-      // First-day rules: no links, and a lower post cap than postLimiter's 10.
+      const postLinkRefusal = linkRefusal(user, sanitizedContent);
+      if (postLinkRefusal) return res.status(400).json({ message: postLinkRefusal });
+
+      // First-day rule: a lower post cap than postLimiter's 10.
       if (isNewAccount(user)) {
-        if (containsLink(sanitizedContent)) {
-          return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-        }
         const retryAt = await storage.consumeLimit(`newpost:${user.id}`, NEW_ACCOUNT_POSTS_PER_15_MIN, 15 * 60 * 1000);
         if (retryAt) return rateLimitResponse(res, "NEW_POST_LIMIT",
           `New accounts can post ${NEW_ACCOUNT_POSTS_PER_15_MIN} times every 15 minutes.`, retryAt);
@@ -3500,9 +3591,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(400).json({ message: 'Comment content cannot exceed 500 characters' });
       }
 
-      if (isNewAccount(user) && containsLink(trimmedContent)) {
-        return res.status(400).json({ message: LINKS_NOT_YET_MESSAGE });
-      }
+      const commentLinkRefusal = linkRefusal(user, trimmedContent);
+      if (commentLinkRefusal) return res.status(400).json({ message: commentLinkRefusal });
 
       // Same visibility gate as the read path: a non-uuid id can't name a post
       // (and would 500 as a malformed uuid literal), and a post hidden by an
@@ -3821,9 +3911,9 @@ I'm always learning! Your feedback helps me improve.`;
 
         // Route to appropriate bot handler based on bot type
         const botType = await storage.getBotType(receiverId);
-        if (botType === 'triviabot' && senderWs) {
+        if (botType === 'triviabot') {
           await handleTriviaBotMessage(user.id, content, senderWs, user);
-        } else if (botType === 'supportbot' && senderWs) {
+        } else if (botType === 'supportbot') {
           await handleSupportBotMessage(user.id, content, senderWs, user);
         }
 
@@ -3852,9 +3942,9 @@ I'm always learning! Your feedback helps me improve.`;
       if (refusal) return res.status(refusal.status).json({ message: refusal.message });
 
       // Last check before saving: it uses up the sender's daily allowance.
-      const outreachRefusal = await checkOutreach(user, receiverId, content);
-      if (outreachRefusal) {
-        return res.status(outreachRefusal.status).json({ message: outreachRefusal.message });
+      const outreach = await checkOutreach(user, receiverId, content);
+      if (outreach.refusal) {
+        return res.status(outreach.refusal.status).json({ message: outreach.refusal.message });
       }
 
       const sanitizedContent = checkedContent;
@@ -3868,7 +3958,7 @@ I'm always learning! Your feedback helps me improve.`;
         replyToId: await resolveReplyTarget(user.id, receiverId, replyToId),
       });
       const [quotedMessage] = await withReplyPreviews([newMessage]);
-      queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined });
+      queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined, categories: outreach.categories });
 
       // Send to receiver via WebSocket if online
       const receiverWs = wsConnections.get(receiverId);
@@ -4870,17 +4960,6 @@ I'm always learning! Your feedback helps me improve.`;
       console.error('Rate limit cleanup error:', error);
     }
   }, 5 * 60000); // Every 5 minutes
-
-  // Purge report-evidence snapshots 90 days after their report reached a
-  // terminal status (retention policy — spec §7). Daily.
-  setInterval(async () => {
-    try {
-      const purged = await storage.purgeExpiredReportEvidence(90);
-      if (purged > 0) console.log(`Purged ${purged} expired report-evidence rows`);
-    } catch (error) {
-      console.error('Report evidence purge error:', error);
-    }
-  }, 24 * 60 * 60 * 1000); // Every 24 hours
 
   return httpServer;
 }

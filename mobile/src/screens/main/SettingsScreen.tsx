@@ -16,6 +16,7 @@ import apiClient from '@services/apiClient';
 import {useServerInfo} from '@/hooks/useServerInfo';
 import {SignOutDialog} from '@components/SignOutDialog';
 import {ApiError} from '@utils/apiError';
+import {meetsPasswordRule, PASSWORD_RULE} from '@utils/passwordRules';
 import {signOutDeletesAccount, signOutRisk} from '@utils/signOutCopy';
 import {DELETE_ACCOUNT_CONFIRM, DELETE_ACCOUNT_SUBTITLE} from '@utils/deleteAccountCopy';
 import {exportMyData, ExportTooLargeError} from '@services/dataExport';
@@ -101,7 +102,9 @@ export function SettingsScreen() {
   // Where this server says its source code is (the code is AGPL).
   const sourceRow = sourceCodeRow(useServerInfo());
 
-  const openDocument = async (path: '/TOS.md' | '/PRIVACY.md') => {
+  // The pages that draw the documents, not the Markdown files: a browser shows
+  // a file as raw text whose lines break in odd places on a phone.
+  const openDocument = async (path: '/terms' | '/privacy') => {
     try {
       await Linking.openURL(server + path);
     } catch {
@@ -206,8 +209,8 @@ export function SettingsScreen() {
       return;
     }
 
-    if (password.length < 8) {
-      Alert.alert('Error', 'Password must be at least 8 characters');
+    if (!meetsPasswordRule(password)) {
+      Alert.alert('Error', PASSWORD_RULE);
       return;
     }
 
@@ -625,14 +628,14 @@ export function SettingsScreen() {
           <SettingsOption
             icon="file-document"
             title="Terms of Service"
-            onPress={() => openDocument('/TOS.md')}
+            onPress={() => openDocument('/terms')}
           />
           {rule}
 
           <SettingsOption
             icon="shield-lock"
             title="Privacy Policy"
-            onPress={() => openDocument('/PRIVACY.md')}
+            onPress={() => openDocument('/privacy')}
           />
           {sourceRow && (
             <>
@@ -741,7 +744,7 @@ export function SettingsScreen() {
             />
 
             <Text variant="bodySmall" style={{marginTop: 12, color: theme.colors.onSurfaceVariant}}>
-              Password must be at least 8 characters
+              {PASSWORD_RULE}
             </Text>
           </Dialog.Content>
           <Dialog.Actions>

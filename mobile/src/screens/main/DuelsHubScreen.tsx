@@ -352,14 +352,14 @@ const makeStyles = (t: AppTheme) => {
       marginBottom: 6,
     },
     refreshText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       color: d.ink3,
       textTransform: 'uppercase',
       letterSpacing: 1,
     },
     eyebrow: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 10,
       color: t.colors.primary,
       textTransform: 'uppercase',
@@ -381,7 +381,7 @@ const makeStyles = (t: AppTheme) => {
     },
     cardRow: {flexDirection: 'row', alignItems: 'flex-end', gap: 14},
     monoCap: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: d.ink3,
       textTransform: 'uppercase',
@@ -398,7 +398,7 @@ const makeStyles = (t: AppTheme) => {
     recCol: {alignItems: 'center'},
     recNum: {fontSize: 24, fontWeight: '700', lineHeight: 26},
     recLabel: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9,
       color: d.ink3,
       textTransform: 'uppercase',
@@ -411,7 +411,7 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 4,
     },
     streakText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       color: t.colors.onPrimary,
       textTransform: 'uppercase',
@@ -430,7 +430,7 @@ const makeStyles = (t: AppTheme) => {
     },
     ctaTitle: {fontSize: 19, fontWeight: '700', color: t.colors.onPrimary},
     ctaSub: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 11,
       color: t.colors.onPrimary,
       opacity: 0.85,
@@ -447,13 +447,13 @@ const makeStyles = (t: AppTheme) => {
       borderTopColor: t.colors.outline,
     },
     showAllText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 11,
       letterSpacing: 1.2,
       textTransform: 'uppercase',
       color: t.colors.cremaText,
     },
-    sectionCount: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 11, color: d.ink3},
+    sectionCount: {fontFamily: 'JetBrainsMono-Regular', fontSize: 11, color: d.ink3},
     empty: {
       borderWidth: 1,
       borderStyle: 'dashed',
@@ -506,8 +506,8 @@ const makeStyles = (t: AppTheme) => {
     rowNameLine: {flexDirection: 'row', alignItems: 'center', gap: 8},
     rowName: {fontSize: 17, fontWeight: '700', color: t.colors.onSurface, flexShrink: 1},
     rowMetaLine: {flexDirection: 'row', alignItems: 'center', marginTop: 5},
-    rowScore: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 12, color: t.colors.onSurface},
-    rowMeta: {fontFamily: 'JetBrainsMono_400Regular', fontSize: 10, color: d.ink3},
+    rowScore: {fontFamily: 'JetBrainsMono-Regular', fontSize: 12, color: t.colors.onSurface},
+    rowMeta: {fontFamily: 'JetBrainsMono-Regular', fontSize: 10, color: d.ink3},
     botChip: {
       borderWidth: 1,
       borderColor: t.colors.primary,
@@ -516,7 +516,7 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 1,
     },
     botChipText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 8.5,
       color: t.colors.primary,
       textTransform: 'uppercase',
@@ -538,7 +538,7 @@ const makeStyles = (t: AppTheme) => {
       paddingVertical: 4,
     },
     statusChipText: {
-      fontFamily: 'JetBrainsMono_400Regular',
+      fontFamily: 'JetBrainsMono-Regular',
       fontSize: 9.5,
       textTransform: 'uppercase',
       letterSpacing: 0.5,

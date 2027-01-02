@@ -59,6 +59,17 @@ Four things that have burned deployments before — read before starting:
    **recreates the `db` container** — a few seconds of database restart — so do it at a
    quiet time.
 
+6. **The app must keep idle connections longer than the proxy reuses them** (2026-12-31).
+   Caddy keeps its connections to the app for reuse for two minutes. Node closes an idle
+   one after about five seconds unless told otherwise, and the proxy only finds out when
+   it writes to it: the request it sent at that moment is lost. Caddy repeats a GET by
+   itself; a POST comes back as a **502**, which the app shows as "Message not sent".
+   Production saw six of these in two hours of steady play, all on POSTs. The app now
+   keeps idle connections for 130 seconds (`server/httpTimeouts.ts`,
+   `HTTP_KEEP_ALIVE_SECONDS`). If you put another proxy or a load balancer in front, set
+   that value above the proxy's own idle time. To check: `docker logs geowhisper-caddy-1
+   2>&1 | grep -c "connection reset by peer"` should not grow between deploys.
+
 ---
 
 ## Runbook
@@ -180,14 +191,18 @@ First command exits 0 (no output). Second returns `0` — no unreplaced placehol
 
 1. At your DNS provider, create an `A` record: `coffeeshop.chat → <IP>`. Add an
    `AAAA` record too if you are using IPv6.
+2. Create the same record for `www.coffeeshop.chat`. `deploy/Caddyfile` redirects that name to
+   the main address and needs the record to get its certificate. At Cloudflare keep both records
+   on "DNS only".
 
 **Verify** (wait for propagation — usually minutes):
 
 ```bash
 dig +short coffeeshop.chat
+dig +short www.coffeeshop.chat
 ```
 
-Must return `<IP>` before continuing. Caddy cannot complete the ACME HTTP-01 challenge
+Both must return `<IP>` before continuing. Caddy cannot complete the ACME HTTP-01 challenge
 until DNS resolves here.
 
 ---
@@ -441,6 +456,36 @@ Without it the disk fills: each deploy leaves a 2.8 GB image and several GB of b
 and on 2026-12-26, after 15 deploys in four days, the 72 GB disk was 78% full (42 GB cache,
 14 old images). When the disk is full the build fails first, then Postgres stops accepting
 writes. Check with `df -h /` and `docker system df`.
+
+**A change to `deploy/Caddyfile` is not applied by the steps above**: they switch only the
+app. `caddy reload` inside the container does not help either. The file is mounted by
+itself, and git replaces it with a new file on checkout, so the running container still
+holds the old one (checked 2026-12-31: host says "new", container says "old", until the
+container is restarted). After the checkout holds the new file, restart the proxy:
+
+```bash
+$C restart caddy                                   # every open connection drops for a few seconds
+```
+
+or recreate it, which does the same and also throws away the proxy's old log with the old
+container:
+
+```bash
+$C up -d --no-deps --force-recreate caddy
+```
+
+Recreate when the old log must go, as on the day the token filter was added (see
+`docs/08_security/01_security_baseline.md` §7). Either way, check afterwards that the site
+answers and that the container holds the new file: `docker exec geowhisper-caddy-1 grep -c
+"replace token REDACTED" /etc/caddy/Caddyfile` prints `1` (it printed `0` before the filter).
+
+**HTTP/3 is switched off** in `deploy/Caddyfile` (`servers { protocols h1 h2 }`). It runs over
+UDP port 443, which `docker-compose.prod.yml` does not publish, but Caddy offers it to every
+visitor by default. An iPhone's log of 2027-01-01 shows the phone trying it first on mobile
+data and losing about a second before it used TCP. The `Alt-Svc: clear` header withdraws
+the offer from devices that remember it (30 days). To use HTTP/3 instead, publish
+`443:443/udp`, open it in the firewall and remove both lines. Check: `curl -sI
+https://<your domain>/api/health | grep -i alt-svc` prints `alt-svc: clear`.
 
 **The schema step is guarded** (`npm run db:push:guarded` → `scripts/guardedDbPush.ts`,
 `server/schemaGuard.ts`). A bare `drizzle-kit push --force` has two traps, both reproduced

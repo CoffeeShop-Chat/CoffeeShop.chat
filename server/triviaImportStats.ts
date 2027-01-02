@@ -3,6 +3,7 @@ import { triviaQuestions } from '@shared/schema';
 import { eq, and, sql } from 'drizzle-orm';
 import { MIN_PER_CELL } from './triviaConfig';
 import { INTERESTS, DIFFICULTIES } from '@shared/schema';
+import { lopsidedTopics } from './triviaBalance';
 
 async function showTriviaStats() {
   // Total count
@@ -87,6 +88,15 @@ async function showTriviaStats() {
     }
   }
   console.log(gaps === 0 ? '  ✓ all cells meet the floor' : `  ${gaps} cells below floor`);
+
+  const rows = await db
+    .select({ interest: triviaQuestions.interest, question: triviaQuestions.question, correctAnswer: triviaQuestions.correctAnswer })
+    .from(triviaQuestions)
+    .where(and(eq(triviaQuestions.isActive, true), eq(triviaQuestions.status, 'published')));
+  console.log('\nTopics where more than 20% of the questions mention the United States:');
+  const lopsided = lopsidedTopics(rows);
+  lopsided.forEach(({ interest, share }) => console.log(`  ⚠ ${interest}: ${Math.round(share * 100)}%`));
+  if (lopsided.length === 0) console.log('  ✓ none');
 
   console.log('\n');
   process.exit(0);

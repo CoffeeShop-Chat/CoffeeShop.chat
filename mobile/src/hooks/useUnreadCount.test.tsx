@@ -23,6 +23,7 @@ jest.mock('@contexts/WebSocketContext', () => ({
   }),
 }));
 
+import {CHAT_LISTS_DELAY_MS} from '@services/chatLists';
 import {chatsTabBadge, useUnreadCount} from './useUnreadCount';
 
 let seen: number[] = [];
@@ -84,6 +85,8 @@ describe('useUnreadCount', () => {
 
     await act(async () => {
       mockWs.handlers.forEach(handler => handler({id: 'm1'}));
+      // Refreshes wait a moment, so that a burst of messages costs one.
+      await new Promise<void>(resolve => setTimeout(() => resolve(), CHAT_LISTS_DELAY_MS + 50));
     });
     await flush();
     expect(last()).toBe(1);

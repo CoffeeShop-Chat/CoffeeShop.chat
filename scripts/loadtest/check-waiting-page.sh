@@ -21,6 +21,8 @@ import sys
 root = Path(sys.argv[1]).resolve()
 config = Path("deploy/Caddyfile").read_text()
 for old, new in [
+    # Left in, this block would ask for a real certificate.
+    ("\nwww.coffeeshop.chat {\n\tredir https://coffeeshop.chat{uri} permanent\n}\n", ""),
     ("email admin@coffeeshop.chat", "admin off"),
     ("coffeeshop.chat {", "http://127.0.0.1:55878 {\n    bind 127.0.0.1"),
     ("root /srv/traffic", f'root "{root}"'),

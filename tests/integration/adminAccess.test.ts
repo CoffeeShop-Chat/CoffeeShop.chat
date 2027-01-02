@@ -247,8 +247,11 @@ it("checks every sensitive path for case-only, support-only and empty grants", a
   await setPermissions(["support"]);
   await get("reports").expect(403);
   await get("support/bug-reports").expect(200);
+  const counts = await get("support/question-counts").expect(200);
+  expect(counts.body).toEqual({ asked: 0, unanswered: 0, since: null });
   await setPermissions([]);
   await get("support/bug-reports").expect(403);
+  await get("support/question-counts").expect(403);
   await get("csrf-token").expect(200);
   await get("two-step").expect(200);
   await get("moderation").expect(403);

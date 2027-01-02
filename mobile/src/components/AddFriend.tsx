@@ -3,6 +3,7 @@ import {View, StyleSheet} from 'react-native';
 import {Button, Chip, ActivityIndicator} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {friendsApi, type FriendStatus} from '@services/friendsApi';
+import {refreshFriendState} from '@services/friendState';
 
 interface AddFriendProps {
   /** The OTHER user's id (the person we may befriend). */
@@ -31,11 +32,7 @@ export function AddFriend({userId, compact = false}: AddFriendProps) {
     queryFn: () => friendsApi.status(userId),
   });
 
-  const invalidate = () => {
-    queryClient.invalidateQueries({queryKey: ['friend-status', userId]});
-    queryClient.invalidateQueries({queryKey: ['friends']});
-    queryClient.invalidateQueries({queryKey: ['friend-requests']});
-  };
+  const invalidate = () => refreshFriendState(queryClient, userId);
 
   const sendMutation = useMutation({
     mutationFn: () => friendsApi.send(userId),

@@ -3,10 +3,37 @@
 {
 	# ACME expiry/issuance notices. Replace with your real email before deploy.
 	email admin@coffeeshop.chat
+
+	# SECURITY: every line Caddy writes about a request carries the request's
+	# address, query string included, and the mobile app sends its session token
+	# as `/ws?token=...`. Caddy writes such a line whenever a request FAILS (a 502
+	# while the app restarts is enough), with or without an access log. So the
+	# token is blanked in whatever is logged. Checked on caddy:2 (2.11.4): the
+	# line reads `"uri":"/ws?token=REDACTED"`.
+	log {
+		format filter {
+			fields {
+				request>uri query {
+					replace token REDACTED
+				}
+			}
+			wrap json
+		}
+	}
+
+	# No HTTP/3: it needs UDP port 443, which docker-compose.prod.yml does not
+	# publish. Caddy offers it to every visitor all the same, and phones lost
+	# time trying it. To use HTTP/3, publish "443:443/udp" and remove both this
+	# and the Alt-Svc line below.
+	servers {
+		protocols h1 h2
+	}
 }
 
 coffeeshop.chat {
 	encode zstd gzip
+	# The old HTTP/3 offer is remembered for 30 days; this withdraws it.
+	header Alt-Svc clear
 	# Emergency switch, even when Node is overloaded. Cookie presence only
 	# selects a page. The signup pause applies to all clients, including mobile.
 	@pausedSignup {
@@ -48,8 +75,13 @@ coffeeshop.chat {
 	}
 
 	# SECURITY (audit B14): the mobile client authenticates the WebSocket by passing
-	# the session token as a `/ws?token=...` query param. Do NOT enable an access
-	# `log` here that records full request URIs/query strings — it would write live
-	# session tokens to disk. Caddy writes no access log by default (this block has
-	# none), so the vector is closed; keep it that way, or strip the query for /ws.
+	# the session token as a `/ws?token=...` query param. This block has no access
+	# `log`, and should not get one. That alone did NOT keep tokens off the disk:
+	# Caddy's error lines carry the address too (20 such lines were found in the
+	# proxy's log on 2026-12-31). The filter in the global options above blanks the
+	# token in every line; keep it.
+}
+
+www.coffeeshop.chat {
+	redir https://coffeeshop.chat{uri} permanent
 }

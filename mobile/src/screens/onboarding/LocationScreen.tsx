@@ -193,7 +193,7 @@ export function LocationScreen() {
           elevation={1}>
           <Eyebrow>step 04 / 04</Eyebrow>
           <Text variant="headlineMedium" style={styles.title}>
-            How close do you want strangers?
+            How close do you want people?
           </Text>
           <Text variant="bodyMedium" style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}>
             Your location powers nearby discovery. Use GPS, pick a city, or stay

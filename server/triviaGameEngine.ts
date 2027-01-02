@@ -220,17 +220,33 @@ export class TriviaGameEngine {
    * Parse user's answer - accepts either number (1-4) or text
    * Returns the actual answer text
    */
-  static parseAnswer(userMessage: string, formattedAnswers: string[]): string {
+  static parseAnswer(userMessage: string, formattedAnswers: string[]): string | null {
     const trimmed = userMessage.trim();
-    const answerNum = parseInt(trimmed);
+    const digits = trimmed.replace(/[\u09E6-\u09EF]/g, (d) => String(d.charCodeAt(0) - 0x09E6));
 
-    // If user typed a number 1-4, map it to the answer
-    if (!isNaN(answerNum) && answerNum >= 1 && answerNum <= 4) {
-      return formattedAnswers[answerNum - 1];
-    }
+    // A number on its own ("2", "2.", "2)") names the option in that place.
+    // Only on its own: "2 Fast 2 Furious" used to count as option 2.
+    const place = /^(\d)[.)।]?$/.exec(digits);
+    const named = place && formattedAnswers[Number(place[1]) - 1];
+    if (named) return named;
 
-    // Otherwise, return the text as-is
-    return trimmed;
+    const typed = new Set([trimmed.toLowerCase(), digits.toLowerCase()]);
+    return formattedAnswers.find(answer => typed.has(answer.toLowerCase().trim())) ?? null;
+  }
+
+  /**
+   * Reply to a message that is none of the offered answers, followed by the
+   * same question in the same order. Asking again is what makes its buttons
+   * work again in the web page and in every installed app: they lock a
+   * question as soon as anything but a command is sent after it.
+   */
+  static notAnAnswer(question: TriviaQuestion, answers: string[]): string[] {
+    return [
+      `That is not one of the answers, so it does not count. Type a number from 1 to ${answers.length}, or the full answer. Type "skip" for another question.`,
+      this.formatQuestionMessage({
+        question: question.question, answers, difficulty: question.difficulty, interest: question.interest,
+      }),
+    ];
   }
 
   /**

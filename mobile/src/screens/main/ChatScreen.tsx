@@ -1,5 +1,7 @@
 import React, {useState, useEffect, useRef, useCallback, useMemo} from 'react';
 import {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   View,
   StyleSheet,
   FlatList,
@@ -8,11 +10,28 @@ import {
 } from 'react-native';
 import {Appbar, ActivityIndicator, Button, Text} from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {withStillSending} from '@utils/stillSending';
 import {KEYBOARD_BEHAVIOR} from '@utils/keyboardBehavior';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
 import type {Message} from '../../types/schema';
 import apiClient from '@services/apiClient';
+import {refreshAfterIgnore} from '@services/afterIgnore';
+import {refreshChatLists} from '@services/chatLists';
+import {coalesce} from '@utils/coalesce';
+import {duelInDuelsTab} from '@navigation/duelRoute';
+import {followEnd} from '@utils/followEnd';
+import {
+  CHAT_PAGE,
+  SERVER_HISTORY_LIMIT,
+  addedSince,
+  afterMessagesChanged,
+  earlierState,
+  showEarlier,
+  shownMessages,
+} from '@utils/chatWindow';
+import {EarlierMessages} from '@components/EarlierMessages';
+import {NewMessagesBelow} from '@components/NewMessagesBelow';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {useWebSocket} from '@contexts/WebSocketContext'; // For receiving messages
 import {useUser} from '@contexts/UserContext';
@@ -30,7 +49,7 @@ import {duelApi} from '@services/duelApi';
 import {ratingText} from '@utils/chatPerson';
 import {TriviaTicket} from '@components/TriviaTicket';
 import {isBot, isTriviaBot} from '@utils/botUtils';
-import {parseTriviaQuestion} from '@utils/triviaTicket';
+import {activeTriviaIndex, parseTriviaQuestion} from '@utils/triviaTicket';
 import {useAudioPlayer} from '../../hooks/useAudioPlayer';
 import {
   trackScreenView,
@@ -49,6 +68,22 @@ import {
   quoteText,
   replyBarLabel,
 } from '@utils/messageReply';
+
+// Long enough for TriviaBot's two messages (the result and the next question).
+const MARK_READ_DELAY_MS = 500;
+
+// After the last "go to the newest message" of a burst, go once more: longer
+// than a scroll animation, short enough to pass for part of the same movement.
+const END_SETTLE_MS = 350;
+// Closer to the end than this counts as being at the newest message: it is
+// still on screen, and a nudge of the list is not a decision to stop following.
+const AT_END_PX = 80;
+// While the list is on its way to the newest message (our own request), the
+// places it reports on the way do not mean the person left it. Longer than a
+// scroll animation plus the settling pass.
+const HEADING_MS = 700;
+// The first row on screen keeps its place when rows are added above it.
+const KEEP_VISIBLE_ROWS = {minIndexForVisible: 0};
 
 type ChatScreenRouteProp = RouteProp<
   {Chat: {userId: string; username: string}},
@@ -99,17 +134,32 @@ function mergeMessage(
 // Stable on exact-timestamp ties and on missing/invalid dates: both fall back to
 // the original insertion order via a decorated index, so ordering never depends on
 // a NaN comparison.
+//
+// A message that is still being sent has only the phone's clock, which need not
+// agree with the server's. Ordered by it, the row sat below a bot's reply
+// whenever the phone ran ahead, then moved up when the server's copy took its
+// place: the last rows changed places on every answer. So it is ordered by where
+// it was added instead: just after the newest message already in the list.
 function sortByCreatedAt(list: MessagesResponse): MessagesResponse {
   const timeOf = (m: Message): number | null => {
     if (m.createdAt == null) return null;
     const t = new Date(m.createdAt).getTime();
     return Number.isNaN(t) ? null : t;
   };
+  let newest = Number.NEGATIVE_INFINITY;
   return list
-    .map((message, index) => ({message, index}))
+    .map((message, index) => {
+      const sending =
+        typeof message.id === 'string' && message.id.startsWith('temp-');
+      const time = sending ? newest : timeOf(message);
+      if (!sending && time !== null && time > newest) {
+        newest = time;
+      }
+      return {message, index, time};
+    })
     .sort((a, b) => {
-      const ta = timeOf(a.message);
-      const tb = timeOf(b.message);
+      const ta = a.time;
+      const tb = b.time;
       if (ta === null || tb === null || ta === tb) {
         return a.index - b.index;
       }
@@ -128,7 +178,8 @@ export function ChatScreen() {
   const [reportOpen, setReportOpen] = useState(false);
   const [personOpen, setPersonOpen] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
-  const {onMessage, onMessagesRead, onTyping, sendTyping} = useWebSocket();
+  const {isConnected, onMessage, onMessagesRead, onTyping, sendTyping, checkConnection} =
+    useWebSocket();
   const {user} = useUser();
 
   const {userId, username} = route.params;
@@ -152,7 +203,7 @@ export function ChatScreen() {
       const {duel} = await duelApi.create({opponentId: userId, allowBot: false});
       // Cross-tab navigation into the Duels stack, as Discover does it.
       // @ts-ignore - navigation types
-      navigation.navigate('Duels', {screen: 'Duel', params: {duelId: duel.id}});
+      navigation.navigate('Duels', duelInDuelsTab(duel.id));
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to start a duel. Please try again.');
     }
@@ -170,9 +221,7 @@ export function ChatScreen() {
           onPress: async () => {
             try {
               await apiClient.post(`/api/users/${userId}/ignore`);
-              for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
-                queryClient.invalidateQueries({queryKey: [key]});
-              }
+              refreshAfterIgnore(queryClient, userId);
               navigation.goBack();
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to ignore user');
@@ -184,6 +233,44 @@ export function ChatScreen() {
   };
   const flatListRef = useRef<FlatList>(null);
 
+  // Going to the newest message. The list's own scrollToEnd works from where it
+  // believes its end is: exact only while the last row's measured place is still
+  // valid, otherwise the average row height times the row count, which in a long
+  // chat can be many screens short. The scroll view underneath knows its real end.
+  // Whether the person is at the newest message. Android leaves out scroll
+  // reports that come too soon after the last one, and a list on its way to
+  // the end reports places short of it, so this is not simply the last report:
+  // our own request to go there sets it, and reports on the way do not unset it.
+  const atEnd = useRef(true);
+  const headingUntil = useRef(0);
+  const toNewest = useMemo(
+    () =>
+      followEnd(animated => {
+        atEnd.current = true;
+        headingUntil.current = Date.now() + HEADING_MS;
+        const list = flatListRef.current;
+        const view = list?.getScrollResponder?.() as
+          | {scrollToEnd?: (options: {animated: boolean}) => void}
+          | null
+          | undefined;
+        if (view?.scrollToEnd) {
+          view.scrollToEnd({animated});
+        } else {
+          list?.scrollToEnd({animated});
+        }
+      }, END_SETTLE_MS),
+    [],
+  );
+  useEffect(() => () => toNewest.stop(), [toNewest]);
+
+  // The chat lays out its newest messages only (utils/chatWindow.ts): this many.
+  const [shownCount, setShownCount] = useState(CHAT_PAGE);
+  // Messages that arrived while the person was reading further up.
+  const [newBelow, setNewBelow] = useState(0);
+  // The list as it was when last looked at: what is new is measured from it.
+  const known = useRef<{newestId: string | null; total: number}>({newestId: null, total: 0});
+  const pendingOriginal = useRef<string | null>(null);
+
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
   const typingWatch = useMemo(() => new TypingWatch(setIsOtherUserTyping), []);
   const [, setIsTyping] = useState(false);
@@ -191,6 +278,8 @@ export function ChatScreen() {
   // Replying to one particular message: the message being answered, and the
   // original that is ringed for a moment after a tap on its quote.
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  // The last typed message that could not be sent, for the text box to take back.
+  const [unsent, setUnsent] = useState<{text: string} | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -236,8 +325,12 @@ export function ChatScreen() {
   } = useQuery({
     queryKey: ['messages', userId],
     queryFn: async () => {
-      return await apiClient.get<MessagesResponse>(
+      const fresh = await apiClient.get<MessagesResponse>(
         `/api/messages/${userId}`,
+      );
+      return withStillSending(
+        fresh,
+        queryClient.getQueryData<MessagesResponse>(['messages', userId]),
       );
     },
     staleTime: 0, // Always fetch fresh data
@@ -247,7 +340,7 @@ export function ChatScreen() {
   const sendMessageMutation = useMutation<
     Message,
     Error,
-    {content: string; replyTo: Message | null},
+    {content: string; replyTo: Message | null; typed: boolean},
     {tempId: string}
   >({
     mutationFn: async ({content, replyTo}) => {
@@ -259,6 +352,8 @@ export function ChatScreen() {
       });
     },
     onMutate: ({content, replyTo}) => {
+      // A reply comes over the live connection: find out soon if it is dead.
+      checkConnection();
       // Optimistic echo: show the user's own message immediately, in order.
       // Waiting for the HTTP response (as this used to) let the bot's WebSocket
       // reply — pushed by the server before that response returns — render first.
@@ -282,11 +377,6 @@ export function ChatScreen() {
         old ? [...old, optimisticMessage] : [optimisticMessage],
       );
 
-      // Scroll to bottom
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({animated: true});
-      }, 100);
-
       return {tempId};
     },
     onSuccess: (newMessage, _sent, context) => {
@@ -295,16 +385,23 @@ export function ChatScreen() {
         mergeMessage(old, newMessage, context?.tempId),
       );
 
-      // Scroll to bottom
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({animated: true});
-      }, 100);
+      // A bot answers over the live connection. While that is down, load the
+      // chat again to show the reply the server has saved.
+      if (isBot(username) && !isConnected) {
+        queryClient.invalidateQueries({queryKey: ['messages', userId]});
+      }
 
       // Note: REST endpoint handles WebSocket delivery to online receivers
       // and push notifications for offline receivers - no need to call wsSendMessage
     },
-    onError: (error, _sent, context) => {
+    onError: (error, sent, context) => {
       void contact.refetch();
+      // What was typed is not lost: it goes back to the text box, with the
+      // message it answers. A tapped trivia answer can be tapped again.
+      if (sent.typed) {
+        setUnsent({text: sent.content});
+        if (sent.replyTo) setReplyingTo(sent.replyTo);
+      }
       Alert.alert('Message not sent', error.message.replace(/^\d+: /, ''));
       if (context?.tempId) {
         queryClient.setQueryData<MessagesResponse>(['messages', userId], old =>
@@ -340,11 +437,6 @@ export function ChatScreen() {
           return [...old, newMessage];
         },
       );
-
-      // Scroll to bottom
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({animated: true});
-      }, 100);
     },
     onError: (error: any) => {
       void contact.refetch();
@@ -352,18 +444,20 @@ export function ChatScreen() {
     },
   });
 
-  // Mark messages as read mutation
-  const markAsReadMutation = useMutation({
-    mutationFn: async () => {
-      return await apiClient.post(`/api/messages/${userId}/read`);
-    },
-    onSuccess: () => {
-      // Invalidate conversations query to update unread count
-      queryClient.invalidateQueries({queryKey: ['conversations']});
-      // ...and the Chats tab's dot.
-      queryClient.invalidateQueries({queryKey: ['unread-count']});
-    },
-  });
+  // Mark this person's messages as read: one request for a burst of them (the
+  // server marks the whole chat), then the list and the tab's dot follow.
+  const readMarker = useMemo(
+    () =>
+      coalesce(() => {
+        apiClient
+          .post(`/api/messages/${userId}/read`)
+          .then(() => refreshChatLists(queryClient))
+          .catch(error => console.error('Mark as read failed:', error?.message));
+      }, MARK_READ_DELAY_MS),
+    [userId, queryClient],
+  );
+  // Leaving within that moment must not lose it.
+  useEffect(() => () => readMarker.flush(), [readMarker]);
 
   // Delete conversation mutation
   const deleteConversationMutation = useMutation({
@@ -396,21 +490,15 @@ export function ChatScreen() {
           mergeMessage(old, message),
         );
 
-        // Scroll to bottom
-        setTimeout(() => {
-          flatListRef.current?.scrollToEnd({animated: true});
-        }, 100);
-
-        // Mark as read if received
+        // It is marked read by the effect below, once it is in the list.
         if (message.senderId === userId) {
           typingWatch.signal(false);
-          markAsReadMutation.mutate();
         }
       }
     });
 
     return unsubscribe;
-  }, [userId, user?.id, queryClient, markAsReadMutation, onMessage, typingWatch]);
+  }, [userId, user?.id, queryClient, onMessage, typingWatch]);
 
   // WebSocket: the person in this chat has just read my messages. Without this
   // the ticks changed only after leaving the chat and coming back.
@@ -452,13 +540,16 @@ export function ChatScreen() {
     };
   }, [userId, onTyping, typingWatch]);
 
-  // Mark messages as read when entering chat
+  // Mark as read when the chat opens with unread messages from this person, and
+  // whenever a new one arrives. Not on every change of the list: my own message
+  // changes it too.
+  const newestUnreadId = useMemo(
+    () => messagesData?.filter(m => m.senderId === userId && !m.isRead).at(-1)?.id,
+    [messagesData, userId],
+  );
   useEffect(() => {
-    if (messagesData && messagesData.length > 0) {
-      markAsReadMutation.mutate();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messagesData?.length]);
+    if (newestUnreadId) readMarker.schedule();
+  }, [newestUnreadId, readMarker]);
 
   // Render list in chronological order regardless of WS-vs-HTTP arrival order.
   // Must run before any early return so hook order stays stable.
@@ -466,6 +557,89 @@ export function ChatScreen() {
     () => sortByCreatedAt(messagesData ?? []),
     [messagesData],
   );
+  const activeQuestion = isTriviaBot(username) ? activeTriviaIndex(messages, userId) : -1;
+  const activeQuestionId = activeQuestion >= 0 ? messages[activeQuestion]?.id : undefined;
+
+  // Only the newest rows are laid out, all of them mounted. At the newest
+  // message the window slides along; further up it only grows below.
+  const visible = useMemo(() => shownMessages(messages, shownCount), [messages, shownCount]);
+  const total = messages.length;
+  // What is new is read from the list itself, so it does not matter how a
+  // message came in (live, with a send, or with a reload of the chat after a
+  // reconnect), and one delivered twice counts once. Your own message always
+  // takes you to it. Someone else's does while you are at the newest message;
+  // further up it is counted instead, and the rows only grow below you.
+  const ownId = user?.id;
+  useEffect(() => {
+    const was = known.current;
+    known.current = {newestId: total ? messages[total - 1].id : null, total};
+    const added = addedSince(messages, was.newestId, was.total);
+    const follow = added.count > 0 && (atEnd.current || added.rows.some(m => m.senderId === ownId));
+    if (follow) {
+      // Heading there from this moment, not from when the pass is made: as
+      // the new row comes in and the oldest leaves, the list reports places
+      // short of its new end, and a second message may follow at once.
+      atEnd.current = true;
+      headingUntil.current = Date.now() + HEADING_MS;
+      setNewBelow(0);
+      setTimeout(() => {
+        toNewest.go(true);
+      }, 100);
+    } else if (added.count > 0) {
+      setNewBelow(count => count + added.count);
+    }
+    // Only when the rows changed: a message being marked read is not a
+    // reason to take the earlier rows away from someone who opened them.
+    if (added.count > 0 || total !== was.total) {
+      const following = atEnd.current;
+      setShownCount(shown => afterMessagesChanged({shown, total, added: added.count, atEnd: following}));
+    }
+  }, [messages, total, ownId, toNewest]);
+  const earlier = earlierState({total, shown: shownCount, serverLimit: SERVER_HISTORY_LIMIT});
+
+  // The person goes, or is taken, somewhere else in the list: no pass to the
+  // newest message still due may undo that.
+  const leaveEnd = () => {
+    toNewest.cancel();
+    headingUntil.current = 0;
+    atEnd.current = false;
+  };
+
+  // The rows above come in and the row being read stays where it is: that is
+  // the list's own doing (maintainVisibleContentPosition, below), not a scroll
+  // from here.
+  const revealEarlier = () => {
+    leaveEnd();
+    setShownCount(shown => showEarlier(total, shown));
+  };
+
+  // Every scroll report, and where a drag or a fling came to rest.
+  const onListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const {contentOffset, layoutMeasurement, contentSize} = event.nativeEvent;
+    const end = contentSize.height - (contentOffset.y + layoutMeasurement.height) <= AT_END_PX;
+    if (!end && Date.now() < headingUntil.current) return; // on its way there
+    atEnd.current = end;
+    if (end) setNewBelow(count => (count ? 0 : count));
+  };
+
+  const goToRow = (messageId: string, rows: MessagesResponse) => {
+    const index = rows.findIndex(m => m.id === messageId);
+    if (index < 0) return;
+    try {
+      flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
+    } catch {
+      // Not laid out yet; onScrollToIndexFailed tries again.
+    }
+  };
+  // A quote's original further back than what is shown: once the rows up to it
+  // are there, go to it.
+  useEffect(() => {
+    const id = pendingOriginal.current;
+    if (!id) return;
+    pendingOriginal.current = null;
+    const timer = setTimeout(() => goToRow(id, visible), 80);
+    return () => clearTimeout(timer);
+  }, [visible]);
   const cues = messages.filter(m => {
     if (m.senderId !== userId || m.receiverId !== user?.id || !m.safetyPrompt) return false;
     if (!quietAfter) return true;
@@ -480,9 +654,7 @@ export function ChatScreen() {
     try {
       if (block) {
         await apiClient.post('/api/users/ignore', {userId});
-        for (const key of ['activeUsers', 'conversations', 'friends', 'friend-requests', 'ignoredUsers']) {
-          queryClient.invalidateQueries({queryKey: [key]});
-        }
+        refreshAfterIgnore(queryClient, userId);
         navigation.goBack();
       } else {
         await apiClient.post(`/api/messages/${prompt.id}/dismiss-prompt`);
@@ -497,13 +669,13 @@ export function ChatScreen() {
   };
 
   // Handle send message
-  const handleSendMessage = (content: string) => {
+  const handleSendMessage = (content: string, typed = true) => {
     if (contact.data?.paused) return;
     trackChatMessage({
       message_length: content.length,
       recipient_id: userId,
     });
-    sendMessageMutation.mutate({content, replyTo: replyingTo});
+    sendMessageMutation.mutate({content, replyTo: replyingTo, typed});
     setReplyingTo(null);
   };
 
@@ -514,10 +686,20 @@ export function ChatScreen() {
   const showOriginal = (messageId: string) => {
     const index = messages.findIndex(m => m.id === messageId);
     if (index < 0) return;
-    try {
-      flatListRef.current?.scrollToIndex({index, viewPosition: 0.5, animated: true});
-    } catch {
-      // Not laid out yet; onScrollToIndexFailed tries again.
+    // A pass to the newest message that is still due must not undo this.
+    // Whether the person is still at the newest message afterwards is for the
+    // scroll reports to say: an original already in view moves nothing, and
+    // then no report comes.
+    toNewest.cancel();
+    headingUntil.current = 0;
+    const needed = messages.length - index;
+    if (needed > shownCount) {
+      // Further back than what is shown: show the rows up to it, then go.
+      atEnd.current = false;
+      pendingOriginal.current = messageId;
+      setShownCount(needed);
+    } else {
+      goToRow(messageId, visible);
     }
     setHighlightedId(messageId);
     if (highlightTimer.current) clearTimeout(highlightTimer.current);
@@ -572,12 +754,12 @@ export function ChatScreen() {
   };
 
   // Render message item
-  const renderMessage = ({item, index}: {item: Message; index: number}) => {
+  const renderMessage = ({item}: {item: Message}) => {
     const isThisPlaying = currentlyPlayingId === item.id && audioIsPlaying;
     const isOwnMessage = item.senderId === user?.id;
 
     // TriviaBot questions render as a tappable "perforated ticket"; the
-    // active question is the last message (older ones lock once answered).
+    // active one is found by activeTriviaIndex (older ones lock once answered).
     // Gated on isTriviaBot(username) (this chat's other party) for tighter
     // matching than the web parser alone.
     const trivia =
@@ -586,13 +768,12 @@ export function ChatScreen() {
         : null;
 
     if (trivia) {
-      const isLast = index === messages.length - 1;
       return (
         <View style={styles.triviaContainer}>
           <TriviaTicket
             data={trivia}
-            disabled={!isLast || !!contact.data?.paused}
-            onAnswer={n => handleSendMessage(String(n))}
+            disabled={item.id !== activeQuestionId || !!contact.data?.paused}
+            onAnswer={n => handleSendMessage(String(n), false)}
           />
         </View>
       );
@@ -657,7 +838,7 @@ export function ChatScreen() {
   };
 
   // Error state
-  if (isError) {
+  if (isError && !messagesData) {
     return (
       <View style={[styles.container, {backgroundColor: theme.colors.background}]}>
         <Appbar.Header
@@ -767,19 +948,49 @@ export function ChatScreen() {
           </View>
         ) : (
           <>
+            <View style={styles.listFrame}>
             <FlatList
               ref={flatListRef}
-              data={messages}
+              data={visible}
               keyExtractor={item => item.id}
               renderItem={renderMessage}
               contentContainerStyle={styles.messagesList}
               ListEmptyComponent={renderEmptyState}
-              onContentSizeChange={() =>
-                flatListRef.current?.scrollToEnd({animated: false})
-              }
-              onLayout={() =>
-                flatListRef.current?.scrollToEnd({animated: false})
-              }
+              ListHeaderComponent={<EarlierMessages state={earlier} onShow={revealEarlier} />}
+              // Every shown row stays mounted, so no height is estimated: a
+              // list that estimates cannot rest at its end (utils/chatWindow.ts).
+              // The list never unmounts its first `initialNumToRender` rows,
+              // whatever is on screen, so that number is kept at the row count.
+              initialNumToRender={Math.max(CHAT_PAGE, visible.length)}
+              maxToRenderPerBatch={Math.max(CHAT_PAGE, visible.length)}
+              windowSize={201}
+              // Rows added above ("Show earlier messages") leave the rows on
+              // screen where they are. The platform does this as it mounts the
+              // rows; a scroll sent from here afterwards can arrive before they
+              // are mounted and be cut short, and shows the wrong rows meanwhile.
+              maintainVisibleContentPosition={KEEP_VISIBLE_ROWS}
+              // A new height is not by itself a reason to move: it is followed
+              // only just after one (see followEnd). The frame changing is one:
+              // the chat was laid out, or the keyboard or the reply bar moved it.
+              onContentSizeChange={(_width, height) => toNewest.sized(height)}
+              // For someone at the newest message only: the keyboard or the
+              // reply bar must not take a reader away from what they read.
+              onLayout={() => {
+                if (atEnd.current) toNewest.go(false);
+              }}
+              // Every report: at a higher throttle Android drops the last
+              // one of a scroll, and the list would not know where it stopped.
+              onScroll={onListScroll}
+              scrollEventThrottle={16}
+              onScrollEndDrag={onListScroll}
+              onMomentumScrollEnd={onListScroll}
+              // Someone who starts to scroll is reading: the pass still due
+              // must not pull the list from under their finger. Where they
+              // end up is for the reports that follow to say.
+              onScrollBeginDrag={() => {
+                toNewest.cancel();
+                headingUntil.current = 0;
+              }}
               onScrollToIndexFailed={info => {
                 // The row has not been measured yet: go near it, then to it.
                 flatListRef.current?.scrollToOffset({
@@ -799,6 +1010,15 @@ export function ChatScreen() {
                 }, 80);
               }}
             />
+            <NewMessagesBelow
+              count={newBelow}
+              onPress={() => {
+                atEnd.current = true;
+                setNewBelow(0);
+                toNewest.go(true);
+              }}
+            />
+            </View>
 
             {/* Typing Indicator */}
             {isOtherUserTyping && <TypingIndicator username={username} />}
@@ -842,6 +1062,7 @@ export function ChatScreen() {
         onSendAudio={handleSendAudio}
         onTyping={handleTyping}
         focusKey={replyingTo?.id ?? null}
+        restore={unsent}
         disabled={
           !!contact.data?.paused ||
           isLoading ||
@@ -865,6 +1086,8 @@ const styles = StyleSheet.create({
   messagesContainer: {
     flex: 1,
   },
+  // Holds the list and what floats over it (the "new messages below" marker).
+  listFrame: {flex: 1},
   messagesList: {
     paddingVertical: 8,
     flexGrow: 1,

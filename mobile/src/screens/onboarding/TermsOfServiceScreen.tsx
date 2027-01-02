@@ -1,20 +1,30 @@
 import React, {useState, useEffect} from 'react';
-import {View, StyleSheet, ScrollView, Linking, Pressable} from 'react-native';
+import {View, StyleSheet, ScrollView, Linking, Pressable, Text as RNText} from 'react-native';
 import {Button, Text, Checkbox, Surface, ActivityIndicator} from 'react-native-paper';
 import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {AnonymousSignupData} from '@services/authApi';
-import Markdown, {MarkdownIt} from 'react-native-markdown-display';
+import Markdown, {MarkdownIt, type RenderRules} from 'react-native-markdown-display';
 import {fetchTos} from '@services/tosApi';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {TablesFullNotice} from '@components/TablesFullNotice';
 import {useServer} from '@contexts/ServerContext';
-import {serverHost} from '@utils/serverAddress';
+import {readablePolicyPath, serverHost} from '@utils/serverAddress';
 import {TERMS_UNAVAILABLE_MESSAGE} from '@utils/serverCopy';
 
 // The selected server supplies the document. Keep its punctuation literal
 // and render only explicit Markdown links, without fetching remote images.
 const termsParser = new MarkdownIt({html: false, linkify: false, typographer: false}).disable('image');
+
+// A single line break inside a paragraph (Markdown's "soft break") is only a
+// space: the Terms file has one about every 100 characters, and the website
+// shows the paragraph flowing. The renderer's default draws each as a real new
+// line, which broke sentences in the middle on a phone. A break the file asks
+// for on purpose (two spaces or a backslash at the end of a line) is a "hard
+// break" and still starts a new line.
+const termsRules: RenderRules = {
+  softbreak: node => <RNText key={node.key}> </RNText>,
+};
 
 type TermsRouteParams = {Terms: {userData?: AnonymousSignupData}};
 
@@ -109,6 +119,7 @@ export function TermsOfServiceScreen() {
               ) : tosContent ? (
                 <Markdown
                   markdownit={termsParser}
+                  rules={termsRules}
                   style={{
                     // react-native-markdown-display's default text/link styles carry
                     // no color (falls back to RN's Android black default) — fine on
@@ -119,7 +130,9 @@ export function TermsOfServiceScreen() {
                   }}
                   onLinkPress={url => {
                     if (/^\/(?!\/)/.test(url)) {
-                      Linking.openURL(`${server}${url}`);
+                      // The Terms link to the other policies as files (/PRIVACY.md);
+                      // open the page that draws the policy instead.
+                      Linking.openURL(`${server}${readablePolicyPath(url)}`);
                     } else if (/^(https?:\/\/|mailto:)/i.test(url)) {
                       Linking.openURL(url);
                     }
@@ -205,9 +218,9 @@ export function TermsOfServiceScreen() {
                     • Report users who violate our terms{'\n'}
                     • Block users you don't wish to interact with{'\n'}
                     • We review all reports promptly{'\n'}
-                    • Automated systems may scan message and post content for
-                    safety; human moderators review content only when it is
-                    reported or flagged{'\n'}
+                    • Our own systems check text, including private messages,
+                    for safety. The Privacy Policy explains when a person may
+                    read your content{'\n'}
                     • Serious violations may be reported to authorities
                   </Text>
 

@@ -196,14 +196,14 @@ Both like routes use `authenticateSession, csrfProtection, likeLimiter` (60 like
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/conversations` | Get all conversation threads with latest message and unread count. Built from one latest-message-per-partner query and one grouped unread count (`storage.getConversations`), not the whole history. `lastMessage.audioData` is always `null` here (the list never shows audio). |
+| `GET` | `/api/conversations` | Get all conversation threads with latest message and unread count. Built from one latest-message-per-partner query and one grouped unread count (`storage.getConversations`), not the whole history. `lastMessage.audioData` is always `null` here (the list never shows audio). Leaves out people on either side of an ignore (both directions since 2027-01-02; before, the person who ignored kept the chat). The messages stay, so the chat is back when the ignore is lifted. |
 | `POST` | `/api/conversations` | Verify a conversation can be started (checks ignore status). |
 | `DELETE` | `/api/conversations/:userId` | Delete all messages in a conversation. CSRF required. |
 | `GET` | `/api/messages/:userId` | Get conversation history with a user, oldest first; marks messages as read. Returns at most the **latest 500** messages (`CONVERSATION_HISTORY_LIMIT`, `server/storage.ts`): neither client pages, so the cap keeps a very long chat from becoming one huge read. Older messages stay stored and count toward the conversation, but are not returned. Each message carries `replyTo` (see `POST /api/messages`). |
-| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery, and an FCM push when the receiver has no open connection or their app is not on screen (see `appState` below). For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments from a new account also refuse links (`400`), and a new account may post 3 times per 15 minutes (`429`). **Replies (2026-12-25):** an optional `replyToId` names the message being answered. The server keeps it only when that message belongs to the conversation between these two people (anything else is dropped silently and the message is sent as an ordinary one). Every message a client receives carries `replyToId` and `replyTo` (`{ id, senderId, preview, kind: 'text' | 'voice' }` or `null`): the quote is built by the server from the stored original (`server/messageReplies.ts`; one line, at most 140 characters, empty for a voice message), never from anything the client sends. If the original is later erased the reply stays and `replyTo` becomes `null`. Additive: `API_VERSION` is unchanged, and an older app shows a reply as an ordinary message. |
+| `POST` | `/api/messages` | Send a message via REST (mobile-app path). CSRF required. Also triggers WebSocket delivery, and an FCM push when the receiver has no open connection or their app is not on screen (see `appState` below). For an account in its first day: at most 10 **new** conversations a day (`429`; replies and existing conversations are never limited) and no link in any message during that first day (`400`; until 2026-12-22 only a first message to a stranger was checked). Since 2027-01-01 a link also needs, for every account, a confirmed email and, in a chat, 5 minutes and 10 replies from the other person; a link to a known dangerous site is refused from anyone (`400` with the reason). The WebSocket `sendMessage` path applies the same rules and answers with an `error` frame. Posts and comments refuse links from a new account or one without a confirmed email (`400`), and a new account may post 3 times per 15 minutes (`429`). **Replies (2026-12-25):** an optional `replyToId` names the message being answered. The server keeps it only when that message belongs to the conversation between these two people (anything else is dropped silently and the message is sent as an ordinary one). Every message a client receives carries `replyToId` and `replyTo` (`{ id, senderId, preview, kind: 'text' | 'voice' }` or `null`): the quote is built by the server from the stored original (`server/messageReplies.ts`; one line, at most 140 characters, empty for a voice message), never from anything the client sends. If the original is later erased the reply stays and `replyTo` becomes `null`. Additive: `API_VERSION` is unchanged, and an older app shows a reply as an ordinary message. |
 | `POST` | `/api/messages/:userId/read` | Mark all messages from a user as read. CSRF required. When something was newly read, the sender is told live (`messagesRead`, WebSocket section). |
 | `PUT` | `/api/messages/:messageId/read` | Mark a specific message as read. CSRF required. Tells the sender live in the same way. |
-| `GET` | `/api/messages/unread/count` | Get total unread message count: `{ count: number }` (a number since 2026-12-16; it used to arrive as text, e.g. `"2"`). |
+| `GET` | `/api/messages/unread/count` | Get total unread message count: `{ count: number }` (a number since 2026-12-16; it used to arrive as text, e.g. `"2"`). Same ignore rule as the conversation list, or the dot would point at a chat that is not there. |
 
 ### Ratings
 
@@ -231,6 +231,8 @@ A friendship is a **mutual-consent** relationship (request → accept), distinct
 
 **`POST /api/friends/requests` semantics** (body `{ addresseeId }`):
 A **new** request tells the other person: a live `{ type: 'friendRequest', from }` event on their connection and, when their app is off screen or they have no connection, a push (`data.type = 'friend_request'`). The silent no-op paths (repeat, declined tombstone) notify nobody.
+
+**Live friend state** (`{ type: 'friendsChanged', userId }`, since 2027-01-02). Sent to the other person after a new request, its acceptance (also by asking back) and its withdrawal; `userId` is who did it. The client reads `GET /api/friends/status/:userId`, the friends and the requests again. **Not sent** when a request is declined or a friendship ends: a block ends one too, and the blocked person must not be told at that moment. The website handles it, and the app from build 13 on (`mobile/src/services/friendState.ts`); older app versions ignore unknown event types. An event missed while the app was off screen or disconnected is not sent again, so the app reads the friends and the requests once more when it comes back (not the state on every Discover card, which would be one request per person). Pinned by `tests/integration/friendLiveEvents.test.ts`.
 
 - `400 { message: "addresseeId required" }` — missing/invalid (non-UUID) body.
 - `400 { message: "Cannot friend yourself" }` — `addresseeId === self`.
@@ -512,6 +514,7 @@ Details and caveats (shared networks, `IP_HASH_SECRET` rotation): [User and Admi
 | `PATCH` | `/api/admin/support/feature-requests/:id` | Update a feature request. CSRF required. |
 | `GET` | `/api/admin/support/faqs` | List all FAQ entries. |
 | `PATCH` | `/api/admin/support/faqs/:id` | Update a FAQ entry. CSRF required. |
+| `GET` | `/api/admin/support/question-counts` | `{ asked, unanswered, since }`: how often SupportBot was asked a question and how often it had no answer. Counts only, no text and no account. `support` permission. |
 
 ---
 
@@ -542,6 +545,10 @@ In production, the server also validates the `Origin` header against `runtimeOri
 
 The client sends `{ type: "ping", timestamp: <ms> }` every 30 seconds. The server responds with `{ type: "pong", timestamp: <ms> }`. If 3 consecutive pings go unanswered the client closes the connection to trigger reconnection.
 
+**Reconnecting in the mobile app.** Waits grow from 1 s (±12.5% jitter) and never reach more than 5 s while the app is on screen; off screen they grow to about a minute. Coming back to the app tries at once. An attempt the server has not let in (`authenticated`) within 15 s is given up and tried again. Until 2027-01-01 the long waits applied on screen too: after 15 s of airplane mode a Pixel was online again in 3 s, but the app waited up to 17 s before its next try.
+
+**The mobile app also checks the connection after every send** (`checkConnection` in `mobile/src/contexts/WebSocketContext.tsx`, since 2027-01-01). On a weak link the connection can look open while nothing comes through, and iOS moves new HTTP requests to mobile data but not this connection: two bot replies were 20 and 25 s late on an iPhone. If no frame of any kind arrives within 1.5 s of a send the app sends a `ping`; if still nothing has come after 5 s in all, it gives that connection up without waiting for it to close, connects again and reloads the open chat at once over HTTP. The `ping` is held back because every frame counts towards the limit of 30 a minute.
+
 The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`CLOSING` entries from the in-memory `wsConnections` map.
 
 ### Client → Server message types
@@ -571,6 +578,7 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 | `messageSent` | `{ message: Message }` | Confirmation to the sender that their message was persisted |
 | `typing` | `{ senderId: string, active: boolean }` | The person `senderId` is typing in their conversation with this user, or has stopped. The mobile chat shows its typing indicator for that person and hides it on `active: false`, when their message arrives, or by itself after 8 s without a further signal. The web client does not send or show it yet. |
 | `messagesRead` | `{ readerId: string }` | Sent to a **sender** when `readerId` has just read their messages, so an open chat shows "read" at once. Sent only when something was newly read (opening the conversation, `POST /api/messages/:userId/read` or `PUT /api/messages/:messageId/read`), only to the sender, and only while they are connected. It carries nothing the sender could not already see by reloading the chat. The mobile and web chats mark their own messages to `readerId` as read when it arrives. |
+| `friendsChanged` | `{ userId: string }` | `userId` asked to be friends, accepted, or withdrew a request: read the friend state with them again. Not sent for a decline or an ended friendship; see Friends above. |
 | `error` | `{ message: string }` | Error response (rate limit, invalid content, auth failure, etc.) |
 | `duelQuestion` | `{ duelId, question }` | Response to `duelGetQuestion` — the next question with server-set reveal timestamp. |
 | `duelAnswerResult` | `{ duelId, accepted, isCorrect, pointsAwarded, runComplete, basePoints, speedBonus, secondsLeft, correctAnswer }` | Response to `duelAnswer` (same shape as the REST `POST /api/duels/:id/answer`). |
@@ -610,7 +618,13 @@ Since 2026-12-16 the web chat (`client/src/components/chat/ChatWindow.tsx`, rule
 
 ### Unread count
 
-Unread message counts are not pushed over WebSocket in real time. The client polls `GET /api/messages/unread/count` and marks conversations as read by calling `POST /api/messages/:userId/read` when a chat is opened.
+Messages saved within one millisecond keep their order (`storage.createMessage` gives each its own, since 2027-01-02): a history is sorted by time and then by a random id, so TriviaBot's pairs could change places when the chat was loaded again.
+
+Unread message counts are not pushed over WebSocket. Both clients ask `GET /api/messages/unread/count` again after a message arrives (the website also every 60 s), and mark an open chat read with `POST /api/messages/:userId/read`, which covers every message from that person.
+
+**Keep this cheap.** These calls share the account's 400 requests per 15 minutes (`apiLimiter`) with almost everything else, so a busy chat that wastes them locks every tab. Until 2026-12-30 one TriviaBot answer cost about 20 requests in the app and 11 on the website, and about 20 answers were enough. Now it costs 2 (plus the message itself): one read for a burst of messages (500 ms), then one refresh of the lists (1 s), and a conversation list hidden under a chat reloads only when it is shown again. On a message, call `refreshChatLists(queryClient)` (`services/chatLists.ts` in the app, `lib/chatLists.ts` on the website); do not invalidate the two lists directly. Pinned by `mobile/src/screens/main/chatRequests.test.tsx` and `tests/unit/chatRequestsWeb.test.ts`.
+
+**Keep this cheap.** These calls share the account's 400 requests per 15 minutes (`apiLimiter`) with almost everything else, so a busy chat that wastes them locks every tab. Until 2026-12-30 one TriviaBot answer cost about 20 requests in the app and 11 on the website, and about 20 answers were enough. Now it costs 2 (plus the message itself): one read for a burst of messages (500 ms), then one refresh of the lists (1 s), and a conversation list hidden under a chat reloads only when it is shown again. On a message, call `refreshChatLists(queryClient)` (`services/chatLists.ts` in the app, `lib/chatLists.ts` on the website); do not invalidate the two lists directly. Pinned by `mobile/src/screens/main/chatRequests.test.tsx` and `tests/unit/chatRequestsWeb.test.ts`.
 
 ---
 

@@ -16,6 +16,7 @@ import { initializeTriviabot } from "./initializeTriviabot";
 import { initializeSupportbot } from "./initializeSupportbot";
 import { initializeDuelBot } from "./initializeDuelBot";
 import { initAttestation } from "./attestation";
+import { keepDangerousSitesFresh } from "./dangerousSites";
 import { db } from "./db";
 import { triviaGameSessions } from "@shared/schema";
 import { SESSION_IDLE_MS } from "./triviaConfig";
@@ -125,6 +126,7 @@ try {
 
   // Wire device-attestation verifier (reads env vars set by loadEnv/instrument).
   initAttestation();
+  keepDangerousSitesFresh();
 
   // Surface the load-bearing closed-beta control at boot. A misconfigured
   // INVITE_GATE_ENABLED silently opens signup; this line is the operator's
@@ -265,6 +267,10 @@ try {
   startObservations();
   const { startPilot } = await import("./moderationPilot");
   startPilot();
+  const { startInviteRequestCleanup } = await import("./inviteRequests");
+  startInviteRequestCleanup();
+  const { startReportEvidenceCleanup } = await import("./reportEvidenceCleanup");
+  startReportEvidenceCleanup();
 
   // Auto-complete trivia sessions idle for more than the configured window
   // (SESSION_IDLE_MS, default 24h). They are marked status='expired' — NOT

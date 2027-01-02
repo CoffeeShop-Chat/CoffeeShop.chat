@@ -20,7 +20,7 @@ GeoWhisper ships two first-party bots: **TriviaBot** and **SupportBot**. Both ar
 
 The built-in dataset (`server/seedTriviaQuestions.ts`) ships **225 hand-written sample questions**: 15 for each of the 15 interests in `shared/constants.ts#INTERESTS` (5 easy, 5 medium, 5 hard). Science, Politics, Movies, Photography and Anime were added on 2026-12-16; before that a fresh install had no questions in those five. `tests/unit/seedTriviaQuestions.test.ts` fails if an interest drops below 15 questions or loses a difficulty. The startup log reports the array's real length. This is the fallback if no external import has been run.
 
-**Current state (2026-12-16, after two quality passes):** 9,391 servable questions. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
+**Current state (2026-12-31):** 9,960 servable questions. The table below is the 2025-11-28 import, kept for history; it predates the AI-generated questions.
 
 **Quality check and clean-up, 2026-12-11.** A 1% random sample of production (121 questions) found ~98% of answers correct but two systemic problems, both fixed on production that day:
 - **Mis-filed imports.** The importers mapped whole source categories ("General Knowledge", "History", "Society & culture") to Philosophy and The Trivia API's general knowledge to Science: 678 of Philosophy's 889 questions were imports of that kind. 661 were re-filed into their real interest, 111 that fit none were switched off. Philosophy is now thin at medium (22) and hard (33).
@@ -34,6 +34,14 @@ Also switched off: 14 wrong or disputed answers. Fixed: 3 answers, 14 leftover H
 - **Joke wrong answers in easy questions** ("What does a plank strengthen? Core | Ears, Fingers, Hair"). Sonnet flagged 652 of 4,305; Opus rewrote them; a second Opus pass rejected any set with an arguably correct option. Sonnet alone was not safe here: its replacement "wrong" answers were often right (Swimming / Cycling / Rowing for "Which is a form of cardio?"). 499 rewritten (old answers in `meta.previousWrongAnswers`, marker `meta.qcJokeAnswers`), 11 flawed questions off (`meta.qc='2026-12-16-joke'`).
 - **Medium Philosophy too academic.** Opus graded 183 against the medium audience: 53 kept, 14 to easy, 66 to hard (`meta.qcDifficulty`), 50 off as specialist or arguable (`meta.qc='2026-12-16-philosophy-medium'`). Tell the grader that Philosophy also covers **mythology, religions and belief systems** (the importer files them there), or it switches those off as "not philosophy". The refill (130 questions, same mirror method as below) was reviewed by hand: 4 reversed repeats removed ("What does eudaimonia mean?" vs "Which Greek term means flourishing?": the copy check cannot see these, since the answers differ) and 10 moved to hard. Philosophy is now 175 easy / 167 medium / 221 hard.
 - **Prevention.** Generation and checking prompts state who each difficulty is for (`DIFFICULTY_AUDIENCE` in `server/ai/cliProviders.ts`) and forbid silly or joke wrong answers.
+
+**A world audience, 2026-12-31** (production 9,920 → 9,861 servable). The founder found too many baseball questions and too little cricket. Sonnet labelled every live question by who could fairly answer it, and Opus judged each one Sonnet called local. Only 78 were fair only for people from one place; the fault was **balance**: the four big US sports were 26% of Sports against 4% cricket, and 29% of Politics was about the United States.
+- **Off:** those 78 and 185 surplus ones on US sports and US politics (`meta.qc='2026-12-31-world'`, reason in `meta.qcReason`). **Added:** 204 on football, cricket, the Olympics, tennis and world politics (`meta.batch='2026-12-31-world'`). **Reworded:** "soccer" to "football" in 55 (old text in `meta.previousText`).
+- **Now:** Sports is 22% football, 13% Olympics and athletics, 12% cricket, 10% tennis and 10% for the four US sports together. The United States is 13% of Politics.
+- **Repeats:** 95 of 299 new questions repeated a live one or each other, mostly the other way round or reworded, and the import checks missed them. Give Opus both lists and ask for repeats before importing a batch.
+- **Prevention:** `WORLD_AUDIENCE` in `server/ai/cliProviders.ts` tells the author and the checker where the players live, and `npm run trivia:stats` warns when more than 20% of a topic mentions the United States (`server/triviaBalance.ts`, a rough keyword count).
+- **Backup:** `backups/trivia-questions-before-world-2026-12-31.sql.gz` on the server. The change was one transaction that checks its own counts before it commits, rehearsed on a restored copy.
+- **Movies and Music, same day** (9,861 → 9,960 servable): 100 surplus questions on American films off (`meta.qc='2026-12-31-world-2'`), 199 added (121 Movies, 78 Music; `meta.batch='2026-12-31-world-2'`) on films and music from Asia, Africa, Latin America and Europe. The United States went from 80% to 62% of Movies and from 35% to 32% of Music. Of the new questions, 51 more were dropped as repeats before the import. Backup: `backups/trivia-questions-before-world-2-2026-12-31.sql.gz`.
 
 Both causes are closed in the code: the category tables (`server/triviaImportCategories.ts`) no longer import mixed general-knowledge categories, and every import path refuses reworded copies (below).
 
@@ -211,23 +219,38 @@ Returns JSON with `status` (`healthy` / `degraded` / `unhealthy`), `questionCoun
 1. Look up username `SupportBot`.
 2. If the user exists, ensure it is in `bot_users` with `botType: 'supportbot'`.
 3. If the user does not exist, create it (no location, all interests, `bottts`-style avatar, bio: *"I help with questions, bug reports, and feature requests! Type 'help' to get started."*).
-4. Call `seedSupportFaqsIfEmpty()`.
+4. Call `seedSupportFaqs()`, which adds every stock answer whose question is not in the table yet.
 
 Unlike TriviaBot, a missing FAQ database does **not** cause a hard startup failure — the bot can still respond to `help`, `faq`, `bug:`, and `feature:` commands even with an empty FAQ table.
 
 ### FAQ Dataset (`server/seedSupportFaqs.ts`)
 
-`seedSupportFaqsIfEmpty()` seeds **13 FAQ entries** across 5 categories if the table is empty:
+`FAQ_ENTRIES` holds **50 stock answers** (six of them in Bengali) in the six topics of the FAQ menu. `seedSupportFaqs()` runs at every boot and adds the ones whose question is missing, so a new answer reaches an existing database with the next deploy.
 
-| Category | FAQs |
-|---|---|
-| account | 4 (create account, reset password, update profile, link email) |
-| features | 4 (location matching, interests, posts feed, TriviaBot guide) |
-| privacy | 2 (privacy protection, ignoring/reporting users) |
-| technical | 2 (app won't load, can't send messages) |
-| general | 1 (community guidelines) |
+| Category | Answers | About |
+|---|---|---|
+| account | 9 | creating an account, signing in on a new device, signing out, emails that do not arrive, passwords, the profile, first-day limits, deletion and export |
+| features | 16 | people nearby, interests, posts, TriviaBot and its commands, duels, ranked play and Beans, friends, badges, ratings, deleting a chat, what can be sent, Pro and Ghost Mode |
+| safety | 5 | underage accounts and pauses, threats, what happens after a report, limits and bans with appeals, the minimum age |
+| privacy | 5 | privacy in general, ignoring and reporting, who can message you, online status, what others see of your location |
+| technical | 4 | the app does not load, messages do not send, an expired session, notifications |
+| general | 4 | community guidelines, contacting a person, cost and who runs the service, other servers |
 
-Each entry has a `keywords` array used for fuzzy FAQ search.
+**The answers state product facts** (limits, labels, where a switch is), each checked against the code when it was written. `tests/integration/supportFaqs.test.ts` pins the numbers the answers quote for duels, badges, first-day limits and friends, so a changed default fails there. Labels and screens are not pinned: when one changes, change the answer.
+
+**Answers that describe a temporary state.** Change them when the state changes:
+
+- "How do ranked trivia duels and Beans work?" says device verification is not switched on (true while `PLAY_INTEGRITY_SA_JSON` and `APP_ATTEST_APP_ID` are unset).
+- "How do I turn notifications on or off?" says the website notifies only while a tab is open (true while web push is not configured).
+- "What are Pro and Ghost Mode?" says neither can be switched on (true while no client has a control for them).
+- "How do I get my account back on a new phone or browser?" sends app users to "Send Magic Link" only.
+- "Can others see when I'm online?" says the website has no switch.
+
+**The stock set is written for coffeeshop.chat**: it names that service's mail addresses and policies. Someone running their own server changes the entries with `PATCH /api/admin/support/faqs/:id`; an entry an admin has rewritten or switched off is never overwritten.
+
+**Matching** (`server/supportSearch.ts#rankFaqs`, pure). A keyword of the entry found in the message as whole words nominates it (10 points for one word, 24 for several); words shared with the entry's question add 5 each; words of the answer only break ties. Filler words are dropped first, so a keyword such as "sign in" counts as "sign". When adding an answer, run the set test: every question must find its own answer, and the listed phrasings must keep finding theirs. A question typed word for word as listed always finds its own answer.
+
+**Bengali** (since 2027-01-02). `wantsBengali()` is true for Bengali script and for Banglish (a list of common Banglish words that are not English ones). Such a question looks at the entries whose question is in Bengali; if none fits, at the English ones (a Banglish question often names its topic in English); if none fits there either, the reply is a Bengali "I don't know" with the operator's contact. An English question never gets a Bengali entry, so Bengali entries may carry English and Banglish keywords. Common Bengali endings are taken off before comparing (শহরের → শহর). A question about a threat or a child finds its own Bengali answer before the general one on blocking and reporting; the tests pin that and the labels those answers quote from the report forms. Keep keywords specific: with "switch" or "dhaka" alone, "switch to dark mode" and "who is in dhaka" got the city answer.
 
 ### SupportBot Commands Reference
 
@@ -236,10 +259,11 @@ All commands are case-insensitive.
 | Command | Behaviour |
 |---|---|
 | `help` / `?` | Displays the available command list |
-| `faq` / `faqs` | Lists FAQ categories (account, features, privacy, technical, general) |
+| `faq` / `faqs` | Lists the FAQ topics (account, features, safety, privacy, technical, general) |
+| a topic name, e.g. `safety` | Lists that topic's questions; typing one of them shows its answer |
 | `report bug: <description>` | Creates a bug report (min 10 characters). Aliases: `bug: <description>` |
 | `request feature: <description>` | Creates a feature request (min 10 characters). Aliases: `feature: <description>` |
-| Any other message | FAQ keyword search; returns best match or a "not found" reply with suggestions |
+| Any other message | FAQ keyword search; returns best match or a "not found" reply with suggestions, in Bengali when the question was |
 
 ### Bug Reports
 
@@ -271,7 +295,15 @@ Both endpoints require admin authentication (`requireAdmin` middleware) and CSRF
 
 ### FAQ Search
 
-Any message that does not match a named command is routed to `storage.searchFaqs(userMessage)`. If one or more FAQ entries match, the best match is returned with a tip to type `faq` or `help`. If no match is found, the bot responds with a friendly no-match message listing available commands.
+Any message that does not match a named command is routed to `storage.searchFaqs(userMessage)`. If one or more FAQ entries match, the best match is returned with a tip to type `faq` or `help`. If no match is found, the bot responds with a friendly no-match message listing available commands. When the server names an operator contact (admin panel, Joining tab, "Server"), that message ends with "To reach a person: …", so nobody is left without a way to a human.
+
+**Unanswered questions are counted** (`server/supportCounts.ts`). Each message that reaches the search adds one to `asked`, and one to `unanswered` when nothing matched. The two numbers and the day counting began live in the `server_settings` row `supportbot_question_counts`; the text of the question and the account are not kept there. Commands, bug reports and feature requests are not questions. Read the numbers with:
+
+```
+GET /api/admin/support/question-counts   →   { "asked": 120, "unanswered": 14, "since": "2027-01-07" }
+```
+
+A high share of unanswered questions means the stock set misses what people ask.
 
 ### Accessing SupportBot Reports in the Admin Panel
 
@@ -283,6 +315,16 @@ Any message that does not match a named command is routed to `storage.searchFaqs
 ---
 
 ## Shared Bot Behaviour
+
+**Replies do not need a live connection.** The app sends over HTTP, also while its WebSocket is down. The bot answers and saves its reply either way; without a connection the app loads the chat again to show it. Until 2026-12-31 such a message was saved and then ignored, so a bug report sent at that moment was never filed.
+
+**Commands** are read by `server/botCommands.ts` (pure, `tests/unit/botCommands.test.ts`; both bots end to end in `tests/integration/botChats.test.ts`):
+
+- During a trivia game, `restart` starts a new game and `play …`, `start` or `yes` say that a game is running. They used to be marked as wrong answers. A message that is one of the offered answers is always an answer, and a number counts as a place only on its own ("2 Fast 2 Furious" is not option 2).
+- The website and the app keep a question open after commands that do not answer it (`activeTriviaIndex` in `client/src/components/chat/TriviaTicket.tsx` and `mobile/src/utils/triviaTicket.ts`). A new command of that kind goes into both.
+- SupportBot answers must never recommend signing out, clearing cookies or deleting the app as a fix: an account without an email is lost for good.
+
+**Changing a stock FAQ answer:** the seeder only adds missing questions. Put the old text in `FAQ_ANSWERS_SHIPPED_BEFORE` (`server/seedSupportFaqs.ts`) so existing databases get the new one; an answer an admin has rewritten is left alone.
 
 - Both bots set `latitude: null`, `longitude: null`, `country: null`, `city: null` — they have no location and are matched to every user regardless of geography.
 - Both bots receive all interests (`INTERESTS` from `@shared/schema`) so they appear in every user's chat list.

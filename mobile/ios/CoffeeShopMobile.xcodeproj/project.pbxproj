@@ -12,13 +12,13 @@
 		0CC55E168C7A4CF1B50B5702 /* OFL-LICENSES.md in Resources */ = {isa = PBXBuildFile; fileRef = 8BB6B43DE5F84547B99C6EE3 /* OFL-LICENSES.md */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		4C0FFEE52EDF100200C0FFEE /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 4C0FFEE52EDF100100C0FFEE /* GoogleService-Info.plist */; };
-		61DF8F097DFA4B879A33363A /* BricolageGrotesque_600SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1A67AB0A768042569EABC727 /* BricolageGrotesque_600SemiBold.ttf */; };
+		61DF8F097DFA4B879A33363A /* BricolageGrotesque-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1A67AB0A768042569EABC727 /* BricolageGrotesque-SemiBold.ttf */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
-		7E9291F5973F4CFAA129896D /* Geist_400Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5900A0F38D1646A1A125CF4C /* Geist_400Regular.ttf */; };
+		7E9291F5973F4CFAA129896D /* Geist-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5900A0F38D1646A1A125CF4C /* Geist-Regular.ttf */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
-		8DA8651E31694FD5AB9C6EE8 /* Geist_500Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BDEF3C5F75BB4BFFAF20A63E /* Geist_500Medium.ttf */; };
+		8DA8651E31694FD5AB9C6EE8 /* Geist-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BDEF3C5F75BB4BFFAF20A63E /* Geist-Medium.ttf */; };
 		7C0FFEE5C0FFEE5C0FFEE501 /* YoungSerif-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 7C0FFEE5C0FFEE5C0FFEE502 /* YoungSerif-Regular.ttf */; };
-		D96EF5CA1A11418D9CA93281 /* JetBrainsMono_400Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono_400Regular.ttf */; };
+		D96EF5CA1A11418D9CA93281 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono-Regular.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,18 +26,18 @@
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = CoffeeShopMobile/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = CoffeeShopMobile/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = CoffeeShopMobile/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		1A67AB0A768042569EABC727 /* BricolageGrotesque_600SemiBold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = BricolageGrotesque_600SemiBold.ttf; path = ../assets/fonts/BricolageGrotesque_600SemiBold.ttf; sourceTree = "<group>"; };
+		1A67AB0A768042569EABC727 /* BricolageGrotesque-SemiBold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = BricolageGrotesque-SemiBold.ttf; path = ../assets/fonts/BricolageGrotesque-SemiBold.ttf; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-CoffeeShopMobile.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-CoffeeShopMobile.debug.xcconfig"; path = "Target Support Files/Pods-CoffeeShopMobile/Pods-CoffeeShopMobile.debug.xcconfig"; sourceTree = "<group>"; };
 		4C0FFEE52EDF100100C0FFEE /* GoogleService-Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "CoffeeShopMobile/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		5709B34CF0A7D63546082F79 /* Pods-CoffeeShopMobile.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-CoffeeShopMobile.release.xcconfig"; path = "Target Support Files/Pods-CoffeeShopMobile/Pods-CoffeeShopMobile.release.xcconfig"; sourceTree = "<group>"; };
-		5900A0F38D1646A1A125CF4C /* Geist_400Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = Geist_400Regular.ttf; path = ../assets/fonts/Geist_400Regular.ttf; sourceTree = "<group>"; };
+		5900A0F38D1646A1A125CF4C /* Geist-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = Geist-Regular.ttf; path = ../assets/fonts/Geist-Regular.ttf; sourceTree = "<group>"; };
 		5DCACB8F33CDC322A6C60F78 /* libPods-CoffeeShopMobile.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-CoffeeShopMobile.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = CoffeeShopMobile/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = CoffeeShopMobile/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		8BB6B43DE5F84547B99C6EE3 /* OFL-LICENSES.md */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "OFL-LICENSES.md"; path = "../assets/fonts/OFL-LICENSES.md"; sourceTree = "<group>"; };
 		7C0FFEE5C0FFEE5C0FFEE502 /* YoungSerif-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "YoungSerif-Regular.ttf"; path = "../assets/fonts/YoungSerif-Regular.ttf"; sourceTree = "<group>"; };
-		95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono_400Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = JetBrainsMono_400Regular.ttf; path = ../assets/fonts/JetBrainsMono_400Regular.ttf; sourceTree = "<group>"; };
-		BDEF3C5F75BB4BFFAF20A63E /* Geist_500Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = Geist_500Medium.ttf; path = ../assets/fonts/Geist_500Medium.ttf; sourceTree = "<group>"; };
+		95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = JetBrainsMono-Regular.ttf; path = ../assets/fonts/JetBrainsMono-Regular.ttf; sourceTree = "<group>"; };
+		BDEF3C5F75BB4BFFAF20A63E /* Geist-Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = Geist-Medium.ttf; path = ../assets/fonts/Geist-Medium.ttf; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -108,11 +108,11 @@
 		AAB1BAFEBDA94C14A0E49635 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono_400Regular.ttf */,
+				95BDD7E52CAF46CDA3E6B3D7 /* JetBrainsMono-Regular.ttf */,
 				7C0FFEE5C0FFEE5C0FFEE502 /* YoungSerif-Regular.ttf */,
-				1A67AB0A768042569EABC727 /* BricolageGrotesque_600SemiBold.ttf */,
-				BDEF3C5F75BB4BFFAF20A63E /* Geist_500Medium.ttf */,
-				5900A0F38D1646A1A125CF4C /* Geist_400Regular.ttf */,
+				1A67AB0A768042569EABC727 /* BricolageGrotesque-SemiBold.ttf */,
+				BDEF3C5F75BB4BFFAF20A63E /* Geist-Medium.ttf */,
+				5900A0F38D1646A1A125CF4C /* Geist-Regular.ttf */,
 				8BB6B43DE5F84547B99C6EE3 /* OFL-LICENSES.md */,
 			);
 			name = Resources;
@@ -191,11 +191,11 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
-				D96EF5CA1A11418D9CA93281 /* JetBrainsMono_400Regular.ttf in Resources */,
+				D96EF5CA1A11418D9CA93281 /* JetBrainsMono-Regular.ttf in Resources */,
 				7C0FFEE5C0FFEE5C0FFEE501 /* YoungSerif-Regular.ttf in Resources */,
-				61DF8F097DFA4B879A33363A /* BricolageGrotesque_600SemiBold.ttf in Resources */,
-				8DA8651E31694FD5AB9C6EE8 /* Geist_500Medium.ttf in Resources */,
-				7E9291F5973F4CFAA129896D /* Geist_400Regular.ttf in Resources */,
+				61DF8F097DFA4B879A33363A /* BricolageGrotesque-SemiBold.ttf in Resources */,
+				8DA8651E31694FD5AB9C6EE8 /* Geist-Medium.ttf in Resources */,
+				7E9291F5973F4CFAA129896D /* Geist-Regular.ttf in Resources */,
 				0CC55E168C7A4CF1B50B5702 /* OFL-LICENSES.md in Resources */,
 				0084D9077FFA829E7A4CDF8E /* PrivacyInfo.xcprivacy in Resources */,
 				4C0FFEE52EDF100200C0FFEE /* GoogleService-Info.plist in Resources */,
@@ -310,7 +310,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_BITCODE = NO;
 				CODE_SIGN_ENTITLEMENTS = CoffeeShopMobile/CoffeeShopMobile.entitlements;
 				INFOPLIST_FILE = CoffeeShopMobile/Info.plist;
@@ -339,7 +339,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 13;
 				CODE_SIGN_ENTITLEMENTS = CoffeeShopMobile/CoffeeShopMobile.entitlements;
 				INFOPLIST_FILE = CoffeeShopMobile/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;

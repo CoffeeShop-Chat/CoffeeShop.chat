@@ -98,6 +98,8 @@ After `npm run build`, Vite outputs the SPA to `dist/public/`. Express serves it
 
 The rule is `cacheControlFor()` in `server/staticServing.ts`, applied only to a file that is being served. `client/public/assets` is copied into `/assets` as it is and holds pictures only, so a script, style or font there always comes from the build. Until 2026-12-26 the rule sat in `server/index.ts` in front of the file handler and looked for a hexadecimal hash; Vite's hashes use the base64url alphabet, so the main script and style went out with no `Cache-Control` and were requested again on every visit, and a missing font would have been answered with a `404` marked as cacheable for a year.
 
+The policy documents (`/TOS.md`, `/PRIVACY.md`, `/CHILD-SAFETY.md`, `/DELETE-ACCOUNT.md`, `/legal/archive/*.md`) are served as Markdown files, which the website and the apps read and draw. A person who opens one of those addresses in a browser (the request's `Accept` names `text/html`) is redirected to the page that draws it (`readablePageFor()` in the same module); a program that fetches the file gets it unchanged.
+
 The `index.html` catch-all also injects per-request CSP nonces into inline `<script>` and `<style>` tags using `node-html-parser`.
 
 ---
@@ -134,7 +136,7 @@ GeoWhisper uses **httpOnly cookie sessions** — there is no JWT or `Authorizati
 On `POST /api/users/anonymous`, the server inserts a row in `users`, then inserts a row in `anonymous_sessions` (UUID token, `expiresAt`). Web and mobile clients both receive the session through the HttpOnly `sessionToken` cookie.
 
 ### Registered Users (Email)
-`POST /api/login` validates credentials against `userCredentials.passwordHash` (bcrypt). On success the same custom `sessionToken` scheme is used — a row is issued in `anonymous_sessions` and set as an httpOnly `sessionToken` cookie (not express-session; there is no `connect.sid` cookie or `sessions` table). A successful password reset invalidates the user's existing sessions.
+`POST /api/auth/login` validates credentials against `userCredentials.passwordHash` (bcrypt). On success the same custom `sessionToken` scheme is used — a row is issued in `anonymous_sessions` and set as an httpOnly `sessionToken` cookie (not express-session; there is no `connect.sid` cookie or `sessions` table). A successful password reset invalidates the user's existing sessions.
 
 ### Admin Users
 Admin login (`POST /api/admin/login` in `server/adminRoutes.ts`) creates a row in `adminSessions` (24-hour TTL). The session token is returned in a response header and must be sent as `Authorization: Bearer <token>` on subsequent admin API calls.

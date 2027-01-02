@@ -41,7 +41,7 @@ YOUR PRIVACY
 • No real name, phone number or email needed. An email is optional and lets you sign in again
 • Your exact position is never stored or shown. Others see only a broad distance range
 • No ads, and we do not sell your data
-• Download a copy of your data on our website, or delete your account in the app
+• Download a copy of your data, or delete your account, right in the app
 
 SAFETY
 • For adults only, 18 and over

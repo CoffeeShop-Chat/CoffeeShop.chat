@@ -26,7 +26,6 @@ import type {UserWithInterests} from '@shared/schema';
 import {OnboardingScreen} from '@screens/auth/OnboardingScreen';
 import {InviteScreen} from '@screens/auth/InviteScreen';
 import {LandingContainer} from '@screens/auth/LandingContainer';
-import {RegisterScreen} from '@screens/auth/RegisterScreen';
 import {LoginScreen} from '@screens/auth/LoginScreen';
 import {MagicLinkScreen} from '@screens/auth/MagicLinkScreen';
 import {ForgotPasswordScreen} from '@screens/auth/ForgotPasswordScreen';
@@ -299,11 +298,6 @@ export function AppNavigator() {
               name="Location"
               component={LocationScreen}
               options={{headerShown: true, title: 'Your Location'}}
-            />
-            <Stack.Screen
-              name="Register"
-              component={RegisterScreen}
-              options={{headerShown: true, title: 'Sign Up'}}
             />
             <Stack.Screen
               name="Login"

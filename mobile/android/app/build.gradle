@@ -99,7 +99,7 @@ android {
         applicationId "com.coffeeshopmobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 9
+        versionCode 13
         versionName "1.7"
         buildConfigField "long", "PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER", "${project.properties['PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER'] ?: 0}L"
     }

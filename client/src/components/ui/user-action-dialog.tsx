@@ -22,6 +22,7 @@ import { MessageCircle, UserX } from 'lucide-react';
 import { useLocation } from 'wouter';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/queryClient';
+import { refreshAfterIgnore } from '@/lib/ignoredPeople';
 import { useToast } from '@/hooks/use-toast';
 import { useStartChat } from '@/hooks/useStartChat';
 import { BadgeChip } from '@/components/badges/BadgeChip';
@@ -46,8 +47,7 @@ export function UserActionDialog({ open, onOpenChange, username, userId }: UserA
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/posts'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
+      refreshAfterIgnore(queryClient);
       toast({
         title: "User ignored",
         description: `You will no longer see posts from ${username}.`

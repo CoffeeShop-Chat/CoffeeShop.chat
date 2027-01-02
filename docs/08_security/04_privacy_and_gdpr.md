@@ -124,7 +124,7 @@ Security log files in production (`logs/security.log`, `logs/app.log`) are cappe
 | Chat messages | Persistent (conversation history) |
 | User reports / post reports | Retained for moderation audit trail |
 | Report evidence snapshots (`reportEvidence`) | Up to 90 days past the parent report's terminal status (or 90 days past capture if the parent report was deleted) — see retention-exception note below |
-| Invite requests (`invite_requests`) | Until admin action — no automatic expiry. `approved` rows persist as history (the requester's own account is separate); `denied` rows should be periodically purged by the operator (manual, no scheduled sweep) — see §11 below |
+| Invite requests (`invite_requests`) | 90 days after the decision (`approved` or `denied`), then deleted by an hourly job. `pending` rows stay until an admin decides — see §11 below |
 | Sign-up network hash (`users.signup_ip_hash`) | Same as the profile: deleted with the account |
 | Signup check (`signup_markers`) | Keyed digest of the existing random cookie for an hour after signup. Expired rows are ignored and swept every minute. Deleting the user removes their row. |
 | Open evasion review (`ban_evasion_reviews`) | Link to a specific ban until case resolution, case deletion or source ban deletion. Only moderators see the linked username and ban time. Case history retains the signal category without the matching values. |
@@ -159,7 +159,7 @@ Requires a valid session **and** a CSRF token. Permanently deletes the caller's 
 
 Both operations are scoped to the authenticated caller only (the user ID comes from the session, not from a request parameter), so a user can only export or erase their own account.
 
-**Post evidence.** A reported post has a separate snapshot of its text, author ID, post ID and creation time. The report remains reviewable after post or author deletion. Deleting the reporter removes the report. The daily sweep retains evidence while pending and purges it 90 days after review or dismissal, or 90 days after capture when orphaned.
+**Post evidence.** A reported post has a separate snapshot of its text, author ID, post ID and creation time. The report remains reviewable after post or author deletion. Deleting the reporter removes the report. The hourly job retains evidence while pending and purges it 90 days after review or dismissal, or 90 days after capture when orphaned.
 
 **Retention exception — report evidence snapshots.** Account erasure is not absolute: when a
 conversation report has been filed (`contextType: 'conversation'`), the captured transcript
@@ -304,7 +304,7 @@ Beans are earn-only and never sold, and the project takes no revenue, so there i
 
 ---
 
-## 11. Invite Requests — Requester PII and Manual Purge
+## 11. Invite Requests — Requester PII and Deletion
 
 Source: `shared/schema.ts` (`invite_requests` table), `server/inviteRequests.ts`, `server/adminRoutes.ts`
 
@@ -312,9 +312,10 @@ The self-serve `POST /api/invite/request` endpoint (see [Security Baseline](./01
 
 - **Minimal collection**: `email` (unique, lowercased) and an optional free-text `message` (≤500 chars, same `sanitizeText` sanitation as other user-supplied text). No IP address is stored on the row — the rate limiter's in-memory bucket is the only IP-adjacent state, and it is not persisted.
 - **No PII in audit logs**: the admin `approve`/`deny`/`delete` actions are logged via `storage.logAdminAction`, but the requester's email is deliberately **excluded** from the logged `details` — so deleting the `invite_requests` row (see next point) is a real erasure, not one that leaves the email recoverable from the audit trail.
-- **Erasure**: `DELETE /api/admin/invite-requests/:id` (admin-only, audit-logged) permanently removes the row, which also frees that email address for a fresh re-application. There is no self-serve erasure path for a requester who never created an account (they have no session to authenticate a `DELETE /api/users/me`-style request) — an erasure request from a non-applicant should be handled manually by the operator via this endpoint. Account deletion (`DELETE /api/users/me` → `storage.deleteUserCompletely`) also erases any `invite_requests` row matching the deleted account's linked email (case-insensitive; the email is read from `user_credentials`, where the app keeps it, as well as `users.email` — before 2026-12-16 only `users.email` was checked, which the app never fills, so the row was left behind), so a requester who later registers and deletes their account isn't left behind in the invite queue; requesters who never registered remain covered only by the manual purge above.
-- **Manual purge expectation**: `denied` rows have no automatic expiry or scheduled sweep (unlike report-evidence's 90-day purge job). The operator is expected to periodically delete stale `denied` rows via the admin panel as a data-minimisation practice — see [Runbooks](../05_operations/02_runbooks.md) → "Review the Invite Request Queue".
-- **Approved rows**: kept as a durable record linking the request to the minted `invite_codes` row (`inviteCodeId`); not purged automatically, since they document why a code was issued.
+- **Erasure**: `DELETE /api/admin/invite-requests/:id` (admin-only, audit-logged) permanently removes the row, which also frees that email address for a fresh re-application. There is no self-serve erasure path for a requester who never created an account (they have no session to authenticate a `DELETE /api/users/me`-style request) — an erasure request from a non-applicant should be handled manually by the operator via this endpoint. Account deletion (`DELETE /api/users/me` → `storage.deleteUserCompletely`) also erases any `invite_requests` row matching the deleted account's linked email (case-insensitive; the email is read from `user_credentials`, where the app keeps it, as well as `users.email` — before 2026-12-16 only `users.email` was checked, which the app never fills, so the row was left behind), so a requester who later registers and deletes their account isn't left behind in the invite queue; requesters who never registered are covered by the automatic deletion below.
+- **Automatic deletion** (since 2027-01-02): `purgeDecidedInviteRequests()` deletes `approved` and `denied` rows 90 days after `reviewed_at`. `startInviteRequestCleanup()` runs it at startup and then every hour, and logs only the number of rows. The Privacy Policy, Section 6, states the same 90 days; `tests/unit/legalReferences.test.ts` fails if the two differ.
+- **Undecided rows**: `pending` rows are never deleted automatically, so decide on them in reasonable time. Deny what you will not approve — the 90 days start then. See [Runbooks](../05_operations/02_runbooks.md) → "Review the Invite Request Queue".
+- **Invitation codes**: deleting a request does not revoke its code. The `invite_codes` row stays, with the account that used it, but it no longer shows who asked for it.
 
 ---
 
@@ -328,7 +329,7 @@ When a server's joining rule is `nearby` or `nearby_or_code`, a newcomer may off
 
 **Venue position.** The venue's coordinates are never returned by the public API, but the yes/no nearby check plus the public radius lets someone determined recover the position to within metres in a few minutes. This is acceptable for a public venue and is why a venue must never be a private address.
 
-Limits: a device position can be faked, so this is a convenience for real visitors, not access control. A server whose published Terms treat invitations as its age control (coffeeshop.chat's do, §2.2) must keep the `code` rule, or change its Terms and Privacy Policy first.
+Limits: a device position can be faked, so this is a convenience for real visitors, not access control. A server whose published Terms treat invitations as its age control must keep the `code` rule, or change its Terms and Privacy Policy first. coffeeshop.chat's Terms no longer do: section 1 (Beta 1.4) asks for an 18+ confirmation and says that joining may be limited.
 
 ## Age and child-safety reviews
 

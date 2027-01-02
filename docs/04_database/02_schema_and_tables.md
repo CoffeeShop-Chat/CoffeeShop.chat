@@ -224,7 +224,7 @@ Immutable, server-captured snapshot of the last messages between reporter and re
 
 **Indexes:** `report_evidence_report_idx`.
 
-**Retention:** purged 90 days after the parent report reaches a terminal status; evidence orphaned by a cascaded-away report is purged 90 days after `captured_at` (`storage.purgeExpiredReportEvidence`, daily sweep).
+**Retention:** purged 90 days after the parent report reaches a terminal status; evidence orphaned by a cascaded-away report is purged 90 days after `captured_at` (`storage.purgeExpiredReportEvidence`, at startup and hourly).
 
 ---
 
@@ -395,6 +395,8 @@ Runtime settings an admin can change without a restart. One row per key.
 A missing `join_policy` row means "use `INVITE_GATE_ENABLED`"; a row that fails validation means `code` (fails closed).
 
 A missing or unreadable `identity` row means "no name set": `GET /api/server-info` then shows the request's host name and no operator.
+
+The server writes one row no admin edits: `supportbot_question_counts` (`{ asked, unanswered, since }`, `server/supportCounts.ts`), two counters and the day counting began. It holds no text and no account.
 
 ---
 

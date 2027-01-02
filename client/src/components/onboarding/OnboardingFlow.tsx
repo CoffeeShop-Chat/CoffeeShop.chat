@@ -242,7 +242,7 @@ export function OnboardingFlow({ initialData, onComplete, onCancel }: Onboarding
 
           <div className="mt-5">
             <div className="font-mono text-[10.5px] uppercase tracking-eyebrow text-crema-text">—— set your range ——</div>
-            <h1 className="mt-2 font-display text-[42px] leading-[0.95]">How close do you want strangers?</h1>
+            <h1 className="mt-2 font-display text-[42px] leading-[0.95]">How close do you want people?</h1>
             <p className="mt-2.5 text-[15px] text-muted-foreground">
               You can change this anytime in <span className="font-mono text-[13px]">Profile · Privacy</span>.
             </p>

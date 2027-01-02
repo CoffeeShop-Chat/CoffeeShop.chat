@@ -342,6 +342,34 @@ it('lets iOS attach native cookies exactly once for signup, session checks, CSRF
   }
 });
 
+describe('signing in and resetting a password while signed out', () => {
+  beforeEach(() => {
+    for (const key of Object.keys(mockKeychain)) delete mockKeychain[key];
+  });
+
+  it.each(['/api/auth/login', '/api/auth/password-reset', '/api/auth/password-reset/tok123'])(
+    'posts to %s without a security token',
+    async endpoint => {
+      await apiClient.post(endpoint, {a: 1});
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(`${A}${endpoint}`);
+    },
+  );
+
+  it('shows why a sign-in was refused instead of "Session expired"', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({message: 'Account locked. Try again in 15 minutes.'}),
+      headers: {get: () => null},
+    });
+    await expect(apiClient.post('/api/auth/login', {})).rejects.toMatchObject({
+      status: 401,
+      message: '401: Account locked. Try again in 15 minutes.',
+    });
+  });
+});
+
 describe('a refused request keeps what the server said', () => {
   it('carries the status, the code and the wait on the error', async () => {
     fetchMock.mockResolvedValueOnce({

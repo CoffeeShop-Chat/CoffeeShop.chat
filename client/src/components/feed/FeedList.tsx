@@ -6,7 +6,8 @@ import type { UseMutationResult } from '@tanstack/react-query';
 interface FeedListProps {
   posts: PostWithAuthor[];
   isLoading: boolean;
-  feedMode: 'local' | 'global';
+  /** How far this feed reaches, in the words of its header. */
+  scope: string;
   currentUser: User;
   deletePostMutation: UseMutationResult<any, Error, string, unknown>;
   onUserClick: (userId: string, username: string) => void;
@@ -14,7 +15,7 @@ interface FeedListProps {
   onReportPost: (postId: string) => void;
 }
 
-export function FeedList({ posts, isLoading, feedMode, currentUser, deletePostMutation, onUserClick, onIgnoreUser, onReportPost }: FeedListProps) {
+export function FeedList({ posts, isLoading, scope, currentUser, deletePostMutation, onUserClick, onIgnoreUser, onReportPost }: FeedListProps) {
   return (
     <div className="space-y-3.5">
       {isLoading ? (
@@ -62,7 +63,7 @@ export function FeedList({ posts, isLoading, feedMode, currentUser, deletePostMu
           <div className="mt-5 flex items-center gap-2.5">
             <span className="h-px flex-1 bg-border" />
             <span className="font-mono text-[11px] tracking-[0.1em] text-muted-foreground">
-              showing latest 100 · {feedMode === 'local' ? '50 km' : 'global'}
+              showing latest 100 · {scope}
             </span>
             <span className="h-px flex-1 bg-border" />
           </div>

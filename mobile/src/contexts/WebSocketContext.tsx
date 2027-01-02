@@ -9,6 +9,9 @@ import React, {
 } from 'react';
 import {AppState} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
+import {queryClient} from '@services/queryClient';
+import {refreshChatLists} from '@services/chatLists';
+import {refreshFriendLists, refreshFriendState} from '@services/friendState';
 import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
 import {
@@ -39,11 +42,44 @@ interface WebSocketContextType {
   onTyping: (
     callback: (senderId: string, active: boolean) => void,
   ) => () => void;
+  /**
+   * Call when something has just been sent. If the live connection then stays
+   * silent for `SIGN_OF_LIFE_MS`, it is replaced and the chats are loaded again.
+   */
+  checkConnection: () => void;
 }
+
+/**
+ * The longest wait between two tries. Short while the app is on screen: a phone
+ * is online again about 3 s after airplane mode, and someone is waiting. The
+ * wait itself is up to an eighth longer or shorter (`calculateBackoff`).
+ */
+const MAX_WAIT_ON_SCREEN_MS = 4400;
+const MAX_WAIT_MS = 60_000;
+/** An attempt the server has not let in by then is given up. */
+const CONNECT_TIMEOUT_MS = 15_000;
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(
   undefined,
 );
+
+const CATCH_UP_INTERVAL_MS = 15_000;
+
+/**
+ * On a weak link a connection can look open while nothing comes through, and
+ * iOS moves new requests to mobile data but not this connection: two bot
+ * replies were 20 and 25 s late on an iPhone with poor Wi-Fi (2027-01-01).
+ * The heartbeat alone notices that after 90 s.
+ *
+ * So after a send the connection has to show a sign of life, any frame, within
+ * `SIGN_OF_LIFE_MS`. It is asked for one (a ping) only when nothing has come by
+ * itself after `ASK_AFTER_MS`: the server counts every frame against a limit,
+ * and a bot's reply usually comes within a second.
+ */
+const ASK_AFTER_MS = 1500;
+const SIGN_OF_LIFE_MS = 5000;
+/** A timer this much too late means the phone had paused the app meanwhile. */
+const PAUSED_MS = 2000;
 
 export function WebSocketProvider({children}: {children: ReactNode}) {
   const [socket, setSocket] = useState<WebSocket | null>(null);
@@ -74,8 +110,17 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
   // counter — the socket retries forever so it recovers whenever the network
   // returns.
   const reconnectAttempts = useRef(0);
+  // Whether this session has had a live connection before (so the next one is a
+  // reconnect).
+  const hasBeenConnectedRef = useRef(false);
+  const caughtUpAtRef = useRef(0);
   const missedHeartbeats = useRef(0);
   const maxMissedHeartbeats = 3;
+  const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The wait for a sign of life after a send: its one pending timer, or null.
+  const checkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Gives up a connection that has gone quiet; set by the connection effect.
+  const replaceRef = useRef<(ws: WebSocket) => void>(() => {});
   // Set when the server tells us the session token itself is dead
   // ('Invalid session' / 'Authentication required'). Once true, reconnecting
   // with the same stale token would just loop forever, so the onclose
@@ -144,15 +189,50 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
    * Calculate exponential backoff with jitter
    */
   const calculateBackoff = (attempt: number): number => {
-    const baseDelay = Math.min(1000 * Math.pow(2, attempt), 60000); // Max 60s
-    const jitter = baseDelay * 0.25 * (Math.random() - 0.5); // ±25%
+    const longest = appIsOnScreen(appStateRef.current)
+      ? MAX_WAIT_ON_SCREEN_MS
+      : MAX_WAIT_MS;
+    const baseDelay = Math.min(1000 * Math.pow(2, attempt), longest);
+    const jitter = baseDelay * 0.25 * (Math.random() - 0.5); // ±12.5%
     return Math.max(100, baseDelay + jitter);
   };
+
+  const endCheck = useCallback(() => {
+    if (checkTimerRef.current) {
+      clearTimeout(checkTimerRef.current);
+      checkTimerRef.current = null;
+    }
+  }, []);
+
+  const checkConnection = useCallback(() => {
+    const ws = admittedSocketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (checkTimerRef.current) return; // one check covers a burst of sends
+    const wait = (ms: number, then: () => void) => {
+      const due = Date.now() + ms;
+      checkTimerRef.current = setTimeout(() => {
+        checkTimerRef.current = null;
+        if (admittedSocketRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
+        // Paused meanwhile: the silence says nothing. Start again.
+        if (Date.now() - due > PAUSED_MS) checkConnection();
+        else then();
+      }, ms);
+    };
+    wait(ASK_AFTER_MS, () => {
+      ws.send(JSON.stringify({type: 'ping', timestamp: Date.now()}));
+      wait(SIGN_OF_LIFE_MS - ASK_AFTER_MS, () => replaceRef.current(ws));
+    });
+  }, []);
 
   /**
    * Cleanup timers
    */
   const cleanup = useCallback(() => {
+    endCheck();
+    if (connectTimerRef.current) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
@@ -162,27 +242,29 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
       heartbeatIntervalRef.current = null;
     }
     missedHeartbeats.current = 0;
-  }, []);
+  }, [endCheck]);
 
   /**
    * Start heartbeat monitoring
    */
   const startHeartbeat = useCallback(
     (ws: WebSocket) => {
-      cleanup();
+      // Not `cleanup`: the limit on being let in goes on after the line opens.
+      if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+      missedHeartbeats.current = 0;
       heartbeatIntervalRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({type: 'ping', timestamp: Date.now()}));
           missedHeartbeats.current += 1;
 
           if (missedHeartbeats.current >= maxMissedHeartbeats) {
-            console.warn('Heartbeat timeout detected - closing connection');
-            ws.close();
+            console.warn('Heartbeat timeout detected - replacing connection');
+            replaceRef.current(ws);
           }
         }
       }, 30000); // Ping every 30 seconds
     },
-    [cleanup],
+    [],
   );
 
   // WebSocket connection
@@ -202,6 +284,29 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
     }
 
     let isCleaningUp = false;
+
+    const scheduleReconnect = () => {
+      // Retry forever with exponential backoff (capped, see MAX_WAIT_MS). A chat
+      // socket should keep trying so it recovers whenever the network returns —
+      // there is no give-up state. Foregrounding the app cancels the pending
+      // backoff and retries immediately (see the AppState listener), so a user
+      // opening the app never waits out a long delay.
+      const delay = calculateBackoff(reconnectAttempts.current);
+      console.log(
+        `Reconnecting in ${Math.round(delay)}ms (attempt ${
+          reconnectAttempts.current + 1
+        })`,
+      );
+
+      setStatus('reconnecting');
+      reconnectAttempts.current += 1;
+
+      reconnectTimeoutRef.current = setTimeout(() => {
+        if (!isCleaningUp) {
+          connectWebSocket();
+        }
+      }, delay);
+    };
 
     const connectWebSocket = async () => {
       if (isCleaningUp) return;
@@ -249,8 +354,12 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         console.log('Connecting to WebSocket...');
         const ws = new WebSocket(wsUrl);
 
+        // A connection that was given up may still say something, or close,
+        // much later. By then another one has taken its place.
+        const isCurrent = () => !isCleaningUp && socketRef.current === ws;
+
         ws.onopen = () => {
-          if (isCleaningUp) return;
+          if (!isCurrent()) return;
           connectingRef.current = false;
 
           console.log('WebSocket connected');
@@ -262,7 +371,8 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         };
 
         ws.onmessage = event => {
-          if (isCleaningUp) return;
+          if (!isCurrent()) return;
+          endCheck();
 
           try {
             const data = JSON.parse(event.data);
@@ -282,6 +392,21 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
               // an established connection that later drops and reconnects starts
               // its next backoff fresh from ~1s.
               reconnectAttempts.current = 0;
+              // Messages sent while the connection was down were never handed
+              // to the open chat. The first connection has nothing to catch up on.
+              // At most once in 15 s, or a connection that keeps dropping would
+              // use up the account's requests.
+              const now = Date.now();
+              if (
+                hasBeenConnectedRef.current &&
+                now - caughtUpAtRef.current >= CATCH_UP_INTERVAL_MS
+              ) {
+                caughtUpAtRef.current = now;
+                queryClient.invalidateQueries({queryKey: ['messages']});
+                refreshChatLists(queryClient);
+                refreshFriendLists(queryClient);
+              }
+              hasBeenConnectedRef.current = true;
               // A fresh connection: the server takes it as on screen.
               admittedSocketRef.current = ws;
               reportedOnScreenRef.current = true;
@@ -309,6 +434,11 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
                 readHandlersRef.current.forEach(handler =>
                   handler(data.readerId),
                 );
+              }
+            } else if (data.type === 'friendsChanged') {
+              // A request came, was accepted or was withdrawn.
+              if (typeof data.userId === 'string' && data.userId) {
+                refreshFriendState(queryClient, data.userId);
               }
             } else if (data.type === 'error' && data.code === 'SAFETY_REVIEW') {
               sessionInvalidRef.current = true;
@@ -339,7 +469,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         };
 
         ws.onclose = event => {
-          if (isCleaningUp) return;
+          if (!isCurrent()) return;
           connectingRef.current = false;
 
           console.log('WebSocket disconnected:', event.code, event.reason);
@@ -373,30 +503,11 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
             return;
           }
 
-          // Retry forever with exponential backoff (capped at 60s). A chat
-          // socket should keep trying so it recovers whenever the network
-          // returns — there is no give-up state. Foregrounding the app cancels
-          // the pending backoff and retries immediately (see the AppState
-          // listener), so a user opening the app never waits out a long delay.
-          const delay = calculateBackoff(reconnectAttempts.current);
-          console.log(
-            `Reconnecting in ${Math.round(delay)}ms (attempt ${
-              reconnectAttempts.current + 1
-            })`,
-          );
-
-          setStatus('reconnecting');
-          reconnectAttempts.current += 1;
-
-          reconnectTimeoutRef.current = setTimeout(() => {
-            if (!isCleaningUp) {
-              connectWebSocket();
-            }
-          }, delay);
+          scheduleReconnect();
         };
 
         ws.onerror = error => {
-          if (isCleaningUp) return;
+          if (!isCurrent()) return;
           // Transient socket errors are expected (reconnect handles recovery);
           // log quietly instead of feeding dev LogBox error chips.
           console.log('WebSocket error (transient):', error);
@@ -404,11 +515,52 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
 
         socketRef.current = ws;
         setSocket(ws);
+
+        // Nothing else ends an attempt that hangs: Android waits without limit
+        // for the server's answer once the line is open.
+        connectTimerRef.current = setTimeout(() => {
+          connectTimerRef.current = null;
+          if (!isCurrent() || admittedSocketRef.current === ws) return;
+          console.log('No answer to the connection attempt, trying again');
+          socketRef.current = null;
+          connectingRef.current = false;
+          cleanup();
+          setIsConnected(false);
+          try {
+            ws.close();
+          } catch {
+            // Never opened.
+          }
+          scheduleReconnect();
+        }, CONNECT_TIMEOUT_MS);
       } catch (error) {
         console.error('Failed to connect WebSocket:', error);
         connectingRef.current = false;
         setStatus('failed');
       }
+    };
+
+    // Do not wait for the old connection to close: on a dead link the closing
+    // handshake never completes, and `onclose` would come much later.
+    replaceRef.current = ws => {
+      if (isCleaningUp || socketRef.current !== ws) return;
+      console.log('Live connection has gone quiet, replacing it');
+      socketRef.current = null;
+      admittedSocketRef.current = null;
+      cleanup();
+      setIsConnected(false);
+      setStatus('reconnecting');
+      try {
+        ws.close();
+      } catch {
+        // Already closing.
+      }
+      // Ordinary requests may still get through, so what was missed is loaded
+      // now; `authenticated` loads once more what comes in until then.
+      queryClient.invalidateQueries({queryKey: ['messages']});
+      refreshChatLists(queryClient);
+      reconnectAttempts.current = 0;
+      connectWebSocket();
     };
 
     // Fresh connection intent — start the backoff exponent from zero so the
@@ -430,6 +582,8 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
       appStateRef.current = nextState;
       reportAppState();
       if (
+        // An attempt under way goes on, with its time limit.
+        !connectingRef.current &&
         shouldReconnectOnForeground({
           appState: nextState,
           connectionStatus: connectionStatusRef.current,
@@ -537,6 +691,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
         onMessagesRead,
         sendTyping,
         onTyping,
+        checkConnection,
       }}>
       {children}
     </WebSocketContext.Provider>

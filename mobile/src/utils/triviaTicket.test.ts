@@ -1,4 +1,4 @@
-import {parseTriviaQuestion} from './triviaTicket';
+import {activeTriviaIndex, parseTriviaQuestion} from './triviaTicket';
 
 // The exact format TriviaBot emits (server/triviaGameEngine.ts#formatQuestionMessage).
 const SAMPLE = `Here's an easy question about Technology:
@@ -52,5 +52,31 @@ describe('parseTriviaQuestion', () => {
     expect(r!.difficulty).toBe('easy');
     expect(r!.interest).toBe('Food');
     expect(r!.options).toEqual(['A', 'B']);
+  });
+});
+
+describe('activeTriviaIndex', () => {
+  const bot = (content: string) => ({senderId: 'bot', content});
+  const me = (content: string) => ({senderId: 'player', content});
+
+  // "score" in the middle of a question greyed it out and called it answered.
+  it('keeps a question open after commands that do not answer it', () => {
+    const thread = [bot(SAMPLE)];
+    for (const command of ['help', '?', 'score', 'Stats', 'interests', 'set science', 'play', 'play science', 'start', 'yes']) {
+      thread.push(me(command), bot('A reply'));
+      expect(activeTriviaIndex(thread, 'bot')).toBe(0);
+    }
+  });
+
+  it('closes it on an answer, skip, stop or restart, and moves to the next question', () => {
+    for (const answer of ['4', 'Apple', 'skip', 'stop', 'restart']) {
+      expect(activeTriviaIndex([bot(SAMPLE), me(answer)], 'bot')).toBe(-1);
+    }
+    expect(activeTriviaIndex([bot(SAMPLE), me('4'), bot('Correct!'), bot(SAMPLE)], 'bot')).toBe(3);
+  });
+
+  it('finds nothing in a chat without questions', () => {
+    expect(activeTriviaIndex([], 'bot')).toBe(-1);
+    expect(activeTriviaIndex([bot('Welcome!')], 'bot')).toBe(-1);
   });
 });

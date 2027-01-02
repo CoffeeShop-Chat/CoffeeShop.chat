@@ -53,7 +53,7 @@ implementation spec: `docs/superpowers/specs/2026-07-11-mobile-cafe-quotidien-th
   a hardcoded hex outside `cafeQuotidien.ts` (and `theme/duelTokens.ts`, below).
   `LocationSelector`, the five auth/onboarding screens (Onboarding, Invite, Landing, Terms,
   Location), the six legacy auth/onboarding screens
-  (`Login`/`Register`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup`, themed in
+  (`Login`/`ForgotPassword`/`ResetPassword`/`MagicLink`/`ProfileSetup`, themed in
   the v1.2 feedback wave) **and all five main tabs** (Discover, Chats, Feed, Profile, Duels)
   are fully converted; treat any new hex literal outside the theme modules as a bug. (The
   `BadgeChip` fixed palette in `components/badgeTheme.ts` is a documented exception.)
@@ -89,8 +89,10 @@ Bundled as OFL-licensed assets (sources + licenses in
 `mobile/assets/fonts/OFL-LICENSES.md`): Bricolage Grotesque SemiBold, Geist Regular +
 Medium, JetBrains Mono Regular, and Young Serif Regular. Young Serif is the name's font
 only (`wordmarkStyle` in `theme/cafeQuotidien.ts`: "CoffeeShop.Chat" on the welcome screen,
-"Coffeeshop" in the step-2 headline); its file is named after its PostScript name
-(`YoungSerif-Regular.ttf`), so the one `fontFamily` string resolves on iOS and Android. Linked via `mobile/react-native.config.js`
+"Coffeeshop" in the step-2 headline). **Every font file is named after its PostScript name**
+(`Geist-Regular.ttf`, `JetBrainsMono-Regular.ttf`): Android finds a font by its file name, iOS by
+the PostScript name inside, and iOS falls back to its own font without a word. Until app build 11
+three of them had other names and never showed on an iPhone; `theme/fontNames.test.ts` pins it. Linked via `mobile/react-native.config.js`
 (`assets: ['./assets/fonts']`) + `react-native-asset` — Android copies the `.ttf` files into
 `android/app/src/main/assets/fonts/`; iOS registers them in `Info.plist` (`UIAppFonts`) and
 the Xcode project (`project.pbxproj`).
@@ -109,8 +111,7 @@ Screens are organised into three sub-directories that mirror the navigation flow
 |------|-------------|
 | `OnboardingScreen.tsx` | Welcome screen — first screen of the unauthenticated stack; shows an `Eyebrow` "invite only" (rule `code`) + a one-line note for every rule except `open` (via `joinApi.policyCached()`), nothing extra when open/unresolved; see "Closed-beta invite gate" and "Joining rules" below |
 | `InviteScreen.tsx` | Join gate (closed-beta invite gate) — first gating screen of the signup flow (reached from Onboarding's "Start Brewing"); see "Closed-beta invite gate" below |
-| `LoginScreen.tsx` | Email + password login |
-| `RegisterScreen.tsx` | Account registration |
+| `LoginScreen.tsx` | Email + password login (`POST /api/auth/login`); "Create New Account" leads to the normal sign-up (`InviteScreen`) |
 | `ForgotPasswordScreen.tsx` | Password reset request |
 | `ResetPasswordScreen.tsx` | New-password form (token from deep link) |
 | `MagicLinkScreen.tsx` | Magic-link login callback |
@@ -121,7 +122,7 @@ Screens are organised into three sub-directories that mirror the navigation flow
 |------|-------------|
 | `OnboardingScreen.tsx` | First-run onboarding flow |
 | `ProfileSetupScreen.tsx` | Profile creation (username, age, gender, interests, location) |
-| `TermsOfServiceScreen.tsx` | Terms of service — renders the LIVE canonical ToS (via `tosApi.fetchTos()` + `react-native-markdown-display`), falling back to a built-in summary + visible notice if the fetch fails; on accept, pre-auth signups navigate to `LocationScreen` |
+| `TermsOfServiceScreen.tsx` | Terms of service — renders the LIVE canonical ToS (via `tosApi.fetchTos()` + `react-native-markdown-display`); a `softbreak` rule draws a single line break inside a paragraph as a space, as the website does, because the library's default draws a new line and broke the hand-wrapped Terms in mid-sentence), falling back to a built-in summary + visible notice if the fetch fails; on accept, pre-auth signups navigate to `LocationScreen` Links inside the Terms to the other policies (`/PRIVACY.md`) open the page that draws them (`/privacy`, via `readablePolicyPath()`), and so do the Settings rows "Terms of Service" and "Privacy Policy": a browser shows a Markdown file as raw text. |
 | `LocationScreen.tsx` | Final pre-auth signup step (mirrors web). Runs the server's human check first when it has one (`components/HumanCheck.tsx`, a web view on `/human-check`): choose GPS / a city / anywhere via `LocationSelector`, then create the account — "anywhere" omits location fields |
 
 **`screens/server/`**
@@ -135,13 +136,13 @@ Screens are organised into three sub-directories that mirror the navigation flow
 
 | File | Description |
 |------|-------------|
-| `ActiveUsersScreen.tsx` | Nearby/active users list |
-| `ChatScreen.tsx` | Real-time chat with a user |
+| `ActiveUsersScreen.tsx` | Nearby/active users list. Loads again by itself after the phone was offline (`hooks/useRetryAfterOffline.ts`); a failed refresh keeps the people already shown |
+| `ChatScreen.tsx` | Real-time chat with a user. Lays out the newest 50 messages, all of them mounted, and offers the earlier ones 50 at a time ("Show earlier messages"); someone reading further up is not pulled down by a new message and sees a "new" marker instead (`utils/chatWindow.ts`, `utils/followEnd.ts`) |
 | `ConversationsScreen.tsx` | Conversation inbox |
 | `FeedScreen.tsx` | Local/global post feed |
 | `CreatePostScreen.tsx` | New post form |
 | `PostDetailsScreen.tsx` | Post with comments |
-| `ProfileScreen.tsx` | Own profile view |
+| `ProfileScreen.tsx` | Own profile view. Same recovery after being offline as `ActiveUsersScreen` |
 | `EditProfileScreen.tsx` | Profile editor — age/gender are **select-only** (picked from `AGE_RANGES`/`GENDERS`, no free text, so the submitted value always satisfies the server enum) and Save enables only when a field is actually dirty (a location-only edit now enables Save); the `InterestsSelector` min is scoped to 2 here vs 3 in `ProfileSetup`. Landed in the v1.2 feedback wave |
 | `SettingsScreen.tsx` | App settings, including a Server section (current server, "Switch server") and, where push cannot work, "Push notifications are not available on this server" in place of the switch |
 | `IgnoredUsersScreen.tsx` | Manage ignored users |
@@ -177,7 +178,7 @@ Shared RN UI components including `CafeTabBar` (the custom Café-themed bottom t
 | `serverStore.ts` | The one place that knows the server address: `DEFAULT_SERVER`, `getActiveServer()` / `setActiveServer()`, `knownServers()`, `fetchServerInfo()`, `loadActiveServerInfo()`; see "Choosing a server" below |
 | `legacySignInMigration.ts` | One-time move of the pre-server-choice keys (`user`, Keychain `csrf_token`) to the default server's per-server keys, so an update signs nobody out |
 | `queryClient.ts` | TanStack Query client configured for mobile (appropriate stale times and retry behaviour) |
-| `joinApi.ts` | The server's joining rule: fail-closed `policy()`, `policyCached()` (one fetch per app run; only a successful load is cached, a failed one is retried on the next call), `checkNearby(lat, lng)`; see "Joining rules" below |
+| `joinApi.ts` | The server's joining rule: `policy()` and `policyCached()` return the rule, or `null` when it could not be read (three tries, 6 s each; never a guessed rule). One fetch per app run; only a successful load is cached, a failed one is read again on the next call. `checkNearby(lat, lng)`; see "Joining rules" below |
 | `deviceLocation.ts` | `getDevicePosition()`: location permission + one fresh fix, no UI; rejects `DeviceLocationError` `denied` / `imprecise` (Android: only Approximate allowed) / `unavailable` |
 | `inviteApi.ts` | Closed-beta invite gate: fail-closed `required()`, its module-cached wrapper `requiredCached()` (one fetch per app run; no screen calls it now — the welcome and join screens use `joinApi.policyCached()`), `validate(code)`, `request({email, message?, ageAttested})`; see "Closed-beta invite gate" below |
 | `tosApi.ts` | `fetchTos()` GETs the active server's `/TOS.md` — the same static asset that server's web client renders; throws on a non-200, network failure, or empty body so the Terms screen owns the summary fallback |
@@ -237,18 +238,25 @@ and `open` skips the screen. The location check takes one fresh position (`servi
 asks `POST /api/join/check` for a yes/no, and on yes carries the position to account creation as
 `joinLatitude` / `joinLongitude`. That position is proof of presence only: the server discards it after the
 check, and the profile location is still chosen separately on the Location step. If the rule cannot be
-loaded the app behaves as `code` (fail closed); that failure is not cached, so the next screen asks
-the server again. On Android the permission request asks for fine and coarse location together: if
+read (no connection, the server restarting) the screen says "We couldn't reach the server. Check your
+connection and try again." with a **Try again** button, and the welcome screen shows neither the
+"invite only" eyebrow nor a joining note. The app never guesses a rule: until 2026-12-29 a failed read
+counted as `code`, so an open server showed the code entry during any hiccup. The server enforces the
+rule at account creation whatever the app showed. A failed read is not cached, so the next screen (or
+the button) asks the server again. On Android the permission request asks for fine and coarse location together: if
 the user chooses Approximate (coarse only) the screen asks for precise location instead of saying
 permission was denied. **iOS:** wired, and run on the simulator on 2026-12-02 (see below for what was and was not checked). `mobile/ios/Podfile` calls
 `setup_permissions(['LocationAccuracy', 'LocationWhenInUse'])` (`react-native-permissions` compiles in
 only the handlers listed; re-run `pod install` after changing the list), and
 `mobile/ios/CoffeeShopMobile/Info.plist` carries `NSLocationWhenInUseUsageDescription` plus
 `NSLocationTemporaryUsageDescriptionDictionary` → `JoinCheck` (the key `deviceLocation.ts` passes as
-`IOS_PRECISE_PURPOSE_KEY`). With "Precise: Off", `getDevicePosition` asks iOS once for precise location
+`IOS_PRECISE_PURPOSE_KEY`). It also carries `NSLocationAlwaysAndWhenInUseUsageDescription`, with the
+when-in-use sentence word for word: the app never asks for "always", but
+`react-native-geolocation-service` contains the call and Apple checks the binary (ITMS-90683, build 10).
+With "Precise: Off", `getDevicePosition` asks iOS once for precise location
 for the session and rejects `'imprecise'` if the user keeps it off; if the accuracy calls themselves
 fail it carries on to the fix, because the server decides who is nearby. `deviceLocation.test.ts` pins
-the Podfile list and both `Info.plist` strings. Simulator run (iPhone 17, iOS 26.1, debug build, local
+the Podfile list and the three `Info.plist` strings. Simulator run (iPhone 17, iOS 26.1, debug build, local
 server, location pre-granted or revoked with `xcrun simctl privacy`): inside the radius → continues;
 outside → "You need to be within 500 m …"; permission refused → "Allow it in Settings". Not checked:
 the system prompt (it cannot be tapped from a script), the "Precise: Off" path, a physical iPhone.
@@ -330,6 +338,15 @@ and is the only module that does; everything else asks `getActiveServer()`.
   `joinRuleSummary` in `utils/joinPolicy.ts`), pinned by their tests. Kept apart from the canvas
   on purpose: Settings uses the existing option rows; the "On this server" lines follow what the
   server reports, so push and Beans read "Works:" on a server that supports them.
+- **An address that redirects** (`www.coffeeshop.chat` → `coffeeshop.chat`). The app goes on with
+  the address that answered, so that is what the confirmation screen shows and what is saved. The
+  typed one would pass the check, which is a GET, and then fail at sign-up, because a 301 turns a
+  POST into a GET. If it leads back to the server in use, the screen says "You are already on this
+  server." iOS reports the final address in `response.url`. React Native on Android reports the
+  one that was asked for, so `ServerInfoAddressInterceptor.kt` (registered in `MainApplication`,
+  acts on `/api/server-info` only) passes it on in the header `X-App-Final-Url`. Jest cannot notice
+  a broken interceptor: the app would only show the typed address again. Look at it on a phone after
+  a React Native upgrade.
 - **What differs on a server that is not the default.** Push: the device token is registered only
   when the server's `features.pushProjectId` is the Firebase project the app was built with
   (`services/pushRegistration.ts`); otherwise nothing is registered and Settings says so. Bean

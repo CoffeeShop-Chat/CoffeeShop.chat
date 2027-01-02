@@ -39,6 +39,11 @@ jest.mock('@services/serverStore', () => ({
   getActiveServer: () => mockServer,
 }));
 
+const mockInvalidate = jest.fn();
+jest.mock('@services/queryClient', () => ({
+  queryClient: {invalidateQueries: (...args: unknown[]) => mockInvalidate(...args)},
+}));
+
 import {WebSocketProvider, useWebSocket} from './WebSocketContext';
 
 // ── Controllable fake WebSocket ─────────────────────────────────────────────
@@ -131,6 +136,7 @@ beforeEach(() => {
   (globalThis as unknown as {WebSocket: typeof FakeWS}).WebSocket = FakeWS;
   mockUser = {id: 'u1', username: 'tester', interests: []};
   mockLogout.mockClear();
+  mockInvalidate.mockClear();
   mockAppStateRemove.mockClear();
   mockAppStateListener = null;
   mockAppStateCurrent = 'active';
@@ -293,9 +299,9 @@ describe('WebSocketContext lifecycle', () => {
     await flush();
     expect(FakeWS.instances).toHaveLength(2);
 
-    // The pending backoff timer must have been cancelled — advancing it creates
-    // no third socket.
-    await advance(120000);
+    // The pending backoff timer must have been cancelled — advancing well past
+    // it (but not past the limit on an unanswered attempt) creates no third.
+    await advance(14_000);
     expect(FakeWS.instances).toHaveLength(2);
   });
 
@@ -564,3 +570,264 @@ describe('WebSocketContext carries "is typing" both ways', () => {
   });
 });
 
+describe('a friend request, its acceptance or its withdrawal by the other person', () => {
+  const connected = async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+  };
+  const keys = () => mockInvalidate.mock.calls.map(([arg]) => arg.queryKey);
+
+  it('reads the friend state with that person and both lists again, at once', async () => {
+    await connected();
+    await driveMessageLast({type: 'friendsChanged', userId: 'u2'});
+    expect(keys()).toEqual([['friend-status', 'u2'], ['friends'], ['friend-requests']]);
+  });
+
+  // Without a name the key would match every row of Discover: one request each.
+  it('does nothing when the event names nobody', async () => {
+    await connected();
+    await driveMessageLast({type: 'friendsChanged'});
+    await driveMessageLast({type: 'friendsChanged', userId: ''});
+    await driveMessageLast({type: 'friendsChanged', userId: 7});
+    expect(keys()).toEqual([]);
+  });
+});
+
+describe('catching up after a lost connection', () => {
+  // A message that arrived while the connection was down never reached the open
+  // chat: only coming back to the app loaded it.
+  it('reloads the chats on a reconnect, not on the first connection', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await advance(2000);
+    expect(mockInvalidate).not.toHaveBeenCalled();
+
+    await driveCloseLast();
+    await advance(5000);
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await advance(2000);
+    const keys = mockInvalidate.mock.calls.map(([arg]) => arg.queryKey[0]);
+    expect(keys.sort()).toEqual(['conversations', 'friend-requests', 'friends', 'messages', 'unread-count']);
+  });
+
+  it('does so at most once in 15 seconds, however often the connection drops', async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const reconnect = async () => {
+      await driveCloseLast();
+      await advance(3000);
+      await driveOpenLast();
+      await driveMessageLast({type: 'authenticated'});
+    };
+    const reloads = () => mockInvalidate.mock.calls.filter(([arg]) => arg.queryKey[0] === 'messages').length;
+    await reconnect();
+    await reconnect();
+    await reconnect();
+    expect(reloads()).toBe(1);
+    await advance(15_000);
+    await reconnect();
+    expect(reloads()).toBe(2);
+  });
+});
+
+// On a weak link a connection can look open while nothing comes through: two
+// bot replies were 20 and 25 s late on an iPhone (2027-01-01).
+describe('a connection that has gone quiet after a send', () => {
+  const connected = async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    last().send.mockClear();
+  };
+  const pings = (ws: FakeWS) =>
+    ws.send.mock.calls.filter(([frame]) => JSON.parse(frame as string).type === 'ping').length;
+  const reloads = () =>
+    mockInvalidate.mock.calls.filter(([arg]) => arg.queryKey[0] === 'messages').length;
+  const check = () => act(async () => ctx!.checkConnection());
+
+  it('asks the server for a sign of life, once for a burst of sends', async () => {
+    await connected();
+    await check();
+    await check();
+    expect(pings(last())).toBe(0);
+    await advance(1600);
+    expect(pings(last())).toBe(1);
+  });
+
+  // The server allows 30 frames a minute, and a bot answers within a second.
+  it('does not ask when something has come in by itself', async () => {
+    await connected();
+    await check();
+    await advance(900);
+    await driveMessageLast({type: 'newMessage', message: {id: 'm1'}});
+    await advance(10_000);
+    expect(pings(last())).toBe(0);
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+
+  it('keeps a connection that answers, with any frame', async () => {
+    await connected();
+    await check();
+    await advance(2000);
+    await driveMessageLast({type: 'messagesRead', readerId: 'u2'});
+    await advance(10_000);
+    expect(FakeWS.instances).toHaveLength(1);
+    expect(ctx?.isConnected).toBe(true);
+    expect(mockInvalidate).not.toHaveBeenCalled();
+
+    await check();
+    await advance(1600);
+    expect(pings(last())).toBe(2);
+  });
+
+  it('replaces one that says nothing for 5 s, and loads the chat at once', async () => {
+    await connected();
+    const quiet = last();
+    await check();
+    await advance(4900);
+    expect(FakeWS.instances).toHaveLength(1);
+    await advance(200);
+    await flush();
+    expect(quiet.close).toHaveBeenCalled();
+    expect(FakeWS.instances).toHaveLength(2);
+    expect(ctx?.connectionStatus).toBe('reconnecting');
+    expect(reloads()).toBe(1);
+
+    // What was sent between that reload and the new connection is loaded too.
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    expect(ctx?.isConnected).toBe(true);
+    expect(reloads()).toBe(2);
+  });
+
+  it('pays no more attention to the connection it gave up', async () => {
+    await connected();
+    const quiet = last();
+    await check();
+    await advance(5100);
+    await flush();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    const seen: unknown[] = [];
+    ctx!.onMessage(message => seen.push(message));
+    await act(async () => {
+      quiet.driveMessage({type: 'newMessage', message: {id: 'm1'}});
+      quiet.driveClose(1000, 'Replaced by a newer connection');
+    });
+    expect(seen).toEqual([]);
+    expect(ctx?.isConnected).toBe(true);
+    await advance(3000);
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('does not judge by time the phone spent asleep', async () => {
+    await connected();
+    await check();
+    // The timer fires long after it was due: the app was paused meanwhile.
+    jest.setSystemTime(Date.now() + 60_000);
+    await advance(5100);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(1);
+    await advance(5100);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('does nothing without a connection the server has let in', async () => {
+    await mount();
+    await driveOpenLast();
+    await check();
+    await advance(1600);
+    expect(pings(last())).toBe(0);
+    await driveMessageLast({type: 'authenticated'});
+    await driveCloseLast();
+    const closed = last();
+    await check();
+    await advance(1600);
+    expect(pings(closed)).toBe(0);
+  });
+
+  it('is not left waiting on a dead one by three unanswered heartbeats', async () => {
+    await connected();
+    await advance(90_000);
+    await flush();
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+});
+
+// After airplane mode a phone was online again in 3 s, but the app waited up to
+// 17 s for its next try, and after a long outage a minute (2027-01-01).
+describe('how soon it tries again', () => {
+  const failTimes = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      await driveCloseLast();
+      await advance(70_000);
+    }
+  };
+  const appStateChange = async (state: string) => {
+    mockAppStateCurrent = state;
+    await act(async () => {
+      mockAppStateListener?.(state);
+    });
+  };
+
+  it('never waits more than 5 s while the app is on screen', async () => {
+    await mount();
+    await failTimes(10);
+    const delays = reconnectDelays();
+    expect(delays).toHaveLength(10);
+    expect(Math.max(...delays)).toBeLessThanOrEqual(5000);
+    expect(Math.max(...delays)).toBeGreaterThan(3500);
+  });
+
+  it('still backs off to about a minute while it is not', async () => {
+    await mount();
+    await appStateChange('background');
+    await failTimes(10);
+    expect(reconnectDelays().slice(-1)[0]).toBeGreaterThan(50_000);
+  });
+
+  it('gives up an attempt that gets no answer in 15 s, and tries again', async () => {
+    await mount();
+    const stuck = last();
+    await advance(14_900);
+    expect(stuck.close).not.toHaveBeenCalled();
+    await advance(200);
+    expect(stuck.close).toHaveBeenCalled();
+    expect(ctx?.connectionStatus).toBe('reconnecting');
+    await advance(2000);
+    expect(FakeWS.instances).toHaveLength(2);
+
+    // What the stuck one does later changes nothing.
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+    await act(async () => stuck.driveClose(1006));
+    expect(ctx?.isConnected).toBe(true);
+    await advance(20_000);
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('counts a connection that opened but was never let in as no answer', async () => {
+    await mount();
+    await driveOpenLast();
+    await advance(15_100);
+    await advance(2000);
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('keeps that limit when the app comes back to the screen meanwhile', async () => {
+    await mount();
+    await driveCloseLast();
+    await advance(2000);
+    const stuck = last();
+    await appStateChange('background');
+    await appStateChange('active');
+    expect(FakeWS.instances).toHaveLength(2);
+    await advance(15_000);
+    expect(stuck.close).toHaveBeenCalled();
+  });
+});

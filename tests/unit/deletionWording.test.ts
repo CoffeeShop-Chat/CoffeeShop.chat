@@ -94,7 +94,9 @@ describe("the app's delete-account texts", () => {
 describe("the SupportBot answer about deleting an account", () => {
   const faqs = read("server/seedSupportFaqs.ts");
   // The entry in FAQ_ENTRIES (the list of earlier answers above it is not what people are shown).
-  const answer = faqs.slice(faqs.indexOf("question: DELETION_FAQ_QUESTION"), faqs.indexOf("How do I create an account?"));
+  // The next entry's question also appears above, among the earlier answers: look for it after this entry.
+  const start = faqs.indexOf("question: DELETION_FAQ_QUESTION");
+  const answer = faqs.slice(start, faqs.indexOf("How do I create an account?", start));
 
   it("is found in the seed entries", () => {
     expect(answer.length).toBeGreaterThan(200);

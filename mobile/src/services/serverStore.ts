@@ -112,10 +112,36 @@ export async function setActiveServer(url: string, serverInfo?: ServerInfo): Pro
 }
 
 export type ServerCheck =
-  | {outcome: 'ok'; info: ServerInfo}
+  /** `url` is the address that answered: after a redirect, not the one asked. */
+  | {outcome: 'ok'; url: string; info: ServerInfo}
   | {outcome: 'not_a_server'}
   | {outcome: 'too_new'}
   | {outcome: 'unreachable'};
+
+const INFO_PATH = '/api/server-info';
+
+/**
+ * The server address that answered, or null when it cannot be one. An address
+ * that only redirects must not be kept: a redirect turns a POST into a GET, so
+ * the check would pass and sign-up would fail.
+ *
+ * React Native on Android puts the address that was ASKED in `response.url`, so
+ * there the app's own ServerInfoAddressInterceptor.kt supplies the real one. On
+ * iOS that header could only come from the server, so it is not read.
+ */
+function answeredBy(asked: string, response: Response): string | null {
+  const own = Platform.OS === 'android' ? response.headers.get('X-App-Final-Url') : null;
+  const final = own || response.url;
+  if (!final) {
+    return asked;
+  }
+  const [address, rest] = final.split(INFO_PATH, 2);
+  if (rest === undefined || /^[^?#]/.test(rest)) {
+    return null;
+  }
+  const parsed = normalizeServerAddress(address, {allowHttp: ALLOW_HTTP});
+  return parsed.ok ? parsed.url : null;
+}
 
 /**
  * Ask a server what it is. Never throws. Plain fetch on purpose: this runs
@@ -126,7 +152,7 @@ export async function fetchServerInfo(url: string): Promise<ServerCheck> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), INFO_TIMEOUT_MS);
   try {
-    const response = await fetch(`${url}/api/server-info`, {
+    const response = await fetch(`${url}${INFO_PATH}`, {
       method: 'GET',
       headers: {Accept: 'application/json'},
       credentials: 'omit',
@@ -145,7 +171,11 @@ export async function fetchServerInfo(url: string): Promise<ServerCheck> {
       return {outcome: 'not_a_server'};
     }
     const parsed = parseServerInfo(body, API_VERSION);
-    return parsed.ok ? {outcome: 'ok', info: parsed.info} : {outcome: parsed.problem};
+    if (!parsed.ok) {
+      return {outcome: parsed.problem};
+    }
+    const answered = answeredBy(url, response);
+    return answered ? {outcome: 'ok', url: answered, info: parsed.info} : {outcome: 'not_a_server'};
   } catch {
     return {outcome: 'unreachable'};
   } finally {

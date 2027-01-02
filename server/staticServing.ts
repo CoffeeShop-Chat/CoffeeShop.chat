@@ -47,6 +47,26 @@ export function cacheControlFor(urlPath: string): string | undefined {
   return undefined;
 }
 
+const POLICY_PAGES: Record<string, string> = {
+  "/TOS.md": "/terms",
+  "/PRIVACY.md": "/privacy",
+  "/CHILD-SAFETY.md": "/child-safety",
+  "/DELETE-ACCOUNT.md": "/delete-account",
+  "/legal/archive/index.md": "/legal/archive",
+};
+
+/**
+ * The page that draws a policy file, or undefined for any other path. The
+ * same pairs as `policyHref` in client/src/lib/policyPages.ts. The result is
+ * always a fixed path on this site, never anything taken from the request
+ * beyond a plain file name.
+ */
+export function readablePageFor(urlPath: string): string | undefined {
+  if (POLICY_PAGES[urlPath]) return POLICY_PAGES[urlPath];
+  const archived = urlPath.match(/^\/legal\/archive\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\.md$/);
+  return archived && !archived[1].includes("..") ? `/legal/archive/${archived[1]}` : undefined;
+}
+
 /**
  * Static files from the built client — except the page itself. `/` and
  * `/index.html` must fall through to the HTML fallback in server/index.ts,
@@ -89,6 +109,22 @@ export function staticFiles(distPath: string): RequestHandler {
       }
       // Never kept: the same name may exist after the next deploy.
       return serve(req, res, () => res.status(404).set("Cache-Control", "no-store").type("text/plain").send("Not found"));
+    }
+    // A policy file is Markdown source, wrapped by hand: a browser shows it as
+    // raw text whose lines break in odd places on a phone. A person who opens
+    // one (a link in the app, an old bookmark) is sent to the page that draws
+    // it. A program asks without "text/html" (the apps, the site's own fetch,
+    // curl) and gets the file as before.
+    if (req.method === "GET" || req.method === "HEAD") {
+      const page = readablePageFor(req.path);
+      if (page) {
+        // The answer depends on who asks, so a cache must keep the two apart.
+        res.vary("Accept");
+        if (/\btext\/html\b/i.test(String(req.headers.accept ?? ""))) {
+          res.setHeader("Cache-Control", "no-store");
+          return res.redirect(302, page);
+        }
+      }
     }
     return serve(req, res, next);
   };

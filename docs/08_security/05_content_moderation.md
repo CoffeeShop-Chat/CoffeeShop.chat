@@ -42,8 +42,10 @@ Key properties:
   status) is lost when the parent `userReports` row cascades away with the reporter's or
   reported user's account.
 - **Retention**: purged 90 days after the parent report reaches a terminal status
-  (`dismissed` or `reviewed`), via a daily `setInterval` sweep
-  (`storage.purgeExpiredReportEvidence`, `server/routes.ts`). Pending reports are never
+  (`dismissed` or `reviewed`), by a job that runs at startup and
+  every hour (`storage.purgeExpiredReportEvidence`, started by
+  `server/reportEvidenceCleanup.ts`; until 2027-01-02 a 24-hour timer that every deploy
+  started again). Pending reports are never
   purged. Evidence **orphaned** by a cascaded-away report (parent user or post report gone)
   is purged 90 days after its own `capturedAt` instead, since there is no longer a report
   status to key off of.
@@ -119,7 +121,9 @@ an oracle that defeats the point of the block. Current call sites: `GET /api/use
 `/api/posts/local`, `/api/posts/global`, `/api/posts/:id`, and `GET /api/posts/:postId/comments`
 (post author hidden → 404; hidden authors' comments filtered out of the thread). The comment write
 path (`POST /api/posts/:postId/comments`) is gated the same way: you cannot comment on a post you
-cannot see.
+cannot see. The conversation list and the unread count apply the same rule in their own statements
+(`storage.getConversations`, `storage.getUnreadMessageCount`): the chat leaves both inboxes and is
+back, with its messages, when the ignore is lifted.
 
 The failure mode this rule exists to prevent is *partial* coverage — a route added later that
 sanitizes author fields but skips the ignore filter still renders a blocked user's content. That is

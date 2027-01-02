@@ -15,10 +15,12 @@ import {
   Appbar,
 } from 'react-native-paper';
 import {useAppTheme} from '@/theme/cafeQuotidien';
+import {useRetryAfterOffline} from '@/hooks/useRetryAfterOffline';
 import {Eyebrow} from '@components/ui/Eyebrow';
 import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
+import {refreshAfterIgnore} from '@services/afterIgnore';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {UserCard} from '@components/UserCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
@@ -35,6 +37,7 @@ import {
   trackFilterApplied,
 } from '@services/analytics';
 import {chatInChatsTab} from '@navigation/chatRoute';
+import {duelInDuelsTab} from '@navigation/duelRoute';
 import {opensChatDirectly} from '@components/userActionsDialog';
 import {discoveryRows, nextPage, type DiscoveryRow, type PeoplePage} from '@utils/discoveryList';
 
@@ -68,6 +71,7 @@ export function ActiveUsersScreen() {
     data: activeUsersData,
     isLoading,
     isError,
+    isFetching,
     error,
     refetch,
     hasNextPage,
@@ -99,16 +103,19 @@ export function ActiveUsersScreen() {
     getNextPageParam: nextPage,
     staleTime: 30000, // 30 seconds
   });
+  useRetryAfterOffline({
+    failed: isError && !isFetchNextPageError,
+    loading: isFetching && !isFetchingNextPage,
+    refetch,
+  });
 
   // Mutations for user actions
   const ignoreMutation = useMutation({
     mutationFn: async (userId: string) => {
       return await apiClient.post(`/api/users/${userId}/ignore`);
     },
-    onSuccess: () => {
-      for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
-        queryClient.invalidateQueries({queryKey: [key]});
-      }
+    onSuccess: (_result, userId) => {
+      refreshAfterIgnore(queryClient, userId);
       Alert.alert('Success', 'User has been ignored');
     },
     onError: (err: any) => {
@@ -164,10 +171,7 @@ export function ActiveUsersScreen() {
       });
       // Cross-tab navigation into the Duels stack, mirroring the Chat handler.
       // @ts-ignore - navigation types
-      navigation.navigate('Duels', {
-        screen: 'Duel',
-        params: {duelId: duel.id},
-      });
+      navigation.navigate('Duels', duelInDuelsTab(duel.id));
     } catch (err: any) {
       Alert.alert(
         'Error',
@@ -298,8 +302,8 @@ export function ActiveUsersScreen() {
       </View>
     ) : null;
 
-  // Render error state
-  if (isError && !isFetchNextPageError) {
+  // Error state. A refresh or "Load more" that fails keeps the people already on screen.
+  if (isError && !activeUsersData) {
     return (
       <View
         style={[styles.centerContainer, {backgroundColor: theme.colors.background}]}>

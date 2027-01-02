@@ -1,7 +1,8 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { db } from "./db";
 import { inviteRequests, inviteCodes } from "../shared/schema";
 import { generateCode, formatCode } from "./inviteCodes";
+import { describeDbError } from "./pgErrors";
 import { sanitizeText } from "./security";
 
 export type InviteRequestStatus = "pending" | "approved" | "denied";
@@ -91,6 +92,36 @@ export async function denyInviteRequest(id: string): Promise<"denied" | "not_fou
 export async function deleteInviteRequest(id: string): Promise<boolean> {
   const deleted = await db.delete(inviteRequests).where(eq(inviteRequests.id, id)).returning({ id: inviteRequests.id });
   return deleted.length > 0;
+}
+
+/** The Privacy Policy (Section 6) gives this number; change both together. */
+const INVITE_REQUEST_RETENTION_DAYS = 90;
+
+/**
+ * Delete requests decided more than INVITE_REQUEST_RETENTION_DAYS ago. Requests
+ * nobody has decided on stay. Like deleteInviteRequest, it does NOT revoke a minted code.
+ */
+export async function purgeDecidedInviteRequests(): Promise<number> {
+  const cutoff = new Date(Date.now() - INVITE_REQUEST_RETENTION_DAYS * 24 * 3600 * 1000);
+  const deleted = await db
+    .delete(inviteRequests)
+    .where(and(inArray(inviteRequests.status, ["approved", "denied"]), lt(inviteRequests.reviewedAt, cutoff)))
+    .returning({ id: inviteRequests.id });
+  return deleted.length;
+}
+
+/** Runs at startup too: a timer alone starts again at every deploy. */
+export function startInviteRequestCleanup(): void {
+  const run = async () => {
+    try {
+      const deleted = await purgeDecidedInviteRequests();
+      if (deleted > 0) console.log(`Deleted ${deleted} old invitation request(s)`);
+    } catch (error) {
+      console.error("Invitation request cleanup failed:", describeDbError(error));
+    }
+  };
+  void run();
+  setInterval(run, 3_600_000).unref();
 }
 
 export async function markInviteEmailSent(id: string): Promise<void> {

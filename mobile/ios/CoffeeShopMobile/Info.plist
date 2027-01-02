@@ -46,6 +46,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>CoffeeShop uses your location to show people near you and, on servers that ask for it, to confirm you are at the venue when you join.</string>
 	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
 	<dict>
 		<key>JoinCheck</key>
@@ -60,10 +62,10 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>MaterialCommunityIcons.ttf</string>
-		<string>JetBrainsMono_400Regular.ttf</string>
-		<string>BricolageGrotesque_600SemiBold.ttf</string>
-		<string>Geist_500Medium.ttf</string>
-		<string>Geist_400Regular.ttf</string>
+		<string>JetBrainsMono-Regular.ttf</string>
+		<string>BricolageGrotesque-SemiBold.ttf</string>
+		<string>Geist-Medium.ttf</string>
+		<string>Geist-Regular.ttf</string>
 		<string>YoungSerif-Regular.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>

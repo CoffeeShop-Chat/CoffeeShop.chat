@@ -29,9 +29,13 @@ beforeAll(() => {
   fs.writeFileSync(path.join(dir, "assets", "bricolage-grotesque-latin-Cv4Ce5bv.woff2"), "font-bytes");
   fs.writeFileSync(path.join(dir, "assets", "logo-cup-dark.svg"), "<svg/>");
   fs.writeFileSync(path.join(dir, "TOS.md"), "# Terms");
+  for (const name of ["PRIVACY.md", "CHILD-SAFETY.md", "DELETE-ACCOUNT.md", "notes.md"]) {
+    fs.writeFileSync(path.join(dir, name), `# ${name}`);
+  }
   fs.writeFileSync(path.join(dir, "waiting.html"), "<html>wait</html>");
   fs.mkdirSync(path.join(dir, "legal", "archive"), { recursive: true });
   fs.writeFileSync(path.join(dir, "legal", "archive", "index.md"), "# Legal document archive");
+  fs.writeFileSync(path.join(dir, "legal", "archive", "TOS-beta-1.3_2026-12-31.md"), "# Terms, an earlier version");
   app = express();
   app.use(staticFiles(dir));
   app.use("*", (_req, res) => { res.send("FALLBACK"); });
@@ -201,3 +205,72 @@ describe("compiled app shell", () => {
     expect(second).toContain('nonce="secondNonce"');
   });
 });
+
+// A policy file is Markdown source, wrapped by hand about every 100 characters.
+// A browser shows it as raw text: marks, and lines that break in odd places on
+// a phone. The app's Settings rows and the links inside the Terms open these
+// files in the browser (found by the founder on an iPhone, 2026-12-30), so a
+// person who opens one is sent to the page that draws it. A program asks
+// without "text/html" and still gets the file: the apps and the site read it.
+describe("a policy file opened in a browser", () => {
+  const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+  it.each([
+    ["/TOS.md", "/terms"],
+    ["/PRIVACY.md", "/privacy"],
+    ["/CHILD-SAFETY.md", "/child-safety"],
+    ["/DELETE-ACCOUNT.md", "/delete-account"],
+    ["/legal/archive/index.md", "/legal/archive"],
+    ["/legal/archive/TOS-beta-1.3_2026-12-31.md", "/legal/archive/TOS-beta-1.3_2026-12-31"],
+  ])("sends a person who opens %s to the readable page %s", async (file, page) => {
+    const res = await request(app).get(file).set("Accept", BROWSER);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(page);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers.vary).toMatch(/Accept/);
+  });
+
+  it.each([
+    ["the apps and the site's own fetch", "*/*"],
+    ["a program that asks for Markdown", "text/markdown, text/plain"],
+    ["a program that asks for JSON first", "application/json, */*"],
+  ])("still gives the file itself to %s", async (_who, accept) => {
+    const res = await request(app).get("/TOS.md").set("Accept", accept).expect(200);
+    expect(res.text).toBe("# Terms");
+    expect(res.headers["content-type"]).toMatch(/markdown/);
+    // A cache must not hand the redirect to a program, or the file to a browser.
+    expect(res.headers.vary).toMatch(/Accept/);
+  });
+
+  it("still gives the file to a request that names no type at all", async () => {
+    const res = await request(app).get("/legal/archive/index.md").unset("Accept").expect(200);
+    expect(res.text).toBe("# Legal document archive");
+  });
+
+  it("answers a HEAD from a browser the same way", async () => {
+    const res = await request(app).head("/PRIVACY.md").set("Accept", BROWSER);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("/privacy");
+  });
+
+  it("leaves any other Markdown file alone", async () => {
+    const res = await request(app).get("/notes.md").set("Accept", BROWSER).expect(200);
+    expect(res.text).toBe("# notes.md");
+    expect(res.headers.location).toBeUndefined();
+  });
+
+  it("redirects only a read", async () => {
+    const res = await request(app).post("/TOS.md").set("Accept", BROWSER);
+    expect(res.status).not.toBe(302);
+    expect(res.headers.location).toBeUndefined();
+  });
+
+  it("only ever redirects to a fixed page on this site", async () => {
+    for (const odd of ["/legal/archive/..%2F..%2FTOS.md", "/legal/archive/a/b.md", "/legal/archive/.md", "//evil.example/TOS.md"]) {
+      const res = await request(app).get(odd).set("Accept", BROWSER);
+      const to = res.headers.location;
+      if (to !== undefined) expect(to, odd).toMatch(/^\/(terms|privacy|child-safety|delete-account|legal\/archive(\/[A-Za-z0-9][A-Za-z0-9._-]*)?)$/);
+    }
+  });
+});
+

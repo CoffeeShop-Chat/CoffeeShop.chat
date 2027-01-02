@@ -10,6 +10,7 @@ import {
 } from 'react-native-paper';
 import {useQueryClient} from '@tanstack/react-query';
 import apiClient from '@services/apiClient';
+import {refreshAfterIgnore} from '@services/afterIgnore';
 
 const other = 'Something else (please explain below)';
 const reasons = [
@@ -76,17 +77,7 @@ export function UserReportDialog({
       );
       return;
     }
-    if (blocked) {
-      for (const key of [
-        'activeUsers',
-        'conversations',
-        'friends',
-        'friend-requests',
-        'ignoredUsers',
-      ]) {
-        queryClient.invalidateQueries({queryKey: [key]});
-      }
-    }
+    if (blocked) refreshAfterIgnore(queryClient, userId);
     const message = blocked
       ? 'This person can no longer message you.'
       : blockUser

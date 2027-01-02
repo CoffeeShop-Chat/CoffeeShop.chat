@@ -209,6 +209,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             if (typeof data.readerId === 'string' && data.readerId) {
               readHandlersRef.current.forEach(handler => handler(data.readerId));
             }
+          } else if (data.type === 'friendsChanged') {
+            // A request came, was accepted or was withdrawn: read it again.
+            void queryClient.invalidateQueries({ queryKey: ['friend-status', data.userId] });
+            void queryClient.invalidateQueries({ queryKey: ['friends'] });
+            void queryClient.invalidateQueries({ queryKey: ['friend-requests'] });
           } else if ((data.type === "error" && data.clientId) || (typeof data.type === "string" && data.type.startsWith("voiceNote"))) {
             signalHandlersRef.current.forEach((handler) => handler(data));
           } else if (data.type === 'duelChallenge' || data.type === 'duelComplete') {

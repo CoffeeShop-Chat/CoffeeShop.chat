@@ -28,7 +28,6 @@ React Native Android application for CoffeeShop.Chat with complete feature parit
 
 **Phase 2:**
 - ✅ OnboardingScreen with all authentication options
-- ✅ RegisterScreen for email/password registration
 - ✅ LoginScreen for email/password login
 - ✅ MagicLinkScreen for passwordless login
 - ✅ Deep link handling for email verification (`coffeeshop://verify?token=xxx`)
@@ -349,7 +348,7 @@ mobile/
 
 ## Café Quotidien fonts — iOS type known-unverified
 
-The five bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plist `UIAppFonts` + pbxproj resources), **but the theme's `fontFamily` strings are Android-only names** (all except Young Serif, the name's font, whose file is named after its PostScript name `YoungSerif-Regular` so that one string resolves on both platforms; not yet seen on an iPhone screen): Android resolves a family by TTF *filename* (`BricolageGrotesque_600SemiBold` etc.), while iOS resolves by the font's *internal* family/PostScript name (`Bricolage Grotesque SemiBold`, `Geist`, `JetBrains Mono`, …) — the two do not match. On iOS the Café type will therefore NOT resolve (dev builds log "Unrecognized font family"; release silently falls back to San Francisco) until the families are `Platform.select`ed or the TTF name tables are patched to match the filenames. Android is the beta target; treat iOS typography as known-broken, not done.
+The five bundled TTFs (`mobile/assets/fonts/`) are registered for iOS (Info.plist `UIAppFonts` + pbxproj resources), **but the theme's `fontFamily` strings are Android-only names** (all except Young Serif, the name's font, whose file is named after its PostScript name `YoungSerif-Regular` so that one string resolves on both platforms; not yet seen on an iPhone screen): Android resolves a family by TTF *filename* (`BricolageGrotesque-SemiBold` etc.), while iOS resolves by the font's *internal* family/PostScript name (`Bricolage Grotesque SemiBold`, `Geist`, `JetBrains Mono`, …) — the two do not match. On iOS the Café type will therefore NOT resolve (dev builds log "Unrecognized font family"; release silently falls back to San Francisco) until the families are `Platform.select`ed or the TTF name tables are patched to match the filenames. Android is the beta target; treat iOS typography as known-broken, not done.
 
 ---
 
@@ -508,6 +507,12 @@ per host name and ignore the port: `10.0.2.2:5001` (the dev default) and
 9. On the second server, start sign-up, stop that server before the Terms step, continue: the
    Terms step shows an error and "Try again" with Accept disabled; start the server, Try again.
 
+One step uses the real address, in a release build, and changes nothing there. On
+`coffeeshop.chat`, type `www.coffeeshop.chat` and press Check server. Expected: "You are already on
+this server." If the confirmation screen opens with the `www` address, the final address after a
+redirect is not reaching the app (on Android: `ServerInfoAddressInterceptor.kt`). Do not press its
+button. Repeat after every React Native upgrade.
+
 Last run: 2026-12-09, Android emulator, debug build 1.5 — every step above passed.
 
 Tips learned on that run: type addresses slowly (`adb shell input text` drops characters in this
@@ -596,7 +601,7 @@ Verify (joining rules — nearby):
 
 Verify (Terms — live ToS + offline fallback):
 1. On `Terms`, confirm a brief loader is shown then the live document renders (`fetchTos()` hits
-   `GET /TOS.md`) — spot-check it contains `Version: Beta-1.3` (the hardcoded summary fallback
+   `GET /TOS.md`) — spot-check it contains `Version: Beta-1.4` (the hardcoded summary fallback
    below does not have a version string, so this line alone disambiguates which one rendered).
 2. Reproduce the offline/fallback path: reach `Terms` (past invite validation, which needs the
    network), then make `GET /TOS.md` fail — either toggle emulator airplane mode

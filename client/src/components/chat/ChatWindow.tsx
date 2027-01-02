@@ -21,6 +21,11 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
+import { refreshChatLists } from '@/lib/chatLists';
+import { coalesce } from '@/lib/coalesce';
+import { ignoredNotice, refreshAfterIgnore } from '@/lib/ignoredPeople';
+import { withoutArrived } from '@/lib/stillSending';
+import { useToast } from '@/hooks/use-toast';
 import { markOwnMessagesRead } from '@/lib/readReceipts';
 import { useUser } from '@/contexts/UserContext';
 import { useWebSocket } from '@/contexts/WebSocketContext';
@@ -76,6 +81,9 @@ function DayDivider({ label }: { label: string }) {
   );
 }
 
+// Long enough for TriviaBot's two messages (the result and the next question).
+const MARK_READ_DELAY_MS = 500;
+
 export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [messageInput, setMessageInput] = useState('');
   useEffect(() => {
@@ -94,6 +102,10 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [acting, setActing] = useState(false);
   const { sendMessage, onMessage, onMessageSent, onMessagesRead, onSignal, isConnected, connectionStatus } = useWebSocket();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
+  // The words of each typed message by its temporary id, to give them back if
+  // the server refuses it.
+  const typedRef = useRef(new Map<string, string>());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   // Replying to one particular message: the message being answered, and the
   // original that is ringed for a moment after a click on its quote.
@@ -111,7 +123,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   }, []);
 
   // Fetch conversation messages
-  const { data: conversationMessages = [] } = useQuery({
+  const { data: loadedMessages } = useQuery({
     queryKey: ['/api/messages', userId],
     queryFn: ({ signal, queryKey }) =>
       readChatHistory(userId, signal, queryClient.getQueryData(queryKey) !== undefined) as Promise<Message[]>,
@@ -119,6 +131,26 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     // While the socket is down, replies can't arrive live: check every 10 s.
     refetchInterval: isConnected ? false : 10_000,
   });
+  const conversationMessages = useMemo(() => loadedMessages ?? [], [loadedMessages]);
+
+  // Loaded again, for example after a lost connection: a message whose
+  // confirmation never came may be in the history now. Show it once.
+  const loadedRef = useRef<{ userId: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!loadedMessages) return;
+    const before = loadedRef.current;
+    loadedRef.current = { userId, ids: new Set(loadedMessages.map(m => m.id)) };
+    if (before?.userId === userId) setNewMessages(prev => withoutArrived(prev, loadedMessages, before.ids));
+  }, [loadedMessages, userId]);
+
+  // A friend request or its answer may have been missed while it was down.
+  const wasConnected = useRef(isConnected);
+  useEffect(() => {
+    if (isConnected && !wasConnected.current) {
+      void queryClient.invalidateQueries({ queryKey: ['friend-status', userId] });
+    }
+    wasConnected.current = isConnected;
+  }, [isConnected, userId, queryClient]);
 
   // Get other user info from the server directly
   const { data: otherUser, refetch: refetchUser } = useQuery({
@@ -184,7 +216,29 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     setNewMessages(prev => prev.filter(m => m.id !== event.clientId));
     void contact.refetch();
     setNotice(event.message);
+    const typed = typedRef.current.get(event.clientId);
+    if (typed) setMessageInput(prev => prev || typed);
   }), [onSignal, userId]);
+
+  // Mark this person's messages as read: one request for a burst of them (the
+  // server marks the whole chat), then the list and the tab's dot follow.
+  const readMarker = useMemo(() => coalesce(() => {
+    apiRequest('POST', `/api/messages/${userId}/read`, undefined)
+      .then(() => refreshChatLists(queryClient))
+      .catch(error => console.error('Failed to mark messages as read:', error));
+  }, MARK_READ_DELAY_MS), [userId, queryClient]);
+  const readMarkerRef = useRef(readMarker);
+  useEffect(() => {
+    readMarkerRef.current = readMarker;
+    // Leaving within that moment must not lose it.
+    return () => readMarker.flush();
+  }, [readMarker]);
+
+  // Loading a chat marks it read on the server, so the tab's dot can go.
+  const openedUnread = conversationMessages.some(m => m.senderId === userId && !m.isRead);
+  useEffect(() => {
+    if (openedUnread) refreshChatLists(queryClient);
+  }, [openedUnread, userId, queryClient]);
 
   // Set up WebSocket message handler
   useEffect(() => {
@@ -211,19 +265,13 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           return [...prev, newMessage];
         });
         
-        // Mark incoming messages as read and invalidate queries
+        // The person is viewing this chat, so an incoming message is read.
         // Using setTimeout to avoid state update during render
         if (newMessage.senderId === currentUserId) {
-          setTimeout(async () => {
-            // Mark this message as read since user is viewing the chat
-            try {
-              await apiRequest('PUT', `/api/messages/${newMessage.id}/read`, undefined);
-            } catch (error) {
-              console.error('Failed to mark message as read:', error);
-            }
-            
-            queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
-            queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+          // They can write to me: an earlier "Unable to send…" may be out of date.
+          setNotice('');
+          readMarkerRef.current.schedule();
+          setTimeout(() => {
             // Invalidate rating eligibility - user may now be able to rate the conversation partner
             queryClient.invalidateQueries({ queryKey: ['/api/ratings/can-rate', userIdRef.current] });
           }, 0);
@@ -239,14 +287,17 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     if (!onMessageSent || !user) return;
     
     const cleanup = onMessageSent((sentMessage) => {
-      // Replace optimistic message with real message
+      // Replace optimistic message with real message: one, as the same words
+      // can be on their way twice.
       setNewMessages(prev => {
+        let replaced = false;
         return prev.map(msg => {
           // If it's a temp message with same content, replace it
-          if (msg.id.startsWith('temp-') && 
+          if (!replaced && msg.id.startsWith('temp-') && 
               msg.senderId === sentMessage.senderId && 
               msg.receiverId === sentMessage.receiverId &&
               msg.content === sentMessage.content) {
+            replaced = true;
             return { ...sentMessage, sender: user };
           }
           return msg;
@@ -255,7 +306,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
       
       // Refresh the chat list so a brand-new (sent-only) conversation appears immediately,
       // without waiting for the recipient to reply or the 60s fallback refetch.
-      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      refreshChatLists(queryClient);
 
       // Invalidate rating eligibility when we send a message - may now meet criteria to rate
       // userIdRef contains the conversation partner ID which matches ClickableStarRating's queryKey
@@ -281,6 +332,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   // Reset new messages when switching conversations and reload messages
   useEffect(() => {
     setNewMessages([]);
+    typedRef.current.clear();
     setNotice("");
     setQuietAfter(0);
     // Refetch messages when switching conversations
@@ -294,10 +346,11 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
   // Core send: optimistic add + WebSocket send. Shared by the composer and the
   // TriviaBot ticket (tapping an answer key sends its number as a message).
-  const sendContent = (content: string, replyTo: Message | null = null) => {
+  const sendContent = (content: string, { replyTo = null, typed = false }: { replyTo?: Message | null; typed?: boolean } = {}) => {
     if (!content || !canSend) return;
     setNotice('');
     const tempId = `temp-${Date.now()}`;
+    if (typed) typedRef.current.set(tempId, content);
 
     const optimisticMessage: Message & { sender?: User } = {
       id: tempId,
@@ -344,7 +397,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     const content = messageInput.trim();
     if (!content || !canSend) return;
     setMessageInput('');
-    sendContent(content, replyingTo);
+    sendContent(content, { replyTo: replyingTo, typed: true });
     setReplyingTo(null);
   };
 
@@ -415,9 +468,8 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     try {
       setActing(true);
       await apiRequest('POST', `/api/users/ignore`, { userId });
-      queryClient.invalidateQueries({ queryKey: ['/api/users/active'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/friends'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      refreshAfterIgnore(queryClient);
+      toast({ title: 'User ignored', description: ignoredNotice(otherUser?.username ?? 'This person') });
       setShowIgnoreAlert(false);
       onBack();
     } catch {

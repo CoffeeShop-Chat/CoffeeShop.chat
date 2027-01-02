@@ -86,7 +86,7 @@ client/
                            #   useSignupFull.ts — polls GET /api/signup/status every 30 s while the tab is visible
                            #   useVoiceNote.ts — sender-side orchestration: wires recorder + WebRTC sender
                            #     session + state machine + WebSocket signaling; one hook per open conversation
-    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: `loadJoinPolicy` with three tries that reports an unreadable rule instead of guessing one, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
+    └── lib/               # Utilities: queryClient, apiClient, analytics, avatar helpers, joinPolicy (joining rule: `loadJoinPolicy` with three tries that reports an unreadable rule instead of guessing one, copy, location check, admin form), serverIdentity (admin form for the server's name and operator), stillSending (drops a temporary chat row once the reloaded history holds the message), profileSection (the feed's "Change" link opens the location settings), errorText (`serverSentence`: the server's own sentence from a refused request, without the status code), accountCopy (sign-out risk, and when "Sign out anyway" deletes the account)
                            #   duelApi.ts — typed fetch helpers for the /api/duels endpoints
                            #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints
                            #   beansApi.ts — bundle catalog (mirrors server) + /api/me/beans order helpers
@@ -139,6 +139,7 @@ server/
 ├── loadEnv.ts            # Loads .env before any module is imported
 ├── initializeTriviabot.ts# Seeds and warms the TriviaBot bot user on startup
 ├── initializeSupportbot.ts# Seeds and warms the SupportBot bot user on startup
+├── botCommands.ts        # What a message to TriviaBot or SupportBot asks for (pure)
 ├── initializeDuelBot.ts  # Seeds the rating-neutral DuelBot used as async fallback opponent
 ├── duelConfig.ts         # Tunable duel constants (question count, timer, scoring weights, etc.)
 ├── duelScoring.ts        # Speed-weighted point calculation for duel answers
@@ -157,11 +158,13 @@ server/
 ├── joinPolicy.ts            # Joining rule: stored policy (server_settings), evaluateJoin, haversine nearby check
 ├── discoveryOrder.ts        # Order of the people list: match groups, daily shuffle, first-page mix (pure)
 ├── aroundDiscovery.ts       # Widening of the people list in quiet areas (24-hour snapshot, steps)
+├── dangerousSites.ts        # Daily public list of phishing sites, kept in memory; refuses links to them
 ├── newAccount.ts            # First-day rules (new-conversation cap, no links, post cap), link detection, real-location-change test
 ├── repeatMessages.ts       # Keyed fingerprints of a message, to refuse the same text sent to many people
 ├── turnstile.ts            # Sign-up human check (Cloudflare Turnstile): keys, token check, the apps' /human-check page
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
-├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
+├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent, startInviteRequestCleanup (deletes decided requests after 90 days) — backs the admin review queue in server/adminRoutes.ts
+├── reportEvidenceCleanup.ts # Deletes report evidence 90 days after the review: at startup, then hourly
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
 ├── badgeConfig.ts        # Env-tunable badge thresholds: BADGE_MIN_ANSWERS/BADGE_MIN_ACCURACY/BADGE_ACTIVE_WINDOW_DAYS
 ├── badgeRoutes.ts        # GET /api/me/badges — own-progress endpoint (per-category answers/accuracy/state)
@@ -179,7 +182,9 @@ server/
 ├── fetchTriviaFromAPI.ts  # Fetches trivia from Open Trivia DB (npm run fetch:trivia)
 ├── fetchTriviaFromTheTriviaAPI.ts # Fetches all The Trivia API categories (npm run fetch:thetriviaapi)
 ├── triviaImportStats.ts   # Prints trivia DB statistics (npm run trivia:stats)
-├── seedSupportFaqs.ts     # Seeds SupportBot FAQ entries
+├── seedSupportFaqs.ts     # SupportBot's stock answers; adds the missing ones at every boot
+├── supportCounts.ts       # Counts questions put to SupportBot and the ones without an answer (no text kept)
+├── httpTimeouts.ts        # Keeps idle connections longer than the proxy in front reuses them (HTTP_KEEP_ALIVE_SECONDS)
 ├── moderationNotices.ts   # SupportBot moderation notices — warn/restrict DMs; DI-initialized from routes
 ├── contentFlagger.ts      # Pure local keyword scanner (scanText) — csae, solicitation, contact, link, scam, slur
 ├── contentFlaggerTerms.ts # Operator-editable word lists for the flagger
@@ -255,7 +260,8 @@ mobile/
                       #     note for every rule except `open` (joinApi.policyCached())
                       #   auth/InviteScreen.tsx — join gate, first gating screen of signup; renders by
                       #     joining rule (code entry + request-an-invitation form / "I'm here" location
-                      #     check / both); fail-closed rule via joinApi.policyCached() (shared with the
+                      #     check / both; a "couldn't reach the server" state with Try again when the rule cannot be read);
+                      #     rule via joinApi.policyCached() (shared with the
                       #     welcome screen)
                       #   onboarding/TermsOfServiceScreen.tsx — renders the LIVE canonical ToS
                       #     (tosApi.fetchTos() + react-native-markdown-display), summary fallback offline
@@ -275,6 +281,9 @@ mobile/
                       #   BadgeProgress.tsx — own-progress cards (react-native-paper idiom)
                       #   AvatarTile.tsx — card avatar tile: resolveAvatarUrl → PNG proxy render with
                       #     stamp-initial fallback (never blank)
+                      #   EarlierMessages.tsx — above the oldest message a chat shows: "Show earlier messages",
+                      #     or the mark of the conversation's beginning
+                      #   NewMessagesBelow.tsx — "3 new" marker over the chat list for someone reading further up
                       #   ui/ — Café Quotidien design primitives: Eyebrow.tsx (mono uppercase
                       #     micro-label), WarnCallout.tsx (boxed warn-toned callout)
     ├── contexts/     # ServerContext (loads the server choice first; a switch remounts everything below),
@@ -293,7 +302,7 @@ mobile/
                       #   duelApi.ts — typed fetch helpers for the /api/duels endpoints (mobile)
                       #   friendsApi.ts — typed fetch helpers for the /api/friends endpoints (mobile)
                       #   badgesApi.ts — typed fetch helper for GET /api/me/badges
-                      #   joinApi.ts — the server's joining rule: fail-closed policy(), module-cached
+                      #   joinApi.ts — the server's joining rule: policy() (null when it cannot be read, never a guess), module-cached
                       #     policyCached() (a failed load is not cached), checkNearby(lat, lng); copy lives in utils/joinPolicy.ts
                       #   deviceLocation.ts — getDevicePosition(): permission + one fresh fix, no UI
                       #   inviteApi.ts — closed-beta invite gate: fail-closed required() + its module-cached
@@ -311,8 +320,12 @@ mobile/
                       #   serverCopy.ts — pure: choose-a-server messages, pushAllowed / attestationAllowed,
                       #     the "On this server" lines
                       #   botUtils.ts — isBot() predicate for identifying bot usernames
+                      #   chatWindow.ts — pure: which messages a chat lays out (the newest 50, more on request), what stands
+                      #     above them, and SERVER_HISTORY_LIMIT (pinned to the server's by tests/unit/chatHistoryLimitMirror.test.ts)
+                      #   followEnd.ts — going to a chat's newest message: only for a reason (a message, the frame changing),
+                      #     and for a short while after one; never because the list merely changed size
                       #   signupHold.ts / apiError.ts — refused-as-full helpers (refusalKind, countdown text) and the ApiError the client throws
-                      #   joinPolicy.ts — pure joining-rule helpers: fail-closed parsing, rule-dependent copy,
+                      #   joinPolicy.ts — pure joining-rule helpers: readPublicJoinPolicy (null for anything that is not a rule), rule-dependent copy,
                       #     joinRefusalAlert (no native imports, so screens can use it under Jest)
 ```
 

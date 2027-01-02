@@ -50,5 +50,5 @@ export default function AvatarTile({name, avatarUrl, size, radius, isBot}: Props
 
 const styles = StyleSheet.create({
   fallback: {alignItems: 'center', justifyContent: 'center'},
-  initial: {color: STAMP_INITIAL_COLOR, fontFamily: 'BricolageGrotesque_600SemiBold'},
+  initial: {color: STAMP_INITIAL_COLOR, fontFamily: 'BricolageGrotesque-SemiBold'},
 });

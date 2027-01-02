@@ -84,10 +84,13 @@ export function ChooseServerScreen() {
     setChecking(true);
     try {
       const result = await fetchServerInfo(normalized.url);
-      if (result.outcome === 'ok') {
+      if (result.outcome === 'ok' && result.url === server) {
+        // e.g. www.coffeeshop.chat, which redirects to the server already in use.
+        setError(ALREADY_HERE_MESSAGE);
+      } else if (result.outcome === 'ok') {
         // Switching happens on the next screen, after the person has seen who runs the server.
         // @ts-ignore - navigation types
-        navigation.navigate('ConfirmServer', {url: normalized.url, info: result.info});
+        navigation.navigate('ConfirmServer', {url: result.url, info: result.info});
       } else if (result.outcome === 'too_new') {
         setTooNew(true);
       } else {
