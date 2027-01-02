@@ -88,7 +88,7 @@ describe("seedSupportFaqs", () => {
   // 43. Production held the old texts, so each must be replaced there, and the
   // keywords must come along: "invite code" found nothing before.
   it("brings every corrected stock answer, with its keywords, to a database that holds an old one", async () => {
-    expect(Object.keys(FAQ_ANSWERS_SHIPPED_BEFORE)).toHaveLength(11);
+    expect(Object.keys(FAQ_ANSWERS_SHIPPED_BEFORE)).toHaveLength(12);
     for (const [question, earlier] of Object.entries(FAQ_ANSWERS_SHIPPED_BEFORE)) {
       const current = FAQ_ENTRIES.find((f) => f.question === question)!;
       expect(current, question).toBeDefined();
