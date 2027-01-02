@@ -32,8 +32,8 @@ beforeEach(async () => {
   changed.mockReset();
   [a, b] = [await createAuthedUser(), await createAuthedUser()];
 });
-const ask = (from: TestUser, to: TestUser) =>
-  request(routes).post("/api/friends/requests").set("Cookie", cookie(from)).send({ addresseeId: to.id }).expect(200);
+const ask = (from: TestUser, to: TestUser, status = 200) =>
+  request(routes).post("/api/friends/requests").set("Cookie", cookie(from)).send({ addresseeId: to.id }).expect(status);
 const answer = (me: TestUser, from: TestUser, what: "accept" | "decline") =>
   request(routes).post(`/api/friends/requests/${from.id}/${what}`).set("Cookie", cookie(me)).expect(200);
 const remove = (me: TestUser, other: TestUser) =>
@@ -66,7 +66,8 @@ describe("live friend events", () => {
     await ask(a, b);
     changed.mockReset();
     await answer(b, a, "decline");
-    await ask(a, b); // the silent no-op after a decline
+    // Asking again is refused, and b hears nothing of it.
+    await ask(a, b, 403);
     expect(changed).not.toHaveBeenCalled();
 
     const c = await createAuthedUser();
@@ -81,6 +82,6 @@ describe("live friend events", () => {
     changed.mockImplementation(() => { throw new Error("socket is gone"); });
     await ask(a, b);
     await answer(b, a, "accept");
-    expect(await storage.getFriendStatus(a.id, b.id)).toBe("friends");
+    expect((await storage.getFriendState(a.id, b.id)).status).toBe("friends");
   });
 });

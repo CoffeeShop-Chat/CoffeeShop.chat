@@ -221,16 +221,18 @@ A friendship is a **mutual-consent** relationship (request → accept), distinct
 |--------|------|---------|
 | `POST` | `/api/friends/requests` | Send a friend request. Body: `{ addresseeId }`. CSRF + `friendRequestLimiter` (30/hr). See semantics below. |
 | `POST` | `/api/friends/requests/:userId/accept` | Accept the incoming pending request **from `:userId`** (the requester's user id — exactly the `id` returned in `GET /api/friends/requests`; caller is the addressee). Returns `200 { status: "friends" }`; `404` if no matching pending request from that user; `403` if the caller is already at `FRIENDS_CAP` (500). CSRF required. |
-| `POST` | `/api/friends/requests/:userId/decline` | Decline the incoming pending request **from `:userId`** (caller is the addressee). Returns `200 { status: "declined" }` and leaves a **silent tombstone** (`status='declined'`) — the requester gets no notification and a re-request is a silent no-op. `404` if no matching pending request from that user. CSRF required. |
-| `DELETE` | `/api/friends/:userId` | Remove a friendship (or any pending request) in either direction. Idempotent — returns `200 { ok: true }` even if none existed. CSRF required. |
+| `POST` | `/api/friends/requests/:userId/decline` | Decline the incoming pending request **from `:userId`** (caller is the addressee). Returns `200 { status: "declined" }`. The row stays (`status='declined'`) and stops that requester from asking again; they get no notification. See "Who may ask again". `404` if no matching pending request from that user. CSRF required. |
+| `DELETE` | `/api/friends/:userId` | End a friendship, take back one's own pending request, or decline the other's. Never lifts a lock on asking (see "Who may ask again"). Idempotent — returns `200 { ok: true }` even if there was nothing. CSRF required. |
 | `GET` | `/api/friends` | List accepted friends. Returns `{ friends: [ <friend profile> ] }`. |
 | `GET` | `/api/friends/requests` | List **incoming** pending requests. Returns `{ requests: [ <friend profile of the requester> ] }`. |
 
 > **Friend profile shape** (`sanitizeFriendUser` + per-row interests): `{ id, username, avatarUrl, ageRange, gender, bio, city, country, averageRating, ratingCount, isPro, interests[], primaryBadge, badgeCount }`. **No latitude/longitude, no distance, no presence/last-seen** — coarse `city`/`country` text only. `interests` is the user's public interest list (one query per row, bounded by `FRIENDS_CAP`).
-| `GET` | `/api/friends/status/:userId` | Directed friendship status from the caller's perspective. Returns `{ status: 'none' \| 'pending_out' \| 'pending_in' \| 'friends' }`. |
+| `GET` | `/api/friends/status/:userId` | Directed friendship status from the caller's perspective. Returns `{ status: 'none' \| 'pending_out' \| 'pending_in' \| 'friends', canRequest: boolean }`; `canRequest` is false with `none` when only the other person may ask. |
+
+**Who may ask again** (founder decision 2027-01-02). Whoever declined or removed the other last is the only one who can send the next request. X removes Y: only X can ask. Y declines that request: only Y can ask, and so on; accepting ends it and clears any lock. Stored as a row in the direction that may **not** ask, `status` `declined` or `removed`. Taking a request back, the removal endpoint, and ignoring someone and undoing it all leave the lock in place. If both directions hold one (possible before this rule), the later one counts, so a pair is never stuck. Ignoring a friend ends the friendship and leaves no lock, so after the ignore is lifted either may ask. The person who may not ask gets no event or notification; their `Add friend` is greyed out with the reason. App versions up to build 13 show a normal button and the server refuses. Pinned by `tests/integration/friends.test.ts`.
 
 **`POST /api/friends/requests` semantics** (body `{ addresseeId }`):
-A **new** request tells the other person: a live `{ type: 'friendRequest', from }` event on their connection and, when their app is off screen or they have no connection, a push (`data.type = 'friend_request'`). The silent no-op paths (repeat, declined tombstone) notify nobody.
+A **new** request tells the other person: a live `{ type: 'friendRequest', from }` event on their connection and, when their app is off screen or they have no connection, a push (`data.type = 'friend_request'`). A refused request notifies nobody.
 
 **Live friend state** (`{ type: 'friendsChanged', userId }`, since 2027-01-02). Sent to the other person after a new request, its acceptance (also by asking back) and its withdrawal; `userId` is who did it. The client reads `GET /api/friends/status/:userId`, the friends and the requests again. **Not sent** when a request is declined or a friendship ends: a block ends one too, and the blocked person must not be told at that moment. The website handles it, and the app from build 13 on (`mobile/src/services/friendState.ts`); older app versions ignore unknown event types. An event missed while the app was off screen or disconnected is not sent again, so the app reads the friends and the requests once more when it comes back (not the state on every Discover card, which would be one request per person). Pinned by `tests/integration/friendLiveEvents.test.ts`.
 
@@ -242,7 +244,7 @@ A **new** request tells the other person: a live `{ type: 'friendRequest', from 
 - `409 { message: "Already friends" }` — already friends (`status='friends'`).
 - `409 { message: "Request already sent" }` — a pending outbound request already exists (`pending_out`).
 - `200 { status: "friends" }` — a **reverse** pending request existed (`pending_in`); sending one back **auto-accepts** it.
-- `200 { status: "pending" }` (silent) — a prior **declined** tombstone from the caller to this addressee exists; the call is a silent no-op (no new request, no re-ping).
+- `403 { message: "Only <username> can send a friend request." }` — the addressee declined or removed the caller last. (Until 2027-01-02 a repeat after a decline was a silent `200`.)
 - `403 { message: "Friends limit reached" }` — the caller is already at `FRIENDS_CAP` (500).
 - `200 { status: "pending" }` — otherwise a new pending request is created.
 

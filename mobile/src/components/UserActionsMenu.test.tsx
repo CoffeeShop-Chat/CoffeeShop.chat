@@ -100,6 +100,19 @@ describe('UserActionsMenu (person sheet)', () => {
     expect(h.onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it('offers "Remove friend" to friends only, after Rate and apart from Report and Ignore', () => {
+    expect(render().texts).not.toContain('Remove friend');
+    act(() => tree!.unmount());
+    const h = {...handlers(), onRemoveFriend: jest.fn()};
+    const {texts, press} = render(h);
+    const order = ['Rate', 'Remove friend', 'Report', 'Ignore'].map(label => texts.indexOf(label));
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    press('Remove friend');
+    expect(h.onRemoveFriend).toHaveBeenCalledTimes(1);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('can be dragged: the sheet answers vertical drags and leaves taps alone', () => {
     render();
     const sheet = tree!.root.findAll(

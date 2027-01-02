@@ -57,6 +57,10 @@ export const FAQ_ANSWERS_SHIPPED_BEFORE: Record<string, string[]> = {
   "How do ranked trivia duels and Beans work?": [
     'Both players must choose ranked in the official mobile app and pass verification throughout the duel. Otherwise the match is casual with no Beans or rating change. Answer on your own without AI, lookups or outside help. Correct answers earn a small speed bonus. You get the full bonus for the first few seconds.',
   ],
+  // until a friend could be removed without ignoring them (2027-01-02)
+  "How do I add a friend?": [
+    "Use “Add friend” on a person. Website: in the menu on their row in the Active tab, or at the top of your chat with them. App: on their card in Discover, or on their profile sheet. They get a request, and you are friends once they accept. Your friends and requests: Profile → Friends on the website, Profile → Settings → Friends in the app. Without a verified email you can have up to 20 friends; with one, up to 500. Being friends does not show them where you are or when you are online. Ignoring someone ends the friendship.",
+  ],
   // until links needed a confirmed email and a real chat (2027-01-01)
   "What limits does a new account have?": [
     "For its first 24 hours an account has a few limits. It can start up to 10 new conversations a day; replies, and chats with friends, do not count. It cannot send or post links. It can publish 3 posts every 15 minutes. After the first day: up to 40 new conversations a day, links are allowed, and 10 posts every 15 minutes. Linking an email does not remove these limits.",
@@ -310,7 +314,7 @@ export const FAQ_ENTRIES: InsertSupportFaqEntry[] = [
   },
   {
     question: "How do I add a friend?",
-    answer: "Use “Add friend” on a person. Website: in the menu on their row in the Active tab, or at the top of your chat with them. App: on their card in Discover, or on their profile sheet. They get a request, and you are friends once they accept. Your friends and requests: Profile → Friends on the website, Profile → Settings → Friends in the app. Without a verified email you can have up to 20 friends; with one, up to 500. Being friends does not show them where you are or when you are online. Ignoring someone ends the friendship.",
+    answer: "Use “Add friend” on a person. Website: in the menu on their row in the Active tab, or at the top of your chat with them. App: on their card in Discover, or on their profile sheet. They get a request, and you are friends once they accept. Your friends and requests: Profile → Friends on the website, Profile → Settings → Friends in the app. Without a verified email you can have up to 20 friends; with one, up to 500. Being friends does not show them where you are or when you are online. To remove a friend, open the three dots on their card in your friends list and choose Remove friend. After that only you can send a new request. If someone declines your request, you cannot send them another. Ignoring someone also ends the friendship.",
     category: 'features',
     keywords: ["friend", "friends", "add friend", "friend request", "unfriend", "remove friend", "friends list"],
     isActive: true

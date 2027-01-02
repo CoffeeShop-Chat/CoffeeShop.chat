@@ -39,6 +39,7 @@ import { readChatHistory } from '@/lib/chatHistory';
 import { chatSendRoute } from '@/lib/chatSendRoute';
 import { TriviaTicket, parseTriviaQuestion, activeTriviaIndex } from '@/components/chat/TriviaTicket';
 import { AddFriend } from '@/components/friends/AddFriend';
+import { RemoveFriendDialog, RemoveFriendItem } from '@/components/friends/RemoveFriendDialog';
 import { BadgeChip } from '@/components/badges/BadgeChip';
 import { VoiceNoteMarker } from '@/components/chat/voiceNote/VoiceNoteMarker';
 import { VoiceNoteComposerButton } from '@/components/chat/voiceNote/VoiceNoteComposerButton';
@@ -95,6 +96,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
   const [newMessages, setNewMessages] = useState<(Message & { sender?: User })[]>([]);
   const [showDeleteAlert, setShowDeleteAlert] = useState(false);
   const [showIgnoreAlert, setShowIgnoreAlert] = useState(false);
+  const [removingFriend, setRemovingFriend] = useState(false);
   const [showReportDialog, setShowReportDialog] = useState(false);
   const { user, authReady } = useUser();
   const [notice, setNotice] = useState('');
@@ -584,7 +586,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
             </div>
             {!contact.data?.paused && !otherIsBot && (
               <div className="mt-1.5">
-                <AddFriend userId={userId} size="sm" />
+                <AddFriend userId={userId} username={otherUser.username} size="sm" />
               </div>
             )}
             <div className="mt-1 space-y-1 text-xs text-muted-foreground">
@@ -676,6 +678,7 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
               <Star className="w-4 h-4 mr-2" />
               Add to favorites
             </DropdownMenuItem>
+            {!otherIsBot && <RemoveFriendItem userId={userId} onSelect={() => setRemovingFriend(true)} />}
             {/* Report and Ignore make no sense for the built-in bots. */}
             {!otherIsBot && (
               <DropdownMenuItem onClick={() => setShowReportDialog(true)} data-testid="menuitem-report-user">
@@ -907,6 +910,10 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {removingFriend && (
+        <RemoveFriendDialog userId={userId} username={otherUser.username} onClose={() => setRemovingFriend(false)} />
+      )}
 
       {/* Ignore User Alert */}
       <AlertDialog open={showIgnoreAlert} onOpenChange={setShowIgnoreAlert}>

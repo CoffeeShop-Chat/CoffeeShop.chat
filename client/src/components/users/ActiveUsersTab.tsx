@@ -24,6 +24,7 @@ import { isBot } from '@/lib/botUtils';
 import { arrangePeople, distanceLabel as distanceText, peopleLabel, type PeoplePage } from '@/lib/discoveryList';
 import { botAvatar } from '@/lib/avatar';
 import { AddFriend } from '@/components/friends/AddFriend';
+import { RemoveFriendDialog, RemoveFriendItem } from '@/components/friends/RemoveFriendDialog';
 import { BadgeChip } from '@/components/badges/BadgeChip';
 import { serverSentence } from '@/lib/errorText';
 import { refreshAfterIgnore } from '@/lib/ignoredPeople';
@@ -52,6 +53,7 @@ function ActiveUserCard({
   const startChat = useStartChat();
   const meta = discoveryMeta(activeUser);
   const [reportOpen, setReportOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   return (
     <div className="flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-card">
@@ -145,7 +147,7 @@ function ActiveUserCard({
           {!userIsBot && (
             <>
               <div className="px-1.5 py-1" onClick={(e) => e.stopPropagation()}>
-                <AddFriend userId={activeUser.id} size="sm" />
+                <AddFriend userId={activeUser.id} username={activeUser.username} size="sm" />
               </div>
               <DropdownMenuSeparator />
             </>
@@ -167,6 +169,7 @@ function ActiveUserCard({
               {isChallenging ? 'Starting duel…' : 'Challenge to duel'}
             </DropdownMenuItem>
           )}
+          {!userIsBot && <RemoveFriendItem userId={activeUser.id} onSelect={() => setRemoving(true)} />}
           {/* Report and Ignore are for people, not the built-in bots. */}
           {!userIsBot && (
             <DropdownMenuItem
@@ -193,6 +196,13 @@ function ActiveUserCard({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
+      {removing && (
+        <RemoveFriendDialog
+          userId={activeUser.id}
+          username={activeUser.username}
+          onClose={() => setRemoving(false)}
+        />
       )}
       {!userIsBot && (
         <UserReportDialog

@@ -63,8 +63,8 @@ export function registerFriendRoutes(app: Express, deps: {
   authenticateSession: RequestHandler; csrfProtection: RequestHandler;
   apiLimiter: RequestHandler; friendRequestLimiter: RequestHandler;
   /** Tell the other person a request arrived (live event, and a push when their
-   *  app is off screen). Called only for a NEW request, never for the silent
-   *  no-op paths, so a declined person is not pinged again. */
+   *  app is off screen). Called only for a NEW request, never for a
+   *  refused one. */
   notifyFriendRequest?: (addresseeId: string, fromUsername: string) => void;
   /** Tell `userId`'s open page to read its friend state with `otherId` again:
    *  after a new request, its acceptance and its withdrawal. Never after a
@@ -96,7 +96,7 @@ export function registerFriendRoutes(app: Express, deps: {
         return res.status(403).json({ message: "Unable to friend this user" });
       }
 
-      const status = await storage.getFriendStatus(me.id, addresseeId);
+      const { status, canRequest } = await storage.getFriendState(me.id, addresseeId);
       if (status === "friends") return res.status(409).json({ message: "Already friends" });
       if (status === "pending_out") return res.status(409).json({ message: "Request already sent" });
       if (status === "pending_in") {
@@ -110,16 +110,22 @@ export function registerFriendRoutes(app: Express, deps: {
         return res.json({ status: "friends" });
       }
 
-      // status === 'none'. A this-direction declined tombstone => silent no-op.
-      const mine = await storage.getDirectedFriendship(me.id, addresseeId);
-      if (mine && mine.status === "declined") {
-        return res.json({ status: "pending" });
+      // Whoever declined or removed the other last is the only one who can ask
+      // (founder decision 2027-01-02; before, a repeat was a silent no-op).
+      if (!canRequest) {
+        return res.status(403).json({ message: `Only ${addressee.username} can send a friend request.` });
       }
 
       if (await storage.countFriends(me.id) >= friendsCapFor(me)) {
         return res.status(403).json({ message: capMessage(me) });
       }
-      await storage.createFriendRequest(me.id, addresseeId);
+      if (!await storage.createFriendRequest(me.id, addresseeId)) {
+        // Something changed since the state was read a moment ago.
+        const now = await storage.getFriendState(me.id, addresseeId);
+        return now.status === "none"
+          ? res.status(403).json({ message: `Only ${addressee.username} can send a friend request.` })
+          : res.status(409).json({ message: "Request already sent" });
+      }
       // Friend requests used to arrive without a sign: the other person only
       // found one by opening Discover or Friends (launch test, 2026-12-25).
       try { deps.notifyFriendRequest?.(addresseeId, me.username); } catch { /* never fails the request */ }
@@ -166,9 +172,16 @@ export function registerFriendRoutes(app: Express, deps: {
   app.delete("/api/friends/:userId", authenticateSession, csrfProtection, apiLimiter, async (req, res) => {
     try {
       const me = (req as any).user;
-      const withdrawn = (await storage.getDirectedFriendship(me.id, req.params.userId))?.status === "pending";
-      await storage.deleteFriendship(me.id, req.params.userId);
-      if (withdrawn) tellChanged(req.params.userId, me.id);
+      const other = req.params.userId;
+      if (!await storage.endFriendship(me.id, other)) {
+        if (await storage.withdrawFriendRequest(me.id, other)) {
+          tellChanged(other, me.id);
+        } else {
+          // Their open request: dropping it is declining it.
+          const incoming = await storage.getDirectedFriendship(other, me.id);
+          if (incoming) await storage.declineFriendRequest(incoming.id, me.id);
+        }
+      }
       res.json({ ok: true });
     } catch (error) {
       console.error("Delete friendship error:", error);
@@ -201,7 +214,7 @@ export function registerFriendRoutes(app: Express, deps: {
   app.get("/api/friends/status/:userId", authenticateSession, apiLimiter, async (req, res) => {
     try {
       const me = (req as any).user;
-      res.json({ status: await storage.getFriendStatus(me.id, req.params.userId) });
+      res.json(await storage.getFriendState(me.id, req.params.userId));
     } catch (error) {
       console.error("Friend status error:", error);
       res.status(500).json({ message: "Failed to load status" });

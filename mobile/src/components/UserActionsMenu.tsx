@@ -30,6 +30,8 @@ interface UserActionsMenuProps {
   onRate: () => void;
   onReport: () => void;
   onIgnore: () => void;
+  /** Given only when the two are friends: adds "Remove friend". */
+  onRemoveFriend?: () => void;
   /** Opened from inside the chat with this person: no "Send message" (you are
    *  already there). */
   inChat?: boolean;
@@ -55,6 +57,7 @@ export function UserActionsMenu({
   onRate,
   onReport,
   onIgnore,
+  onRemoveFriend,
   inChat = false,
   children,
 }: UserActionsMenuProps) {
@@ -63,6 +66,7 @@ export function UserActionsMenu({
   const actions = actionsFor(user.username).filter(
     action => !(inChat && action === 'message'),
   );
+  if (onRemoveFriend) actions.push('removeFriend');
   const { shown, more } = shownInterests(user.interests);
 
   // Swipe down to close. The sheet follows the finger; letting go either
@@ -266,7 +270,16 @@ export function UserActionsMenu({
               false,
               !actions.includes('rate'),
             )}
-            {row('rate', 'Rate', 'star-outline', onRate, false, true)}
+            {row('rate', 'Rate', 'star-outline', onRate, false, !onRemoveFriend)}
+            {onRemoveFriend &&
+              row(
+                'removeFriend',
+                'Remove friend',
+                'account-minus-outline',
+                onRemoveFriend,
+                false,
+                true,
+              )}
           </View>
 
           <View style={[styles.group, styles.groupApart, group]}>

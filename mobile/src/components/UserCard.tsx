@@ -170,7 +170,7 @@ export function UserCard({
           {/* Actions Row — Add-friend affordance (discovery only, non-bot users) */}
           {showAddFriend && !isBot(user.username) && (
             <View style={[styles.actionsRow, {borderTopColor: theme.colors.outline}]}>
-              <AddFriend userId={user.id} compact />
+              <AddFriend userId={user.id} username={user.username} compact />
             </View>
           )}
         </Card.Content>

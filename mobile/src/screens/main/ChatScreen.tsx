@@ -39,6 +39,8 @@ import {MessageBubble} from '@components/MessageBubble';
 import {MessageInput} from '@components/MessageInput';
 import {TypingIndicator} from '@components/TypingIndicator';
 import {RateUserDialog} from '@components/RateUserDialog';
+import {RemoveFriendDialog} from '@components/RemoveFriendDialog';
+import {friendStatusQuery} from '@services/friendsApi';
 import {ChatPersonHeader} from '@components/ChatPersonHeader';
 import {ChatIntroCard} from '@components/ChatIntroCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
@@ -177,6 +179,7 @@ export function ChatScreen() {
   const [acting, setActing] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [personOpen, setPersonOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
   const {isConnected, onMessage, onMessagesRead, onTyping, sendTyping, checkConnection} =
     useWebSocket();
@@ -189,6 +192,13 @@ export function ChatScreen() {
   // chat to remember. A failed load leaves the name alone. A bot has no card,
   // but its picture comes from the same answer: without it the header showed
   // a letter tile where the chat list shows the bot's picture.
+  // Read when the card opens: no event says that the other person ended the
+  // friendship, and by default nothing is ever read again.
+  const friendState = useQuery({
+    ...friendStatusQuery(userId),
+    enabled: personOpen && !isBot(username),
+    staleTime: 30000,
+  });
   const card = useQuery({
     queryKey: ['person-card', userId, user?.id],
     queryFn: () => personCardApi.get(userId),
@@ -910,7 +920,8 @@ export function ChatScreen() {
           onChallenge={challengeToDuel}
           onRate={() => setRateOpen(true)}
           onReport={() => setReportOpen(true)}
-          onIgnore={ignorePerson}>
+          onIgnore={ignorePerson}
+          onRemoveFriend={friendState.data?.status === 'friends' ? () => setRemoveOpen(true) : undefined}>
           <View style={styles.personMore} testID="chat-person-more">
             <Text variant="bodySmall" testID="chat-person-rating" style={{color: theme.colors.onSurfaceVariant}}>
               {ratingText(person)}
@@ -923,7 +934,7 @@ export function ChatScreen() {
                 {person.bio}
               </Text>
             )}
-            <AddFriend userId={userId} />
+            <AddFriend userId={userId} username={username} />
           </View>
         </UserActionsMenu>
       )}
@@ -934,6 +945,9 @@ export function ChatScreen() {
           username={username}
           onDismiss={() => setRateOpen(false)}
         />
+      )}
+      {removeOpen && (
+        <RemoveFriendDialog userId={userId} username={username} onDismiss={() => setRemoveOpen(false)} />
       )}
       {/* Messages List */}
       <View style={[styles.messagesContainer, {backgroundColor: theme.colors.background}]}>

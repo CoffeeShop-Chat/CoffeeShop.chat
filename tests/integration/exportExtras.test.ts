@@ -62,6 +62,16 @@ describe("data export: friends", () => {
     expect(friends.find((f: any) => f.userId === third.id)).toMatchObject({ direction: "received", status: "declined" });
   });
 
+  it("lists a friendship that ended as that, not as a request", async () => {
+    await db.insert(friendships).values([
+      { requesterId: other.id, addresseeId: me.id, status: "removed", respondedAt: new Date() },
+      { requesterId: me.id, addresseeId: third.id, status: "removed", respondedAt: new Date() },
+    ]);
+    const { friends } = await exportOf(me);
+    expect(friends.find((f: any) => f.userId === other.id)).toMatchObject({ direction: null, status: "removed by you", requestedAt: null });
+    expect(friends.find((f: any) => f.userId === third.id)).toMatchObject({ direction: null, status: "friendship ended", respondedAt: null });
+  });
+
   it("does not say whether a request the person sent was declined or is unanswered", async () => {
     await db.insert(friendships).values([
       { requesterId: me.id, addresseeId: other.id, status: "declined", respondedAt: new Date() },

@@ -1,7 +1,7 @@
 import {isBot} from '@utils/botUtils';
 import {distanceLabel, saidFacts} from '@utils/personFacts';
 
-export type UserAction = 'message' | 'challenge' | 'rate' | 'report' | 'ignore';
+export type UserAction = 'message' | 'challenge' | 'rate' | 'removeFriend' | 'report' | 'ignore';
 
 const EVERY_ACTION: UserAction[] = ['message', 'challenge', 'rate', 'report', 'ignore'];
 

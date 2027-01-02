@@ -1,17 +1,21 @@
-import React, {useState} from 'react';
-import {View, StyleSheet, FlatList, RefreshControl} from 'react-native';
-import {Appbar, Text, Card, Chip, Button, ActivityIndicator} from 'react-native-paper';
+import React, {useEffect, useRef, useState} from 'react';
+import {AccessibilityInfo, FlatList, Platform, RefreshControl, StyleSheet, View} from 'react-native';
+import {Appbar, Text, Card, Chip, Button, ActivityIndicator, Icon, IconButton, Menu} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigation} from '@react-navigation/native';
 import {friendsApi, type FriendUser} from '@services/friendsApi';
 import {refreshFriendState} from '@services/friendState';
 import {BadgeChip} from '@components/BadgeChip';
+import {RemoveFriendDialog} from '@components/RemoveFriendDialog';
+import {removedFriend} from '@utils/removeFriendCopy';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {chatInChatsTab} from '@navigation/chatRoute';
 import AvatarTile from '@components/AvatarTile';
 import {starsFromStored} from '@utils/ratingDisplay';
 
 const FRIENDS_CAP = 500;
+/** How long the line about a removed friend stays. */
+const NOTE_MS = 6000;
 
 /** Read-only star summary from averageRating/ratingCount. No presence/location. */
 function RatingSummary({user}: {user: FriendUser}) {
@@ -29,7 +33,7 @@ function RatingSummary({user}: {user: FriendUser}) {
     '★'.repeat(Math.max(0, Math.min(5, rounded))) +
     '☆'.repeat(Math.max(0, 5 - Math.min(5, rounded)));
   return (
-    <Text variant="bodySmall" style={{color: theme.colors.warn}}>
+    <Text variant="bodySmall" style={{color: theme.colors.warnText}}>
       {stars} {average.toFixed(1)} ({user.ratingCount})
     </Text>
   );
@@ -44,9 +48,12 @@ function locationText(user: FriendUser): string | null {
 function FriendRowBase({
   user,
   actions,
+  corner,
 }: {
   user: FriendUser;
   actions: React.ReactNode;
+  /** Top right of the card, away from the actions. */
+  corner?: React.ReactNode;
 }) {
   const theme = useAppTheme();
   const place = locationText(user);
@@ -60,19 +67,25 @@ function FriendRowBase({
             <AvatarTile name={user.username} avatarUrl={user.avatarUrl} size={56} radius={16} isBot={false} />
           </View>
           <View style={styles.userInfo}>
-            <View style={styles.nameRow}>
-              <Text variant="headlineMedium" style={[styles.username, {color: theme.colors.onSurface}]}>
+            <View style={[styles.nameRow, !!corner && styles.nameBesideCorner]}>
+              <Text variant="headlineMedium" numberOfLines={1} style={[styles.username, {color: theme.colors.onSurface}]}>
                 {user.username}
               </Text>
               {user.isPro && (
                 <View style={[styles.proChip, {borderColor: theme.colors.primary}]}>
-                  <Text variant="labelSmall" style={[styles.proText, {color: theme.colors.primary}]}>
+                  <Text variant="labelSmall" style={[styles.proText, {color: theme.colors.cremaText}]}>
                     PRO
                   </Text>
                 </View>
               )}
-              <BadgeChip interest={user.primaryBadge} badgeCount={user.badgeCount} />
             </View>
+            {/* On its own line, as on the Discover card: a long name, PRO and a
+                badge do not fit beside each other. */}
+            {!!user.primaryBadge && (
+              <View style={styles.badgeRow}>
+                <BadgeChip interest={user.primaryBadge} badgeCount={user.badgeCount} />
+              </View>
+            )}
             <RatingSummary user={user} />
             {place && (
               <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
@@ -107,8 +120,49 @@ function FriendRowBase({
         )}
 
         <View style={styles.actions}>{actions}</View>
+        {corner && <View style={styles.corner}>{corner}</View>}
       </Card.Content>
     </Card>
+  );
+}
+
+/** The three dots on a friend's card. */
+function FriendMenu({user, onRemove}: {user: FriendUser; onRemove: () => void}) {
+  const theme = useAppTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <Menu
+      visible={open}
+      onDismiss={() => setOpen(false)}
+      anchorPosition="bottom"
+      contentStyle={[
+        styles.menu,
+        {backgroundColor: theme.colors.elevation.level3, borderColor: theme.colors.outline},
+      ]}
+      anchor={
+        <IconButton
+          icon="dots-vertical"
+          size={24}
+          iconColor={theme.colors.onSurfaceVariant}
+          containerColor={open ? theme.colors.surfaceVariant : undefined}
+          accessibilityLabel={`More options for ${user.username}`}
+          hitSlop={4}
+          style={styles.more}
+          onPress={() => setOpen(true)}
+        />
+      }>
+      <Menu.Item
+        leadingIcon="account-minus-outline"
+        title="Remove friend"
+        // Without it a screen reader starts with the icon's character.
+        accessibilityLabel="Remove friend"
+        titleStyle={{color: theme.colors.onSurface}}
+        onPress={() => {
+          setOpen(false);
+          onRemove();
+        }}
+      />
+    </Menu>
   );
 }
 
@@ -117,6 +171,19 @@ export function FriendsScreen() {
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'friends' | 'requests'>('friends');
+
+  const [removing, setRemoving] = useState<{id: string; username: string} | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const list = useRef<FlatList<FriendUser>>(null);
+  useEffect(() => {
+    if (!note) return;
+    // The line stands at the top of the list.
+    list.current?.scrollToOffset({offset: 0, animated: true});
+    // Android reads the live region out by itself.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(note);
+    const timer = setTimeout(() => setNote(null), NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [note]);
 
   const friendsQuery = useQuery({
     queryKey: ['friends'],
@@ -151,6 +218,7 @@ export function FriendsScreen() {
   const renderFriend = ({item}: {item: FriendUser}) => (
     <FriendRowBase
       user={item}
+      corner={<FriendMenu user={item} onRemove={() => setRemoving({id: item.id, username: item.username})} />}
       actions={
         <Button
           mode="contained-tonal"
@@ -251,8 +319,22 @@ export function FriendsScreen() {
         </View>
       ) : isFriendsTab ? (
         <FlatList
+          ref={list}
           data={friends}
           keyExtractor={item => item.id}
+          ListHeaderComponent={
+            note ? (
+              <View
+                testID="friend-removed-note"
+                accessibilityLiveRegion="polite"
+                style={[styles.note, {borderColor: theme.colors.outline}]}>
+                <Icon source="check" size={18} color={theme.colors.success} />
+                <Text variant="bodySmall" style={[styles.noteText, {color: theme.colors.onSurface}]}>
+                  {note}
+                </Text>
+              </View>
+            ) : null
+          }
           renderItem={renderFriend}
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
@@ -287,6 +369,14 @@ export function FriendsScreen() {
               colors={[theme.colors.primary]}
             />
           }
+        />
+      )}
+      {removing && (
+        <RemoveFriendDialog
+          userId={removing.id}
+          username={removing.username}
+          onDismiss={() => setRemoving(null)}
+          onRemoved={() => setNote(removedFriend(removing.username))}
         />
       )}
     </View>
@@ -359,7 +449,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  nameBesideCorner: {
+    paddingRight: 36,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+  },
+  corner: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+  },
+  // 40 with 4 around it: 48 to tap.
+  more: {
+    margin: 4,
+    width: 40,
+    height: 40,
+  },
+  menu: {
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  note: {
+    marginHorizontal: 16,
+    marginVertical: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  noteText: {
+    flexShrink: 1,
+    lineHeight: 18,
+  },
   username: {
+    flexShrink: 1,
     fontSize: 16,
     lineHeight: 20,
   },
