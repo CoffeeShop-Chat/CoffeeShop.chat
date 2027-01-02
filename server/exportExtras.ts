@@ -60,8 +60,17 @@ export async function exportExtras(userId: string) {
   const friends = friendRows.map((row) => {
     const sent = row.requesterId === userId;
     const accepted = row.status === "accepted";
+    const otherId = sent ? row.addresseeId : row.requesterId;
+    // Not a request: who ended the friendship is in who the row stops from asking.
+    if (row.status === "removed") {
+      return {
+        userId: otherId, username: row.otherUsername, direction: null,
+        status: sent ? "friendship ended" : "removed by you",
+        requestedAt: null, respondedAt: sent ? null : row.respondedAt,
+      };
+    }
     return {
-      userId: sent ? row.addresseeId : row.requesterId,
+      userId: otherId,
       username: row.otherUsername,
       direction: sent ? "sent" : "received",
       // One value for "no answer yet" and "declined": see FRIENDS_NOTE.

@@ -29,6 +29,12 @@ export interface FriendUser {
 //   pending_in  — they requested the current user, awaiting our answer
 //   friends     — mutual
 export type FriendStatus = "none" | "pending_out" | "pending_in" | "friends";
+export interface FriendState {
+  status: FriendStatus;
+  // With status `none`: false when only the other person may ask (they
+  // declined, or removed this person, last).
+  canRequest?: boolean;
+}
 
 async function json<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await apiRequest(method, url, body);
@@ -39,7 +45,7 @@ export const friendsApi = {
   list: () => json<{ friends: FriendUser[] }>("GET", "/api/friends"),
   requests: () => json<{ requests: FriendUser[] }>("GET", "/api/friends/requests"),
   status: (userId: string) =>
-    json<{ status: FriendStatus }>("GET", `/api/friends/status/${userId}`),
+    json<FriendState>("GET", `/api/friends/status/${userId}`),
   // Send a friend request to `addresseeId`.
   send: (addresseeId: string) =>
     json<{ status: FriendStatus }>("POST", "/api/friends/requests", { addresseeId }),
@@ -51,3 +57,10 @@ export const friendsApi = {
   // Remove a friend, or withdraw a still-pending outgoing request.
   remove: (userId: string) => json<{ ok: true }>("DELETE", `/api/friends/${userId}`),
 };
+
+// How things stand with one person; every reader shares this cache entry.
+export const friendStatusQuery = (userId: string) => ({
+  queryKey: ["friend-status", userId],
+  queryFn: () => friendsApi.status(userId),
+  staleTime: 30_000,
+});

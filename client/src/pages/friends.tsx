@@ -1,12 +1,19 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, HelpCircle, MessageCircle, Star, Mail } from "lucide-react";
+import { ArrowLeft, HelpCircle, MessageCircle, Star, Mail, MoreVertical, UserMinus } from "lucide-react";
 import { useUser } from "@/contexts/UserContext";
 import { cn } from "@/lib/utils";
 import { StampAvatar } from "@/components/ui/StampAvatar";
 import { Eyebrow, Stamp, PrimaryButton, GhostButton } from "@/components/beans/atoms";
 import { friendsApi, type FriendUser } from "@/lib/friendsApi";
+import { RemoveFriendDialog } from "@/components/friends/RemoveFriendDialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { LinkEmailModal } from "@/components/profile/LinkEmailModal";
 import { useStartChat } from "@/hooks/useStartChat";
 import { starsFromStored } from "@/lib/ratingDisplay";
@@ -39,16 +46,20 @@ function ProMark() {
 
 // ── Friend row — NO presence dot, NO distance. `action` holds the contextual
 //    control (Message, or Accept/Decline). city/country is coarse text only. ──
-function FriendRow({ f, action }: { f: FriendUser; action: React.ReactNode }) {
+function FriendRow({ f, action, corner }: { f: FriendUser; action: React.ReactNode; corner?: React.ReactNode }) {
   const place = [f.city, f.country].filter(Boolean).join(", ");
   return (
-    <div className="flex items-center gap-3 px-3.5 py-3.5">
+    <div className={cn("relative flex gap-3 px-3.5 py-3.5", corner ? "items-start" : "items-center")}>
       <StampAvatar seed={f.username} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className={cn("flex items-center gap-2", corner && "min-h-[20px] pr-[34px]")}>
           <span className="truncate font-display text-[17px] leading-none text-foreground">{f.username}</span>
           {f.isPro && <ProMark />}
         </div>
+        {/* With the three dots in the corner the name has the whole width, and
+            the action stands below it. */}
+        <div className={corner ? "flex items-start gap-3" : undefined}>
+        <div className={corner ? "min-w-0 flex-1" : undefined}>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <Stars rating={starsFromStored(f.averageRating)} />
           <span className="font-mono text-[10px] text-muted-foreground">{starsFromStored(f.averageRating).toFixed(1)}</span>
@@ -71,8 +82,12 @@ function FriendRow({ f, action }: { f: FriendUser; action: React.ReactNode }) {
             ))}
           </div>
         )}
+        </div>
+        {corner && <div className="mt-4 flex-none">{action}</div>}
+        </div>
       </div>
-      <div className="flex-none">{action}</div>
+      {!corner && <div className="flex-none">{action}</div>}
+      {corner && <div className="absolute right-0.5 top-0.5">{corner}</div>}
     </div>
   );
 }
@@ -99,6 +114,7 @@ export default function Friends() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"friends" | "requests">("friends");
   const [showLinkEmailModal, setShowLinkEmailModal] = useState(false);
+  const [removing, setRemoving] = useState<FriendUser | null>(null);
 
   // Anonymous users may have friends too (up to 20; server: friendRoutes.ts
   // ANON_FRIENDS_CAP). They see a note suggesting they register to keep them.
@@ -224,6 +240,24 @@ export default function Friends() {
                   <FriendRow
                     key={f.id}
                     f={f}
+                    corner={
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            aria-label={`More options for ${f.username}`}
+                            className="grid h-11 w-11 place-items-center rounded-md text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+                          >
+                            <MoreVertical size={20} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="min-w-[172px]">
+                          <DropdownMenuItem className="min-h-[44px]" onClick={() => setRemoving(f)}>
+                            <UserMinus className="mr-2 h-4 w-4" />
+                            Remove friend
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    }
                     action={
                       <GhostButton
                         className="px-3.5 py-2.5 text-[13px]"
@@ -298,6 +332,9 @@ export default function Friends() {
             </>
           ))}
       </div>
+      {removing && (
+        <RemoveFriendDialog userId={removing.id} username={removing.username} onClose={() => setRemoving(null)} />
+      )}
       <LinkEmailModal open={showLinkEmailModal} onOpenChange={setShowLinkEmailModal} />
     </div>
   );

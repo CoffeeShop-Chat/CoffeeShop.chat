@@ -29,6 +29,13 @@ export interface FriendUser {
 
 export type FriendStatus = 'none' | 'pending_out' | 'pending_in' | 'friends';
 
+export interface FriendState {
+  status: FriendStatus;
+  /** With status `none`: false when only the other person may ask (they
+   *  declined, or removed this person, last). Absent on an older server. */
+  canRequest?: boolean;
+}
+
 export const friendsApi = {
   /** Accepted (mutual) friends. */
   list: () => apiClient.get<{friends: FriendUser[]}>('/api/friends'),
@@ -39,7 +46,7 @@ export const friendsApi = {
 
   /** Friendship status relative to `userId` (the other user). */
   status: (userId: string) =>
-    apiClient.get<{status: FriendStatus}>(`/api/friends/status/${userId}`),
+    apiClient.get<FriendState>(`/api/friends/status/${userId}`),
 
   /** Send a friend request to `addresseeId`. */
   send: (addresseeId: string) =>
@@ -63,5 +70,11 @@ export const friendsApi = {
   remove: (userId: string) =>
     apiClient.delete<{ok: true}>(`/api/friends/${userId}`),
 };
+
+/** How things stand with one person; every reader shares this cache entry. */
+export const friendStatusQuery = (userId: string) => ({
+  queryKey: ['friend-status', userId],
+  queryFn: () => friendsApi.status(userId),
+});
 
 export default friendsApi;

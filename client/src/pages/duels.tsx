@@ -828,7 +828,7 @@ export default function Duels() {
         {/* add-friend — human opponents only (never a bot) */}
         {!result.isBotOpponent && result.opponentId && (
           <div className="flex justify-center">
-            <AddFriend userId={result.opponentId} size="sm" />
+            <AddFriend userId={result.opponentId} username={opp} size="sm" />
           </div>
         )}
 

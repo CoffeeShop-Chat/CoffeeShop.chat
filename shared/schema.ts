@@ -261,7 +261,7 @@ export const friendships = pgTable("friendships", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   requesterId: uuid("requester_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   addresseeId: uuid("addressee_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|accepted|declined
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|accepted|declined|removed (the last two: the requester may not ask again)
   createdAt: timestamp("created_at").notNull().defaultNow(),
   respondedAt: timestamp("responded_at"),
 }, (t) => [

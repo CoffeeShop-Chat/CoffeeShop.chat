@@ -17,7 +17,7 @@ import {
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {useRetryAfterOffline} from '@/hooks/useRetryAfterOffline';
 import {Eyebrow} from '@components/ui/Eyebrow';
-import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
 import {refreshAfterIgnore} from '@services/afterIgnore';
@@ -25,6 +25,8 @@ import {UserReportDialog} from '@components/UserReportDialog';
 import {UserCard} from '@components/UserCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
 import {RateUserDialog} from '@components/RateUserDialog';
+import {RemoveFriendDialog} from '@components/RemoveFriendDialog';
+import {friendStatusQuery} from '@services/friendsApi';
 import {duelApi} from '@services/duelApi';
 import {FilterSheet, type FilterOptions} from '@components/FilterSheet';
 import {EmailVerificationBanner} from '@components/EmailVerificationBanner';
@@ -53,6 +55,13 @@ export function ActiveUsersScreen() {
     null,
   );
   const [actionsMenuVisible, setActionsMenuVisible] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  // The card has read this already; opening the sheet does not ask again.
+  const friendState = useQuery({
+    ...friendStatusQuery(selectedUser?.id ?? ''),
+    enabled: actionsMenuVisible && !!selectedUser,
+    staleTime: 30000,
+  });
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
   const [filters, setFilters] = useState<FilterOptions>({
     interests: [],
@@ -419,6 +428,14 @@ export function ActiveUsersScreen() {
           onRate={handleRate}
           onReport={handleReport}
           onIgnore={handleIgnore}
+          onRemoveFriend={friendState.data?.status === 'friends' ? () => setRemoveOpen(true) : undefined}
+        />
+      )}
+      {removeOpen && selectedUser && (
+        <RemoveFriendDialog
+          userId={selectedUser.id}
+          username={selectedUser.username}
+          onDismiss={() => setRemoveOpen(false)}
         />
       )}
 

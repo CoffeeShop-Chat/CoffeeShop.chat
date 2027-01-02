@@ -1,13 +1,17 @@
 import React from 'react';
 import {View, StyleSheet} from 'react-native';
-import {Button, Chip, ActivityIndicator} from 'react-native-paper';
+import {Button, Chip, ActivityIndicator, Text} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
-import {friendsApi, type FriendStatus} from '@services/friendsApi';
+import {friendsApi, friendStatusQuery, type FriendStatus} from '@services/friendsApi';
 import {refreshFriendState} from '@services/friendState';
+import {onlyTheyCanAsk} from '@utils/removeFriendCopy';
+import {useAppTheme} from '@/theme/cafeQuotidien';
 
 interface AddFriendProps {
   /** The OTHER user's id (the person we may befriend). */
   userId: string;
+  /** Their name, for the line under a button that cannot be used. */
+  username?: string;
   /** Render a tighter affordance for inline use in list rows. */
   compact?: boolean;
 }
@@ -16,7 +20,8 @@ interface AddFriendProps {
  * The 4-state inline friend affordance, mirroring the web AddFriend control.
  *
  * States (from GET /api/friends/status/:userId):
- *  - none         → "Add friend" outlined button → send()
+ *  - none         → "Add friend" outlined button → send(); greyed out, with
+ *                   the reason, when only the other person may ask
  *  - pending_out  → quiet "Requested" chip + "Cancel" text button → remove()
  *  - pending_in   → "Accept" (contained) + "Decline" (text) → accept()/decline()
  *  - friends      → quiet "Friends ✓" chip (not a prominent CTA)
@@ -24,19 +29,20 @@ interface AddFriendProps {
  * While loading, or on any error (incl. 403), renders null — graceful degrade.
  * No presence / location / distance is ever shown here.
  */
-export function AddFriend({userId, compact = false}: AddFriendProps) {
+export function AddFriend({userId, username, compact = false}: AddFriendProps) {
+  const theme = useAppTheme();
   const queryClient = useQueryClient();
 
-  const {data, isLoading, isError} = useQuery({
-    queryKey: ['friend-status', userId],
-    queryFn: () => friendsApi.status(userId),
-  });
+  const {data, isLoading, isError} = useQuery(friendStatusQuery(userId));
 
   const invalidate = () => refreshFriendState(queryClient, userId);
 
   const sendMutation = useMutation({
     mutationFn: () => friendsApi.send(userId),
     onSuccess: invalidate,
+    // A refusal can mean that the other person has declined or removed this
+    // one since the state was read.
+    onError: invalidate,
   });
   const removeMutation = useMutation({
     mutationFn: () => friendsApi.remove(userId),
@@ -116,6 +122,19 @@ export function AddFriend({userId, compact = false}: AddFriendProps) {
   }
 
   // status === 'none'
+  if (data.canRequest === false) {
+    const why = onlyTheyCanAsk(username);
+    return (
+      <View style={styles.locked}>
+        <Button mode="outlined" compact={compact} icon="account-plus" disabled accessibilityHint={why}>
+          Add friend
+        </Button>
+        <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>
+          {why}
+        </Text>
+      </View>
+    );
+  }
   return (
     <Button
       mode="outlined"
@@ -135,6 +154,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     flexWrap: 'wrap',
+  },
+  locked: {
+    alignItems: 'flex-start',
+    gap: 6,
   },
   quietChip: {
     backgroundColor: 'transparent',

@@ -3,7 +3,7 @@ import { Check, UserPlus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Stamp, PrimaryButton, GhostButton } from "@/components/beans/atoms";
-import { friendsApi, type FriendStatus, type FriendUser } from "@/lib/friendsApi";
+import { friendsApi, friendStatusQuery, type FriendStatus, type FriendUser } from "@/lib/friendsApi";
 import { serverSentence } from "@/lib/errorText";
 
 // Mirrors the server's FRIENDS_CAP (server/friendRoutes.ts). When the current
@@ -21,10 +21,12 @@ const FRIENDS_CAP = 500;
 
 interface AddFriendProps {
   userId: string;
+  /** Their name, for the line under a button that cannot be used. */
+  username?: string;
   size?: "sm" | "default";
 }
 
-export function AddFriend({ userId, size = "default" }: AddFriendProps) {
+export function AddFriend({ userId, username, size = "default" }: AddFriendProps) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const sm = size === "sm";
@@ -36,11 +38,7 @@ export function AddFriend({ userId, size = "default" }: AddFriendProps) {
     data,
     isLoading,
     isError,
-  } = useQuery({
-    queryKey: ["friend-status", userId],
-    queryFn: () => friendsApi.status(userId),
-    staleTime: 30_000,
-  });
+  } = useQuery(friendStatusQuery(userId));
 
   // After any action, refresh this control plus the list/requests surfaces.
   function invalidate() {
@@ -58,7 +56,13 @@ export function AddFriend({ userId, size = "default" }: AddFriendProps) {
       variant: "destructive",
     });
 
-  const send = useMutation({ mutationFn: () => friendsApi.send(userId), onSuccess: invalidate, onError });
+  const send = useMutation({
+    mutationFn: () => friendsApi.send(userId),
+    onSuccess: invalidate,
+    // A refusal can mean that the other person has declined or removed this one
+    // since the state was read.
+    onError: (e) => { invalidate(); onError(e); },
+  });
   const accept = useMutation({ mutationFn: () => friendsApi.accept(userId), onSuccess: invalidate, onError });
   const decline = useMutation({ mutationFn: () => friendsApi.decline(userId), onSuccess: invalidate, onError });
   const remove = useMutation({ mutationFn: () => friendsApi.remove(userId), onSuccess: invalidate, onError });
@@ -79,6 +83,17 @@ export function AddFriend({ userId, size = "default" }: AddFriendProps) {
 
   switch (status) {
     case "none":
+      if (data.canRequest === false) {
+        const why = `Only ${username || "they"} can send a request.`;
+        return (
+          <div className="flex flex-col items-start gap-1.5">
+            <GhostButton className={cn("min-h-[40px] bg-card text-muted-foreground disabled:opacity-100", pad)} disabled title={why}>
+              <UserPlus size={13} /> Add friend
+            </GhostButton>
+            <span className="text-xs text-muted-foreground">{why}</span>
+          </div>
+        );
+      }
       if (atCap) {
         return (
           <span

@@ -424,10 +424,11 @@ export interface IStorage {
   createFriendRequest(requesterId: string, addresseeId: string): Promise<Friendship>;
   acceptFriendRequest(id: string, addresseeId: string): Promise<Friendship | undefined>;
   declineFriendRequest(id: string, addresseeId: string): Promise<Friendship | undefined>;
-  deleteFriendship(a: string, b: string): Promise<void>;
+  endFriendship(userId: string, friendId: string): Promise<boolean>;
+  withdrawFriendRequest(requesterId: string, addresseeId: string): Promise<boolean>;
   listFriends(userId: string): Promise<User[]>;
   listIncomingRequestsPending(userId: string): Promise<User[]>;
-  getFriendStatus(userId: string, otherId: string): Promise<'none' | 'pending_out' | 'pending_in' | 'friends'>;
+  getFriendState(userId: string, otherId: string): Promise<FriendState>;
   countFriends(userId: string): Promise<number>;
 }
 
@@ -442,6 +443,17 @@ const userColumnsWithoutNetwork = (() => {
 
 export class PostUnavailableError extends Error {}
 
+/** Rows that stop their requester from asking the addressee (again): the
+ *  addressee declined, or removed them from their friends. */
+const FRIEND_REQUEST_LOCKS = ["declined", "removed"];
+
+export interface FriendState {
+  status: 'none' | 'pending_out' | 'pending_in' | 'friends';
+  /** With status 'none': may this person send a request? Whoever declined or
+   *  removed the other last is the only one who can. */
+  canRequest: boolean;
+}
+
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 async function applyIgnore(tx: Transaction, userId: string, targetId: string) {
@@ -449,9 +461,14 @@ async function applyIgnore(tx: Transaction, userId: string, targetId: string) {
   const [existing] = await tx.select({ id: ignoredUsers.id }).from(ignoredUsers)
     .where(and(eq(ignoredUsers.userId, userId), eq(ignoredUsers.ignoredUserId, targetId))).limit(1);
   if (!existing) await tx.insert(ignoredUsers).values({ userId, ignoredUserId: targetId });
-  await tx.delete(friendships).where(or(
-    and(eq(friendships.requesterId, userId), eq(friendships.addresseeId, targetId)),
-    and(eq(friendships.requesterId, targetId), eq(friendships.addresseeId, userId)),
+  // A lock on asking stays: otherwise ignoring someone and taking it back would
+  // be a way around their "no".
+  await tx.delete(friendships).where(and(
+    or(
+      and(eq(friendships.requesterId, userId), eq(friendships.addresseeId, targetId)),
+      and(eq(friendships.requesterId, targetId), eq(friendships.addresseeId, userId)),
+    ),
+    notInArray(friendships.status, FRIEND_REQUEST_LOCKS),
   ));
 }
 
@@ -3837,7 +3854,8 @@ export class DatabaseStorage implements IStorage {
     const [row] = await db.select().from(friendships).where(or(
       and(eq(friendships.requesterId, a), eq(friendships.addresseeId, b)),
       and(eq(friendships.requesterId, b), eq(friendships.addresseeId, a)),
-    ));
+      // The friendship itself before a lock left in the other direction.
+    )).orderBy(desc(eq(friendships.status, "accepted")));
     return row || undefined;
   }
 
@@ -3848,9 +3866,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createFriendRequest(requesterId: string, addresseeId: string): Promise<Friendship> {
-    const [row] = await db.insert(friendships)
-      .values({ requesterId, addresseeId, status: "pending" }).returning();
-    return row;
+    return db.transaction(async (tx) => {
+      // Two old declines, one each way (possible before 2027-01-02): the one
+      // that no longer counts makes room. See getFriendState.
+      await tx.delete(friendships).where(and(
+        eq(friendships.requesterId, requesterId), eq(friendships.addresseeId, addresseeId),
+        inArray(friendships.status, FRIEND_REQUEST_LOCKS),
+      ));
+      const [row] = await tx.insert(friendships)
+        .values({ requesterId, addresseeId, status: "pending" }).returning();
+      return row;
+    });
   }
 
   // Status-guarded claim: only the addressee transitions a pending row to accepted.
@@ -3862,19 +3888,49 @@ export class DatabaseStorage implements IStorage {
     return row || undefined;
   }
 
+  // Declining leaves the row: it stops this requester from asking again. The
+  // decliner gets their own option back, whatever was on record against them.
   async declineFriendRequest(id: string, addresseeId: string): Promise<Friendship | undefined> {
-    const [row] = await db.update(friendships)
-      .set({ status: "declined", respondedAt: new Date() })
-      .where(and(eq(friendships.id, id), eq(friendships.addresseeId, addresseeId), eq(friendships.status, "pending")))
-      .returning();
-    return row || undefined;
+    return db.transaction(async (tx) => {
+      const [row] = await tx.update(friendships)
+        .set({ status: "declined", respondedAt: new Date() })
+        .where(and(eq(friendships.id, id), eq(friendships.addresseeId, addresseeId), eq(friendships.status, "pending")))
+        .returning();
+      if (!row) return undefined;
+      await tx.delete(friendships).where(and(
+        eq(friendships.requesterId, addresseeId), eq(friendships.addresseeId, row.requesterId),
+        inArray(friendships.status, FRIEND_REQUEST_LOCKS),
+      ));
+      return row;
+    });
   }
 
-  async deleteFriendship(a: string, b: string): Promise<void> {
-    await db.delete(friendships).where(or(
-      and(eq(friendships.requesterId, a), eq(friendships.addresseeId, b)),
-      and(eq(friendships.requesterId, b), eq(friendships.addresseeId, a)),
-    ));
+  // `userId` ends the friendship. Afterwards only they can ask again: a
+  // `removed` row stands in the direction of the person who was removed.
+  async endFriendship(userId: string, friendId: string): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const between = or(
+        and(eq(friendships.requesterId, userId), eq(friendships.addresseeId, friendId)),
+        and(eq(friendships.requesterId, friendId), eq(friendships.addresseeId, userId)),
+      );
+      const ended = await tx.delete(friendships)
+        .where(and(between, eq(friendships.status, "accepted"))).returning({ id: friendships.id });
+      if (ended.length === 0) return false;
+      await tx.delete(friendships).where(between);
+      await tx.insert(friendships)
+        .values({ requesterId: friendId, addresseeId: userId, status: "removed", respondedAt: new Date() });
+      return true;
+    });
+  }
+
+  // Takes back a request that has no answer yet, and nothing else: a lock in
+  // either direction stays.
+  async withdrawFriendRequest(requesterId: string, addresseeId: string): Promise<boolean> {
+    const gone = await db.delete(friendships).where(and(
+      eq(friendships.requesterId, requesterId), eq(friendships.addresseeId, addresseeId),
+      eq(friendships.status, "pending"),
+    )).returning({ id: friendships.id });
+    return gone.length > 0;
   }
 
   async listFriends(userId: string): Promise<User[]> {
@@ -3896,13 +3952,18 @@ export class DatabaseStorage implements IStorage {
 
   // Deterministic with dual rows: accepted (either) > outgoing pending > incoming
   // pending > none; declined rows read as 'none'.
-  async getFriendStatus(userId: string, otherId: string): Promise<'none' | 'pending_out' | 'pending_in' | 'friends'> {
+  async getFriendState(userId: string, otherId: string): Promise<FriendState> {
     const out = await this.getDirectedFriendship(userId, otherId);
     const inc = await this.getDirectedFriendship(otherId, userId);
-    if (out?.status === "accepted" || inc?.status === "accepted") return "friends";
-    if (out?.status === "pending") return "pending_out";
-    if (inc?.status === "pending") return "pending_in";
-    return "none";
+    if (out?.status === "accepted" || inc?.status === "accepted") return { status: "friends", canRequest: false };
+    if (out?.status === "pending") return { status: "pending_out", canRequest: false };
+    if (inc?.status === "pending") return { status: "pending_in", canRequest: false };
+    const lockedAt = (row?: Friendship) =>
+      row && FRIEND_REQUEST_LOCKS.includes(row.status) ? row.respondedAt?.getTime() ?? 0 : null;
+    const mine = lockedAt(out);
+    const theirs = lockedAt(inc);
+    // With a lock each way only the later one counts, so a pair is never stuck.
+    return { status: "none", canRequest: mine === null || (theirs !== null && theirs >= mine) };
   }
 
   async countFriends(userId: string): Promise<number> {

@@ -65,15 +65,6 @@ describe("POST /api/friends/requests", () => {
     const sa = await request(app).get(`/api/friends/status/${b.user.id}`).set("Cookie", `sessionToken=${a.sessionToken}`);
     expect(sa.body.status).toBe("friends");
   });
-  it("declined request -> later send is a silent no-op (no new pending, addressee sees nothing)", async () => {
-    const a = await seedUser("dn_a"); const b = await seedUser("dn_b");
-    await send(a.sessionToken, b.user.id);
-    await request(app).post(`/api/friends/requests/${a.user.id}/decline`).set("Cookie", `sessionToken=${b.sessionToken}`).set("x-csrf-token", await csrf(b.sessionToken));
-    const r = await send(a.sessionToken, b.user.id);
-    expect(r.status).toBe(200); expect(r.body.status).toBe("pending");
-    const incoming = await request(app).get("/api/friends/requests").set("Cookie", `sessionToken=${b.sessionToken}`);
-    expect(incoming.body.requests).toEqual([]);
-  });
 });
 
 describe("accept / decline / delete / lists / status", () => {
@@ -212,5 +203,112 @@ describe("anonymous friends cap", () => {
     const requests = await request(app).get("/api/friends/requests").set("Cookie", `sessionToken=${a.sessionToken}`);
     expect(friends.status).toBe(200);
     expect(requests.status).toBe(200);
+  });
+});
+
+// Founder decision 2027-01-02: whoever removed or declined the other last is
+// the only one who can send the next request.
+describe("who may ask again", () => {
+  const act = async (who: { sessionToken: string }, method: "post" | "delete", path: string) =>
+    request(app)[method](path).set("Cookie", `sessionToken=${who.sessionToken}`).set("x-csrf-token", await csrf(who.sessionToken));
+  const state = async (who: { sessionToken: string }, other: { user: { id: string } }) =>
+    (await request(app).get(`/api/friends/status/${other.user.id}`).set("Cookie", `sessionToken=${who.sessionToken}`)).body;
+  const accept = (who: any, from: any) => act(who, "post", `/api/friends/requests/${from.user.id}/accept`);
+  const decline = (who: any, from: any) => act(who, "post", `/api/friends/requests/${from.user.id}/decline`);
+  const drop = (who: any, other: any) => act(who, "delete", `/api/friends/${other.user.id}`);
+  const pair = async () => ({ x: await seedUser("again_x"), y: await seedUser("again_y") });
+  const friendsPair = async () => {
+    const p = await pair();
+    await send(p.y.sessionToken, p.x.user.id);
+    expect((await accept(p.x, p.y)).status).toBe(200);
+    return p;
+  };
+  const expectOnly = async (may: any, mayNot: any) => {
+    expect(await state(may, mayNot)).toEqual({ status: "none", canRequest: true });
+    expect(await state(mayNot, may)).toEqual({ status: "none", canRequest: false });
+    const refused = await send(mayNot.sessionToken, may.user.id);
+    expect(refused.status).toBe(403);
+    expect(refused.body.message).toBe(`Only ${may.user.username} can send a friend request.`);
+  };
+
+  it("strangers may both ask", async () => {
+    const { x, y } = await pair();
+    expect(await state(x, y)).toEqual({ status: "none", canRequest: true });
+    expect(await state(y, x)).toEqual({ status: "none", canRequest: true });
+  });
+
+  it("after X removes Y only X can ask; each decline passes the option on; accepting ends it", async () => {
+    const { x, y } = await friendsPair();
+    expect((await drop(x, y)).status).toBe(200);
+    await expectOnly(x, y);
+
+    expect((await send(x.sessionToken, y.user.id)).status).toBe(200);
+    expect((await decline(y, x)).status).toBe(200);
+    await expectOnly(y, x);
+
+    expect((await send(y.sessionToken, x.user.id)).status).toBe(200);
+    expect((await decline(x, y)).status).toBe(200);
+    await expectOnly(x, y);
+
+    await send(x.sessionToken, y.user.id);
+    expect((await accept(y, x)).status).toBe(200);
+    expect((await state(x, y)).status).toBe("friends");
+    expect((await state(y, x)).status).toBe("friends");
+    // And the other one can end it this time.
+    await drop(y, x);
+    await expectOnly(y, x);
+  });
+
+  it("a first request that is declined cannot be repeated, and the decliner sees nothing new", async () => {
+    const { x, y } = await pair();
+    await send(x.sessionToken, y.user.id);
+    await decline(y, x);
+    await expectOnly(y, x);
+    const incoming = await request(app).get("/api/friends/requests").set("Cookie", `sessionToken=${y.sessionToken}`);
+    expect(incoming.body.requests).toEqual([]);
+  });
+
+  it("the removal endpoint does not lift one's own lock", async () => {
+    const { x, y } = await friendsPair();
+    await drop(x, y);
+    await drop(y, x);
+    await expectOnly(x, y);
+  });
+
+  it("a request taken back leaves the lock on the other person", async () => {
+    const { x, y } = await friendsPair();
+    await drop(x, y);
+    await send(x.sessionToken, y.user.id);
+    await drop(x, y);
+    await expectOnly(x, y);
+  });
+
+  it("dropping an incoming request through the removal endpoint declines it", async () => {
+    const { x, y } = await pair();
+    await send(x.sessionToken, y.user.id);
+    await drop(y, x);
+    await expectOnly(y, x);
+  });
+
+  it("ignoring and taking it back does not lift a lock, from either side", async () => {
+    const { x, y } = await friendsPair();
+    await drop(x, y);
+    await storage.ignoreUser(y.user.id, x.user.id);
+    await storage.unignoreUser(y.user.id, x.user.id);
+    await expectOnly(x, y);
+    await storage.ignoreUser(x.user.id, y.user.id);
+    await storage.unignoreUser(x.user.id, y.user.id);
+    await expectOnly(x, y);
+  });
+
+  it("two old declines, one each way, do not leave the pair stuck", async () => {
+    const { x, y } = await pair();
+    await db.insert(friendships).values([
+      { requesterId: x.user.id, addresseeId: y.user.id, status: "declined", respondedAt: new Date("2026-12-20T10:00:00Z") },
+      { requesterId: y.user.id, addresseeId: x.user.id, status: "declined", respondedAt: new Date("2026-12-21T10:00:00Z") },
+    ]);
+    await expectOnly(x, y);
+    expect((await send(x.sessionToken, y.user.id)).status).toBe(200);
+    expect((await accept(y, x)).status).toBe(200);
   });
 });
