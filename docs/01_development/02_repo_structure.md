@@ -51,6 +51,8 @@ client/
                            #   admin/InviteRequestsQueue.tsx — invite-request review queue tab (pending/approved/denied,
                            #     approve/deny/delete actions), wired in pages/admin.tsx
                            #   admin/JoiningSettings.tsx — admin "Joining" tab: rule, venue name, location, radius
+                           #   admin/SupportBotCounts.tsx — admin "SupportBot" tab: questions asked, questions without an answer
+                           #     and their share; lib/supportCounts.ts (pure rules: share from 20 questions, "high" from 25%)
                            #   admin/SameNetworkPanel.tsx, BulkBanDialog.tsx, BlockNetworkDialog.tsx, BlockedNetworks.tsx,
                            #     SharedNetworkCaution.tsx — spam-wave tools in the Users tab (and "Same network" on a
                            #     reported user); lib/abuseTools.ts (pure helpers) + lib/abuseToolsApi.ts (requests)

@@ -305,6 +305,8 @@ GET /api/admin/support/question-counts   →   { "asked": 120, "unanswered": 14,
 
 A high share of unanswered questions means the stock set misses what people ask.
 
+Staff with the `support` permission see the same numbers in the admin panel's **SupportBot** tab (`client/src/components/admin/SupportBotCounts.tsx`, rules in `client/src/lib/supportCounts.ts`): the two totals, the day counting began, and the share without an answer once at least 20 questions were asked. From a share of 25% the tab adds one line saying that the stored answers miss what people ask. The numbers are read each time the tab is opened; there is no chart and no list, because neither a history nor the questions are kept.
+
 ### Accessing SupportBot Reports in the Admin Panel
 
 1. Sign in at `/admin`.

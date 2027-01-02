@@ -514,7 +514,7 @@ Details and caveats (shared networks, `IP_HASH_SECRET` rotation): [User and Admi
 | `PATCH` | `/api/admin/support/feature-requests/:id` | Update a feature request. CSRF required. |
 | `GET` | `/api/admin/support/faqs` | List all FAQ entries. |
 | `PATCH` | `/api/admin/support/faqs/:id` | Update a FAQ entry. CSRF required. |
-| `GET` | `/api/admin/support/question-counts` | `{ asked, unanswered, since }`: how often SupportBot was asked a question and how often it had no answer. Counts only, no text and no account. `support` permission. |
+| `GET` | `/api/admin/support/question-counts` | `{ asked, unanswered, since }`: how often SupportBot was asked a question and how often it had no answer. Counts only, no text and no account. `support` permission. Shown in the admin panel's SupportBot tab. |
 
 ---
 
