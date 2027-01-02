@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, count, desc, eq, inArray, lt } from "drizzle-orm";
 import { db } from "./db";
 import { inviteRequests, inviteCodes } from "../shared/schema";
 import { generateCode, formatCode } from "./inviteCodes";
@@ -92,6 +92,12 @@ export async function denyInviteRequest(id: string): Promise<"denied" | "not_fou
 export async function deleteInviteRequest(id: string): Promise<boolean> {
   const deleted = await db.delete(inviteRequests).where(eq(inviteRequests.id, id)).returning({ id: inviteRequests.id });
   return deleted.length > 0;
+}
+
+/** For the daily staff email, which carries counts only. */
+export async function countPendingInviteRequests(): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(inviteRequests).where(eq(inviteRequests.status, "pending"));
+  return row.n;
 }
 
 /** The Privacy Policy (Section 6) gives this number; change both together. */

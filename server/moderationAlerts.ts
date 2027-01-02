@@ -5,6 +5,7 @@ import { closeInactiveAppeals } from "./banAppeals";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { moderationMailStatus, sendModerationEmail } from "./emailService";
+import { countPendingInviteRequests } from "./inviteRequests";
 import { moderationCounts, pendingCases } from "./moderationQueue";
 
 export function mailEnabled() {
@@ -100,11 +101,15 @@ export async function dailySummary(deliver: Mailer, now = new Date()) {
   const result = await db.execute(sql`INSERT INTO moderation_deliveries (key) VALUES (${key}) ${claim}`);
   if (!result.rows.length) return;
   const counts = await moderationCounts(start, end);
-  await deliver("Daily moderation summary", [
+  const invites = await countPendingInviteRequests();
+  const lines = [
     `Dhaka day ${date} — ${counts.opened} opened, ${counts.closed} closed.`,
     `Now pending — ${counts.pending} total, ${counts.urgent} urgent, ${counts.high} high priority.`,
     `Review deadlines — ${counts.overdue} overdue, ${counts.soon} due soon.`,
-  ].join("\n"));
+  ];
+  // Nothing else tells staff about these. Once a day, not per request: the form is public.
+  if (invites) lines.push(`Invitation requests waiting — ${invites}. Decide on them in the Invites tab.`);
+  await deliver("Daily moderation summary", lines.join("\n"));
   await markSent([key]);
 }
 
