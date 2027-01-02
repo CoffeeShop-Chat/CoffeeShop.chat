@@ -50,6 +50,8 @@ The emailed link opens the website's `/password-reset/:token` page, which posts 
 
 After a successful password reset, the server calls `storage.deleteUserSessions` to delete **all** of the user's session rows. Any session token issued before the reset is therefore immediately unusable — a stolen or pre-reset cookie cannot survive a password change. This forces re-authentication on every device following a reset.
 
+The live connections of those sign-ins are closed too (`endLiveSessions` in `server/routes.ts`, since 2027-01-02). A live connection is checked only when it opens, and since a person may have several at once, an intruder's would otherwise go on receiving every message. Signing out closes the connections of that sign-in, linking an email or deleting one's account those of the others, an admin's deletion all of them. Pinned by `tests/integration/severalDevices.test.ts`.
+
 ### Session rotation on email linking
 
 When an anonymous user links an email address (`POST /api/users/link-email`), the server invalidates all existing sessions for that user and issues a fresh session token + cookie. This prevents a token captured during the anonymous phase from being replayed once the account has been upgraded to a credential-backed account. (Multi-device sessions are intentionally preserved by the login and verify-email flows, which do not rotate.)

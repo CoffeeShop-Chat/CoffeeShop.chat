@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ArrowLeft, Send, MoreVertical, MapPin, Trash2, UserX, Star, Flag, WifiOff } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
-import { refreshChatLists } from '@/lib/chatLists';
+import { refreshAfterRead, refreshChatLists, setOpenChat } from '@/lib/chatLists';
 import { coalesce } from '@/lib/coalesce';
 import { ignoredNotice, refreshAfterIgnore } from '@/lib/ignoredPeople';
 import { withoutArrived } from '@/lib/stillSending';
@@ -224,9 +224,12 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
 
   // Mark this person's messages as read: one request for a burst of them (the
   // server marks the whole chat), then the list and the tab's dot follow.
+  const unreadSince = useRef<number>();
   const readMarker = useMemo(() => coalesce(() => {
+    const arrivedAt = unreadSince.current;
+    unreadSince.current = undefined;
     apiRequest('POST', `/api/messages/${userId}/read`, undefined)
-      .then(() => refreshChatLists(queryClient))
+      .then(() => refreshAfterRead(queryClient, arrivedAt))
       .catch(error => console.error('Failed to mark messages as read:', error));
   }, MARK_READ_DELAY_MS), [userId, queryClient]);
   const readMarkerRef = useRef(readMarker);
@@ -236,11 +239,38 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     return () => readMarker.flush();
   }, [readMarker]);
 
+  useEffect(() => {
+    setOpenChat(userId);
+    return () => setOpenChat(null);
+  }, [userId]);
+
+  // What arrives in a hidden tab has not been seen: it stays unread, here and on
+  // the phone, until somebody looks at this tab.
+  const unseenRef = useRef(false);
+  useEffect(() => {
+    unseenRef.current = false;
+    const onLook = () => {
+      if (document.hidden || !unseenRef.current) return;
+      unseenRef.current = false;
+      readMarkerRef.current.schedule();
+    };
+    document.addEventListener('visibilitychange', onLook);
+    return () => document.removeEventListener('visibilitychange', onLook);
+  }, [userId]);
+
   // Loading a chat marks it read on the server, so the tab's dot can go.
   const openedUnread = conversationMessages.some(m => m.senderId === userId && !m.isRead);
   useEffect(() => {
     if (openedUnread) refreshChatLists(queryClient);
   }, [openedUnread, userId, queryClient]);
+
+  // A first message or answer can make it possible to rate this person (the key
+  // is ClickableStarRating's). Once possible it stays so: no need to ask again.
+  const askMayRate = useCallback(() => {
+    const queryKey = ['/api/ratings/can-rate', userIdRef.current];
+    if (queryClient.getQueryData<{ canRate?: boolean }>(queryKey)?.canRate) return;
+    queryClient.invalidateQueries({ queryKey });
+  }, [queryClient]);
 
   // Set up WebSocket message handler
   useEffect(() => {
@@ -272,11 +302,10 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
         if (newMessage.senderId === currentUserId) {
           // They can write to me: an earlier "Unable to send…" may be out of date.
           setNotice('');
-          readMarkerRef.current.schedule();
-          setTimeout(() => {
-            // Invalidate rating eligibility - user may now be able to rate the conversation partner
-            queryClient.invalidateQueries({ queryKey: ['/api/ratings/can-rate', userIdRef.current] });
-          }, 0);
+          unreadSince.current ??= Date.now();
+          if (document.hidden) unseenRef.current = true;
+          else readMarkerRef.current.schedule();
+          setTimeout(askMayRate, 0);
         }
       }
     });
@@ -308,11 +337,9 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
       
       // Refresh the chat list so a brand-new (sent-only) conversation appears immediately,
       // without waiting for the recipient to reply or the 60s fallback refetch.
-      refreshChatLists(queryClient);
+      refreshChatLists(queryClient, { count: false });
 
-      // Invalidate rating eligibility when we send a message - may now meet criteria to rate
-      // userIdRef contains the conversation partner ID which matches ClickableStarRating's queryKey
-      queryClient.invalidateQueries({ queryKey: ['/api/ratings/can-rate', userIdRef.current] });
+      askMayRate();
     });
 
     return cleanup;
@@ -385,7 +412,10 @@ export function ChatWindow({ userId, onBack }: ChatWindowProps) {
     apiRequest('POST', '/api/messages', { receiverId: userId, content, ...(replyTo ? { replyToId: replyTo.id } : {}) })
       .then(res => res.json() as Promise<Message>)
       .then(saved => {
-        setNewMessages(prev => prev.map(m => (m.id === tempId ? { ...saved, sender: user! } : m)));
+        setNewMessages(prev => prev.some(m => m.id === saved.id)
+          // The connection came back meanwhile and brought it already.
+          ? prev.filter(m => m.id !== tempId)
+          : prev.map(m => (m.id === tempId ? { ...saved, sender: user! } : m)));
         queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
       })
       .catch(error => {

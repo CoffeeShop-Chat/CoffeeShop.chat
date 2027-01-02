@@ -6,6 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { admins, moderationDeliveries, serverSettings, userReports } from "@shared/schema";
 import { createApp } from "../../server/app";
 import { alertUrgent, dailySummary, lastDelivery, cleanupSafetyState } from "../../server/moderationAlerts";
+import { createInviteRequest, denyInviteRequest, listInviteRequests } from "../../server/inviteRequests";
 import { initializeSupportbot } from "../../server/initializeSupportbot";
 import { flagContent } from "../../server/contentFlagReports";
 import { storage } from "../../server/storage";
@@ -126,6 +127,24 @@ describe("delivery", () => {
     const tick = () => dailySummary(send,new Date("2026-12-20T03:00:00Z"));
     await Promise.all([tick(),tick()]);
     expect(send).toHaveBeenCalledExactlyOnceWith("Daily moderation summary",expect.stringContaining("2026-12-19 — 1 opened"));
+  });
+  it("counts the waiting invitation requests in the digest, without addresses or notes", async () => {
+    await createInviteRequest("first@example.com","let me in");
+    await createInviteRequest("second@example.com");
+    await createInviteRequest("refused@example.com");
+    const refused = (await listInviteRequests("pending")).find(r => r.email === "refused@example.com")!;
+    await denyInviteRequest(refused.id);
+    const send = vi.fn<(subject: string, body: string) => Promise<void>>(async () => {});
+    await dailySummary(send,new Date("2026-12-20T03:00:00Z"));
+    const body = send.mock.calls[0][1];
+    expect(body).toContain("Invitation requests waiting — 2. Decide on them in the Invites tab.");
+    expect(body).not.toMatch(/example\.com|let me in/);
+  });
+  it("leaves the line out of the digest when no invitation request is waiting", async () => {
+    const send = vi.fn<(subject: string, body: string) => Promise<void>>(async () => {});
+    await dailySummary(send,new Date("2026-12-20T03:00:00Z"));
+    expect(send.mock.calls[0][1]).toContain("Review deadlines");
+    expect(send.mock.calls[0][1]).not.toContain("Invitation");
   });
 });
 

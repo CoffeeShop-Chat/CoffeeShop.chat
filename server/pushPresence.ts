@@ -6,9 +6,10 @@
 // leaves the screen, so a backgrounded app got neither a push nor anything it
 // could show (found on real phones, 2026-12-23).
 //
-// The app now says when it leaves and returns: { type: 'appState', active }.
-// A connection that has said nothing counts as on screen, which is how older
-// apps and the web behave, so nothing changes for them.
+// The app says when it leaves and returns: { type: 'appState', active }, and the
+// website when its tab is hidden or shown (since 2027-01-02: before, a tab left
+// open on a computer kept the phone silent for as long as it was open). A
+// connection that has said nothing counts as on screen, as in older apps.
 
 const away = new WeakSet<object>();
 
@@ -19,10 +20,13 @@ export function setAppActive(connection: object, active: boolean): void {
 }
 
 /**
- * Should a push go out for a message to the owner of this connection?
- * Yes when there is no open connection, or its app has left the screen.
+ * Should a push go out for a message to the person with these connections?
+ * Yes unless one of them is open and on screen: then they see it arrive there.
  * `open` is WebSocket.OPEN.
  */
-export function wantsPush(connection: { readyState: number } | undefined, open = 1): boolean {
-  return !connection || connection.readyState !== open || away.has(connection);
+export function wantsPush(connections: Iterable<{ readyState: number }>, open = 1): boolean {
+  for (const connection of connections) {
+    if (connection.readyState === open && !away.has(connection)) return false;
+  }
+  return true;
 }

@@ -35,7 +35,7 @@ import { notifyPostRemoved } from './postRemovalEmail';
 // Runtime-only import from routes.ts — disconnectUser is a hoisted function
 // declaration, so this doesn't create a load-order issue despite routes.ts
 // also importing registerAdminRoutes from this module.
-import { closeForReview, disconnectUser } from './routes';
+import { closeForReview, disconnectUser, endLiveSessions } from './routes';
 import {
   listInviteRequests,
   approveInviteRequest,
@@ -1059,6 +1059,7 @@ export function registerAdminRoutes(app: Express, authenticateSession: any) {
 
       if(await hasConflict(admin.userId,id))return res.status(403).json({message:conflictMessage});
       await storage.deleteUserCompletely(id);
+      endLiveSessions(id);
 
       // Log admin action
       await storage.logAdminAction({
