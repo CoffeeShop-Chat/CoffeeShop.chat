@@ -44,7 +44,7 @@ describe("what the documents say about the product", () => {
 
   it("the Privacy Policy says that an ended friendship and a declined request leave a record", () => {
     expect(read("server/storage.ts")).toContain('FRIEND_REQUEST_LOCKS = ["declined", "removed"]');
-    expect(privacy).toContain("When you remove a friend or decline a request, we keep a record of that until you are friends again or either account is deleted");
+    expect(privacy).toContain("When you remove a friend or decline a request, we keep a record of it so that the other person cannot send you a friend request. We delete it when you become friends or when either account is deleted");
   });
 
   it("neither the Terms nor the app's summary claim that only reported or flagged content is read", () => {

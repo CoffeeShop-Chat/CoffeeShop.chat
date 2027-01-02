@@ -32,7 +32,7 @@ import {
  * - Never something the product deliberately keeps from the person, and never
  *   something untrue. A friend request they sent is "accepted" or "not
  *   accepted": the file does not say whether the other person declined it or
- *   has not answered (the decline is silent on purpose), and it says so.
+ *   has not answered (nobody is told of a decline), and it says so.
  * - Never a credential: the push token itself stays out.
  */
 export const FRIENDS_NOTE =
