@@ -184,9 +184,9 @@ Full procedure, off-machine location, rotation, and the periodic restore drill a
 
 ## RB-10: Review the Invite Request Queue
 
-**When to use:** Regularly during the closed beta (e.g. daily/weekly alongside the admin panel spot-check — [01_daily_operations.md](01_daily_operations.md) §7) — self-serve invite requests (`POST /api/invite/request`) accumulate in a `pending` queue that only an admin action clears.
+**When to use:** Regularly during the closed beta (e.g. daily/weekly alongside the admin panel spot-check — [01_daily_operations.md](01_daily_operations.md) §7) — self-serve invite requests (`POST /api/invite/request`) accumulate in a `pending` queue that only an admin action clears. Nobody is told when one arrives. With staff mail configured (`MODERATION_ALERT_EMAIL`), the daily moderation summary (from 09:00 Dhaka time) has the line "Invitation requests waiting — N" until the queue is empty: a number only, no addresses or notes.
 
-1. Sign in at the admin panel (the server's `ADMIN_PANEL_PATH` setting, default `/admin`; add `/login` for the sign-in form) → the **Invite Requests** tab (`client/src/components/admin/InviteRequestsQueue.tsx`). It opens on the `Pending` filter.
+1. Sign in at the admin panel (the server's `ADMIN_PANEL_PATH` setting, default `/admin`; add `/login` for the sign-in form) → the **Invites** tab (`client/src/components/admin/InviteRequestsQueue.tsx`). It opens on the `Pending` filter.
 2. For each pending row, decide:
    - **Approve** — mints a single-use invite code (label `invite-request`), links it to the request, and — if email is configured (`isEmailConfigured()`) — emails the code to the requester via `sendInviteCodeEmail`.
    - **Deny** — marks the row `denied`. No email is sent (silent; consistent with the generic public response the requester already saw at submission time). A denied requester can be re-considered later only if the row is deleted first (re-submitting the same email while the row exists is a silent no-op).
