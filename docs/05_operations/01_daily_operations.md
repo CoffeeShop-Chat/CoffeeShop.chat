@@ -129,14 +129,14 @@ Sign in at `/admin` and verify:
 - Pending post reports queue is not growing unboundedly.
 - Bug reports and feature requests from SupportBot are being reviewed.
 - No users with suspiciously many reports remain un-actioned.
-- Invite Requests tab: pending requests are being approved/denied in reasonable time, and older `denied` rows are periodically purged (no PII is left sitting indefinitely). See [Runbooks — RB-10](02_runbooks.md).
+- Invite Requests tab: pending requests are being approved/denied in reasonable time. Decided rows are deleted automatically after 90 days; pending rows are not. See [Runbooks — RB-10](02_runbooks.md).
 - Joining tab: the rule is what you expect. A change applies to new sign-ups immediately and is recorded in the admin log (`update_join_policy`; venue coordinates are not logged); existing members are never affected. In the Users tab, a "joined nearby" label marks accounts that joined by being near the venue, without an invitation. **Web and mobile:** the web client supports all four rules. The Android app supports all four rules. On iOS the location check is wired (`mobile/ios/Podfile` compiles in the `LocationWhenInUse` and `LocationAccuracy` handlers of `react-native-permissions`; `mobile/ios/CoffeeShopMobile/Info.plist` carries the two usage strings; "Precise: Off" is handled like Android's Approximate) and was run on the iOS simulator on 2026-12-02 with location pre-granted or revoked: inside the radius, outside it and permission refused all behave. **Not yet seen by anyone:** the system location prompt itself, the "Precise: Off" path, and a physical iPhone. An iOS build cannot launch without a `GoogleService-Info.plist` in the app bundle (not in the repo and not yet a member of the Xcode target). App versions 1.3 and earlier still understand only "code required or not": on a `nearby` server they stop at the code screen, where every code is reported invalid, and on a `nearby_or_code` server they can join with a code only. Sign-up limits are per IP address (`server/security.ts`): 5 account creations per hour and 10 location checks per minute, and refused attempts count too. Visitors on a venue's shared Wi-Fi usually share one address, so only about five people per hour can create accounts from the venue network. This is a known limit, not yet tuned for venues.
 
 ---
 
 ## 8. Background Job Health (in-process intervals)
 
-The server runs the following in-process `setInterval` jobs (verified in `server/routes.ts` and `server/index.ts`):
+The server runs the following in-process `setInterval` jobs (verified in `server/routes.ts`, `server/index.ts`, `server/inviteRequests.ts` and `server/reportEvidenceCleanup.ts`):
 
 | Job | Interval | Log message on work |
 |---|---|---|
@@ -145,11 +145,12 @@ The server runs the following in-process `setInterval` jobs (verified in `server
 | Clean up expired rate-limit rows (`cleanupExpiredRateLimits`) | Every 5 minutes | silent unless error |
 | Expire stale trivia game sessions (idle > `TRIVIA_SESSION_IDLE_HOURS`, default 24h; marks `status='expired'`) | Every 5 minutes | `Cleaned up N stale trivia game sessions` |
 | Expire stale duels (`expireStaleDuels`) | Every 5 minutes | silent unless error |
-| Purge expired conversation-report evidence (`purgeExpiredReportEvidence`, 90-day retention) | Every 24 hours | `Purged N expired report-evidence rows` |
+| Purge expired conversation-report evidence (`purgeExpiredReportEvidence`, 90-day retention) | At startup, then every hour | `Purged N expired report-evidence rows` |
+| Delete invitation requests decided more than 90 days ago (`purgeDecidedInviteRequests`) | At startup, then every hour | `Deleted N old invitation request(s)` |
 
 These run inside the server process. If the server was recently restarted, confirm no backlog of stale rows caused startup lag.
 
-The report-evidence purge enforces the moderation-evidence retention policy: snapshots are deleted 90 days after their parent report reaches a terminal status (or, for evidence orphaned by a cascaded-away report, 90 days after capture). This is the operational half of the legal-obligation retention described in [Content Moderation §1](../08_security/05_content_moderation.md) and the GDPR retention table — a stuck or crash-looping server means evidence is retained **past** 90 days, so treat a persistently silent 24 h sweep (or a repeating `Report evidence purge error:` log line) as a compliance issue, not just a health blip.
+The report-evidence purge enforces the moderation-evidence retention policy: snapshots are deleted 90 days after their parent report reaches a terminal status (or, for evidence orphaned by a cascaded-away report, 90 days after capture). This is the operational half of the legal-obligation retention described in [Content Moderation §1](../08_security/05_content_moderation.md) and the GDPR retention table — a failing job means evidence is retained **past** 90 days, so treat a repeating `Report evidence purge error:` log line as a compliance issue, not just a health blip.
 
 ---
 

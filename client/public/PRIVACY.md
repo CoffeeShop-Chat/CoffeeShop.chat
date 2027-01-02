@@ -219,7 +219,7 @@ deletion timelines (Terms, Section 5).
 | In-app ban appeals | We remove the statement when staff decide the appeal. If the ban expires, changes or is lifted separately, the next hourly cleanup removes the pending statement. The submission and decision record stays with the ban until the ban record or account is deleted. |
 | Possible ban evasion | The link to the original ban is removed when the review closes or the underlying ban record is deleted. The moderation record follows the safety data policy below. |
 | Sign-up network identifier | Kept with your account; deleted when the account is deleted |
-| Invitation requests | Until we delete them. Deleting an account with the same email deletes the request too. Without an account, write to **privacy@coffeeshop.chat** and we will delete it |
+| Invitation requests | Deleted automatically 90 days after we approve or refuse the request. A request we have not decided on stays until we do. Deleting an account with the same email deletes the request sooner. Without an account, write to **privacy@coffeeshop.chat** and we will delete it |
 | Friends, favourites, blocks, ratings, support requests, push tokens | Until you remove them, where the app lets you, or delete your account |
 | Emails you send us | Until your request is settled and we no longer need the record of it |
 | Deleted content / accounts | Removed from active systems immediately; purged from rotating backups within **30 days** |

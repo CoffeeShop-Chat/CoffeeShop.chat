@@ -4961,16 +4961,5 @@ I'm always learning! Your feedback helps me improve.`;
     }
   }, 5 * 60000); // Every 5 minutes
 
-  // Purge report-evidence snapshots 90 days after their report reached a
-  // terminal status (retention policy — spec §7). Daily.
-  setInterval(async () => {
-    try {
-      const purged = await storage.purgeExpiredReportEvidence(90);
-      if (purged > 0) console.log(`Purged ${purged} expired report-evidence rows`);
-    } catch (error) {
-      console.error('Report evidence purge error:', error);
-    }
-  }, 24 * 60 * 60 * 1000); // Every 24 hours
-
   return httpServer;
 }
