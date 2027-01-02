@@ -17,7 +17,7 @@ import { useLocation } from 'wouter';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
-import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail, DoorOpen, ShieldCheck } from 'lucide-react';
+import { Shield, Users, FileText, AlertTriangle, LogOut, Key, Flag, Bug, Lightbulb, Mail, DoorOpen, ShieldCheck, HelpCircle } from 'lucide-react';
 import { apiRequest, setAdminCsrfTokenGetter, setAdminCsrfTokenRefresher } from '../lib/queryClient';
 import { DeadlineAlerts } from '../components/admin/ReviewDeadlines';
 import type { DeadlineFilter } from '@shared/moderation';
@@ -33,6 +33,7 @@ import ChangePasswordModal from '../components/admin/ChangePasswordModal';
 import SecurityDialog from '../components/admin/twoStep/SecurityDialog';
 import BugReportsQueue from '../components/admin/BugReportsQueue';
 import FeatureRequestsQueue from '../components/admin/FeatureRequestsQueue';
+import SupportBotCounts from '../components/admin/SupportBotCounts';
 import InviteRequestsQueue from '../components/admin/InviteRequestsQueue';
 import CityCapacitySettings from '../components/admin/CityCapacitySettings';
 import JoiningSettings from '../components/admin/JoiningSettings';
@@ -394,6 +395,10 @@ export default function AdminPanel() {
               <Lightbulb className="w-4 h-4" />
               Features
             </TabsTrigger>}
+            {can("support") && <TabsTrigger value="supportbot" className="flex items-center gap-2">
+              <HelpCircle className="w-4 h-4" />
+              SupportBot
+            </TabsTrigger>}
             {can("investigations") && <TabsTrigger value="users" className="flex items-center gap-2">
               <Users className="w-4 h-4" />
               Users
@@ -453,6 +458,12 @@ export default function AdminPanel() {
           {can("support") && <TabsContent value="features">
             <Card className="p-6">
               <FeatureRequestsQueue />
+            </Card>
+          </TabsContent>}
+
+          {can("support") && <TabsContent value="supportbot">
+            <Card className="p-6">
+              <SupportBotCounts />
             </Card>
           </TabsContent>}
 
