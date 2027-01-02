@@ -3,8 +3,9 @@ import { lazyWithReload } from '@/lib/lazyWithReload';
 import { useQueryClient } from '@tanstack/react-query';
 import { AppHeader } from './AppHeader';
 import { TabNavigation } from './TabNavigation';
+import { useUser } from '@/contexts/UserContext';
 import { useWebSocket } from '@/contexts/WebSocketContext';
-import { refreshChatLists } from '@/lib/chatLists';
+import { refreshForMessage } from '@/lib/chatLists';
 import { Loader2 } from 'lucide-react';
 import { IncomingVoiceNoteBanner } from '../chat/voiceNote/IncomingVoiceNoteBanner';
 import { isVoiceNotesEnabled } from '@/lib/voiceNote/voiceFeature';
@@ -32,6 +33,7 @@ export function MainApp() {
   const [activeTab, setActiveTab] = useState<TabType>('local');
   const queryClient = useQueryClient();
   const { onMessage } = useWebSocket();
+  const { user } = useUser();
 
   // App-wide new-message listener: keep the chat list + unread badge fresh in
   // real time from ANY tab. Lives here (always mounted while logged in) rather
@@ -40,10 +42,10 @@ export function MainApp() {
   // (The open conversation's own live update is handled by ChatWindow.)
   useEffect(() => {
     if (!onMessage) return;
-    return onMessage(() => {
-      refreshChatLists(queryClient);
+    return onMessage((message) => {
+      refreshForMessage(queryClient, message, user?.id);
     });
-  }, [onMessage, queryClient]);
+  }, [onMessage, queryClient, user?.id]);
 
   // Check for hash in URL to set initial tab
   useEffect(() => {

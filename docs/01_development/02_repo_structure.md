@@ -129,7 +129,8 @@ server/
 ├── emailService.ts       # Nodemailer / Resend transactional email
 ├── matchService.ts       # Interest-based user scoring algorithm
 ├── notificationService.ts# Firebase Admin SDK — FCM push notifications
-├── pushPresence.ts       # Which live connections said their app is off screen (`appState` frame); wantsPush() decides whether a new message also goes out as a push; pure
+├── liveConnections.ts    # A person's open live connections, one per device or tab: send to all, replace the same device's, close by sign-in, at most 6; pure but for the sockets
+├── pushPresence.ts       # Which live connections said nobody is looking (`appState` frame: app off screen, website tab hidden); wantsPush() decides over all of a person's connections whether a push goes out as well; pure
 ├── messageReplies.ts     # Replying to one message: resolveReplyTarget() (same conversation only) and withReplyPreviews() (the quote every client is given)
 ├── messageReplyPreview.ts # Pure: the one-line quote (140 characters; a voice message by kind only) and the id check
 ├── personCard.ts          # Pure: the facts the app's chat window shows about the other person (distance only inside the discovery radius, on the privacy grid; interests once). Served by GET /api/users/:id/card; app side: mobile/src/components/ChatPersonHeader.tsx, ChatIntroCard.tsx, utils/chatPerson.ts

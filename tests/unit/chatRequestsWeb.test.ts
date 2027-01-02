@@ -9,7 +9,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatTab } from "@/components/chat/ChatTab";
-import { refreshChatLists } from "@/lib/chatLists";
+import { refreshForMessage } from "@/lib/chatLists";
 
 const { api, handlers, socket, me } = vi.hoisted(() => {
   const handlers = { message: new Set<(m: any) => void>(), sent: new Set<(m: any) => void>() };
@@ -50,7 +50,7 @@ const count = (method: string, url: string) => api.mock.calls.filter(([m, u]) =>
 const arrive = async (message: any) => {
   await act(async () => {
     handlers.message.forEach(h => h(message));
-    refreshChatLists(client); // MainApp does this for every message
+    refreshForMessage(client, message, "me"); // MainApp does this for every message
   });
 };
 const openChat = async () => {
@@ -113,4 +113,90 @@ it("refreshes the unread count after opening a chat with unread messages", async
   const invalidate = vi.spyOn(client, "invalidateQueries");
   await openChat();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/messages/unread/count"] });
+});
+
+// A tab may stay open on a computer while the person reads on the phone.
+const look = (hidden: boolean) => act(async () => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(hidden ? "hidden" : "visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+});
+
+it("marks nothing read and asks for nothing in a hidden tab; both follow when it is looked at", async () => {
+  await openChat();
+  await look(true);
+  api.mockClear();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const listsAsked = () => invalidate.mock.calls.filter(([f]) => f?.queryKey?.[0] === "/api/messages/unread/count").length;
+  for (const id of ["one", "two", "three"]) { await arrive(incoming(id)); await advance(3000); }
+  expect(count("POST", "/api/messages/bot/read")).toBe(0);
+  expect(listsAsked()).toBe(0);
+
+  await look(false);
+  await advance(3000);
+  expect(count("POST", "/api/messages/bot/read")).toBe(1);
+  expect(listsAsked()).toBe(1);
+  vi.restoreAllMocks();
+});
+
+it("leaving a chat in a hidden tab does not mark what came meanwhile read", async () => {
+  await openChat();
+  await look(true);
+  await arrive(incoming("unseen"));
+  await act(async () => root.render(null));
+  await advance(1000);
+  expect(count("POST", "/api/messages/bot/read")).toBe(0);
+  vi.restoreAllMocks();
+});
+
+it("asks whether the person may be rated only until the answer is yes", async () => {
+  await openChat();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const asked = () => invalidate.mock.calls.filter(([f]) => f?.queryKey?.[0] === "/api/ratings/can-rate").length;
+  const exchange = async (n: number) => {
+    await act(async () => handlers.sent.forEach(h => h({ ...incoming(`mine ${n}`), senderId: "me", receiverId: "bot" })));
+    await arrive(incoming(`theirs ${n}`));
+    await advance(1000);
+  };
+  client.setQueryData(["/api/ratings/can-rate", "bot"], { canRate: false });
+  await exchange(1);
+  expect(asked()).toBe(2);
+  client.setQueryData(["/api/ratings/can-rate", "bot"], { canRate: true });
+  await exchange(2);
+  expect(asked()).toBe(2);
+});
+
+// The account's 400 requests per 15 minutes are shared by all its devices.
+it("asks for the unread count only when a message can have changed it", async () => {
+  await openChat();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const asked = (key: string) => invalidate.mock.calls.filter(([f]) => f?.queryKey?.[0] === key).length;
+  const counts = () => asked("/api/messages/unread/count");
+  // Something else is unread all along: that is no reason to ask either.
+  client.setQueryData(["/api/messages/unread/count"], { count: 1 });
+  await advance(100);
+
+  await arrive(incoming("in the open chat"));
+  await advance(3000);
+  await arrive({ ...incoming("mine, from the phone"), senderId: "me", receiverId: "someone" });
+  await advance(3000);
+  expect(counts()).toBe(0);
+  expect(asked("/api/conversations")).toBeGreaterThanOrEqual(2); // the list shows them
+
+  await arrive({ ...incoming("from someone else"), senderId: "someone" });
+  await advance(3000);
+  expect(counts()).toBe(1);
+
+  // A count that was read in between is put right once the chat is marked read.
+  await arrive(incoming("in the open chat again"));
+  await advance(100);
+  client.setQueryData(["/api/messages/unread/count"], { count: 2 });
+  await advance(3000);
+  expect(counts()).toBe(2);
+
+  // Once the chat is left, its messages count again.
+  await act(async () => root.render(null));
+  await arrive(incoming("after leaving"));
+  await advance(3000);
+  expect(counts()).toBe(3);
 });

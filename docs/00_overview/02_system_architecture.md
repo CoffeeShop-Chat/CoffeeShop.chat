@@ -121,10 +121,10 @@ Browser / Mobile App
                 ├─ chat messages  ──► storage.createMessage()  ──► messages table
                 │                    + fan-out to recipient's WebSocket if online
                 ├─ trivia actions ──► TriviaGameEngine        ──► trivia_game_sessions table
-                └─ typing / read  ──► in-memory broadcast via wsConnections Map
+                └─ typing / read  ──► in-memory broadcast to all of a person's connections
 ```
 
-Active connections are held in a module-level `Map<string, WebSocket>` keyed by user ID (`wsConnections` in `server/routes.ts`). When a message arrives the server looks up the recipient's socket and delivers it immediately; persistence is always written to PostgreSQL first.
+Open connections are held in this process's memory by user ID, one for each of a person's devices and tabs (`server/liveConnections.ts`). When a message arrives the server sends it at once to every connection of the recipient, and to the sender's other devices; persistence is always written to PostgreSQL first.
 
 ---
 

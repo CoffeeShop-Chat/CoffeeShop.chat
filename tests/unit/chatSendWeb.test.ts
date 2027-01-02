@@ -147,3 +147,25 @@ it("reads the friend state again after a lost connection", async () => {
   await render();
   expect(asked()).toBe(1);
 });
+
+it("shows a message from one's other device in the open chat", async () => {
+  await open();
+  await act(async () => handlers.message.forEach((h) => h(message("phone", "typed on the phone", "me"))));
+  expect(bubbles("typed on the phone")).toBe(1);
+});
+
+it("shows a message once when the live copy comes before the answer to the request", async () => {
+  await open();
+  socket.isConnected = false;
+  await render();
+  let answer = (_: Response) => {};
+  const usual = api.getMockImplementation()!;
+  api.mockImplementation((method: string, url: string) =>
+    method === "POST" && url === "/api/messages" ? new Promise<Response>((resolve) => { answer = resolve; }) : usual(method, url));
+  await write("sent while reconnecting");
+  const saved = message("saved", "sent while reconnecting", "me");
+  await act(async () => handlers.message.forEach((h) => h(saved)));
+  await act(async () => answer(Response.json(saved)));
+  await settle();
+  expect(bubbles("sent while reconnecting")).toBe(1);
+});
