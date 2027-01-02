@@ -356,6 +356,22 @@ describe("who may ask again", () => {
     }
   });
 
+  it("accepting and declining the same request at once gives one answer and no error", async () => {
+    for (let round = 0; round < 12; round++) {
+      await resetDb();
+      const { x, y } = await pair();
+      const [, asked] = await db.insert(friendships).values([
+        { requesterId: y.user.id, addresseeId: x.user.id, status: "declined", respondedAt: new Date() },
+        { requesterId: x.user.id, addresseeId: y.user.id },
+      ]).returning();
+      const answers = await Promise.all([
+        storage.acceptFriendRequest(asked.id, y.user.id), storage.declineFriendRequest(asked.id, y.user.id),
+      ]);
+      expect(answers.filter(Boolean)).toHaveLength(1);
+      expect(await db.select().from(friendships)).toHaveLength(1);
+    }
+  });
+
   it("a no that lands while a request is on its way is kept", async () => {
     const { x, y } = await pair();
     await db.insert(friendships).values({ requesterId: x.user.id, addresseeId: y.user.id, status: "declined", respondedAt: new Date() });

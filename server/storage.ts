@@ -456,6 +456,15 @@ export interface FriendState {
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+/** Both rows of a pair, always in the same order, so that two answers at the
+ *  same moment wait for each other instead of deadlocking. */
+async function lockFriendRows(tx: Transaction, a: string, b: string) {
+  await tx.select({ id: friendships.id }).from(friendships).where(or(
+    and(eq(friendships.requesterId, a), eq(friendships.addresseeId, b)),
+    and(eq(friendships.requesterId, b), eq(friendships.addresseeId, a)),
+  )).orderBy(friendships.id).for("update");
+}
+
 async function applyIgnore(tx: Transaction, userId: string, targetId: string) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(84721, hashtext(${userId + ":" + targetId}))`);
   const [existing] = await tx.select({ id: ignoredUsers.id }).from(ignoredUsers)
@@ -3893,11 +3902,7 @@ export class DatabaseStorage implements IStorage {
       const [asked] = await tx.select({ requesterId: friendships.requesterId }).from(friendships)
         .where(and(eq(friendships.id, id), eq(friendships.addresseeId, addresseeId)));
       if (!asked) return undefined;
-      // Both rows in one order: two people accepting each other at once must not deadlock.
-      await tx.select({ id: friendships.id }).from(friendships).where(or(
-        and(eq(friendships.requesterId, asked.requesterId), eq(friendships.addresseeId, addresseeId)),
-        and(eq(friendships.requesterId, addresseeId), eq(friendships.addresseeId, asked.requesterId)),
-      )).orderBy(friendships.id).for("update");
+      await lockFriendRows(tx, asked.requesterId, addresseeId);
       const [row] = await tx.update(friendships)
         .set({ status: "accepted", respondedAt: new Date() })
         .where(and(eq(friendships.id, id), eq(friendships.addresseeId, addresseeId), eq(friendships.status, "pending")))
@@ -3914,6 +3919,10 @@ export class DatabaseStorage implements IStorage {
   // decliner gets their own option back, whatever was on record against them.
   async declineFriendRequest(id: string, addresseeId: string): Promise<Friendship | undefined> {
     return db.transaction(async (tx) => {
+      const [asked] = await tx.select({ requesterId: friendships.requesterId }).from(friendships)
+        .where(and(eq(friendships.id, id), eq(friendships.addresseeId, addresseeId)));
+      if (!asked) return undefined;
+      await lockFriendRows(tx, asked.requesterId, addresseeId);
       const [row] = await tx.update(friendships)
         .set({ status: "declined", respondedAt: new Date() })
         .where(and(eq(friendships.id, id), eq(friendships.addresseeId, addresseeId), eq(friendships.status, "pending")))

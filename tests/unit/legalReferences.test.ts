@@ -42,6 +42,11 @@ describe("what the documents say about the product", () => {
     expect(privacy).toContain(`| Invitation requests | Deleted automatically ${days} days after we approve or refuse the request.`);
   });
 
+  it("the Privacy Policy says that an ended friendship and a declined request leave a record", () => {
+    expect(read("server/storage.ts")).toContain('FRIEND_REQUEST_LOCKS = ["declined", "removed"]');
+    expect(privacy).toContain("When you remove a friend or decline a request, we keep a record of that until you are friends again or either account is deleted");
+  });
+
   it("neither the Terms nor the app's summary claim that only reported or flagged content is read", () => {
     const claim = /only when it is\s+reported or flagged/;
     expect(terms).not.toMatch(claim);
@@ -54,6 +59,7 @@ describe("what the documents say about the product", () => {
       ["TOS-beta-1.3.1_2027-01-01", "**Version:** Beta-1.3.1"],
       ["PRIVACY-beta-1.3.7_2027-01-01", "effective 1 January 2027"],
       ["PRIVACY-beta-1.3.8_2027-01-07", "| Invitation requests | Until we delete them."],
+      ["PRIVACY-beta-1.3.9_2027-01-07", "Until you remove them, where the app lets you, or delete your account |"],
     ]) {
       expect(read(`client/public/legal/archive/${file}.md`)).toContain(mark);
       expect(index).toContain(`/legal/archive/${file}.md`);
