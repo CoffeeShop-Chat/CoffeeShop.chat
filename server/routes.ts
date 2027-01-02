@@ -20,6 +20,7 @@ import { sessionCache } from "./sessionCache";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { startBrowserHeartbeat, watchSocket } from "./socketLiveness";
+import { appDevice, LiveConnections } from "./liveConnections";
 import { storage, locationVersion, PostUnavailableError, type ProfileSummary } from "./storage";
 import { db } from "./db";
 import { monitorCapacity } from "./capacityMetrics";
@@ -50,6 +51,7 @@ import {
   redeemProSchema,
   REPORT_CONTEXT_TYPES,
   requestInviteSchema,
+  type Message,
   type User
 } from "@shared/schema";
 import { generateAvatarFromUser } from "@shared/avatarUtils";
@@ -134,8 +136,8 @@ import { checkSignupForEvasion, expireSignupMarkers } from "./banEvasion";
 import { initModerationNotices, sendModerationNotice } from "./moderationNotices";
 import { VOICE_NOTE_WS } from "@shared/voiceNote";
 
-// WebSocket connections map
-const wsConnections = new Map<string, WebSocket>();
+// Everyone's open live connections, one for each of their devices and tabs.
+const live = new LiveConnections();
 
 // The live WebSocket server, so a graceful shutdown can close its sockets.
 // An open upgraded socket keeps httpServer.close() waiting, which used to make
@@ -152,52 +154,70 @@ export function closeAllWebSockets(): number {
   return closed;
 }
 
+/** To every device this person has open. False when there is none. */
 export function sendToUser(userId: string, payload: unknown): boolean {
-  const ws = wsConnections.get(userId);
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
-    return true;
-  }
-  return false;
+  return live.send(userId, payload);
 }
 export function isUserOnline(userId: string): boolean {
-  const ws = wsConnections.get(userId);
-  return !!ws && ws.readyState === WebSocket.OPEN;
+  return live.open(userId).length > 0;
 }
 
 /**
- * Tell a sender, live, that `readerId` has just read their messages, so the open
- * chat can show it at once. Sent only when something was newly read, and only
- * to the sender: the reader's own apps learn it from their own request.
+ * `readerId` has just read `senderId`'s messages. The sender's open chat shows
+ * it at once, and the reader's other devices lose the unread dot. Sent only when
+ * something was newly read. (The app ignores `conversationRead` up to build 13.)
  */
 function notifyRead(senderId: string, readerId: string): void {
-  const ws = wsConnections.get(senderId);
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'messagesRead', readerId }));
-  }
+  live.send(senderId, { type: 'messagesRead', readerId });
+  live.send(readerId, { type: 'conversationRead', userId: senderId });
+}
+
+/**
+ * Shows a message on the sender's other devices, as a `newMessage` whose sender
+ * is the person themselves: the apps already installed put that into the chat
+ * and show no banner for it.
+ */
+function showOnOwnDevices(sender: User, message: Message, origin: { except?: WebSocket; exceptDevice?: string }): void {
+  live.send(sender.id, { type: 'newMessage', message: { ...message, sender: sanitizeUserData(sender) } }, origin);
 }
 
 /** Should a new message for this user also go out as a push? See pushPresence.ts. */
 export function receiverWantsPush(userId: string): boolean {
-  return wantsPush(wsConnections.get(userId), WebSocket.OPEN);
+  return wantsPush(live.open(userId), WebSocket.OPEN);
 }
 
-/** Force-close a user's live WebSocket (used on ban — spec §4.2). */
+/** Force-close a user's live connections (used on ban — spec §4.2). */
 export function disconnectUser(userId: string): void {
-  const ws = wsConnections.get(userId);
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.close(1008, 'Account banned');
-  }
-  wsConnections.delete(userId);
+  live.close(userId, 1008, 'Account banned');
 }
 
-export function closeForReview(userId: string, ws = wsConnections.get(userId), clientId?: string, receiverId?: string) {
-  if (ws?.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type:"error", ...heldResponse, clientId, receiverId }));
+/**
+ * The sign-ins behind these connections are gone, so they must not go on
+ * receiving messages: a live connection is checked only when it opens.
+ */
+export function endLiveSessions(userId: string, which: { session?: string; exceptSession?: string } = {}): void {
+  live.close(userId, 1008, 'Session ended', which);
+}
+
+/** `origin` is the connection that caused the hold; it may not be admitted yet. */
+export function closeForReview(userId: string, origin?: WebSocket, clientId?: string, receiverId?: string) {
+  for (const ws of new Set([...live.open(userId), ...(origin ? [origin] : [])])) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    ws.send(JSON.stringify({ type:"error", ...heldResponse, ...(ws === origin && { clientId, receiverId }) }));
     ws.close(1008, "Safety review");
   }
-  if (wsConnections.get(userId) === ws) wsConnections.delete(userId);
+  live.close(userId, 1008, "Safety review");
 }
+
+/** Which app or tab a live connection belongs to: see liveConnections.ts. */
+function deviceOf(query: URLSearchParams, session: string): string | undefined {
+  if (query.has('token')) return appDevice(session);
+  const tab = query.get('tab');
+  return tab && /^[\w-]{8,64}$/.test(tab) ? `tab:${tab}` : undefined;
+}
+
+/** The sign-in token of a request, as authenticateSession reads it. */
+const sessionTokenOf = (req: any): string => req.cookies?.sessionToken ?? req.headers.authorization?.replace('Bearer ', '') ?? '';
 
 async function refuseUnsafeText(res: Response, userId: string, kind: FlaggedKind, text: string, receiverId?: string) {
   const refusal = await checkBeforePublish(userId, kind, text, receiverId);
@@ -509,7 +529,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // request it sends on one the app has just closed is lost (a 502 on a POST).
   outwaitTheProxy(httpServer);
   
-  const admission = new Admission(admissionLimit(), wsConnections);
+  const admission = new Admission(admissionLimit(), live.people);
   // Automatic pauses close signups through the same gate as the limit, so the
   // gate must exist whenever either of them can act.
   const pauseSlow = pauseEnabled(process.env.SIGNUP_PAUSE_SLOW);
@@ -517,7 +537,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const gated = admission.limit > 0 || pauseSlow || pauseReview;
   app.locals.admission = admission;
   const notifyHold = holdNotifier();
-  const visits = new CityCapacity(wsConnections);
+  const visits = new CityCapacity(live.people);
   const gps = new GpsConsistency();
   await registerCitySettings(app, visits);
   function cityDenied(res: Response, reason: 'busy' | 'full') {
@@ -618,10 +638,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // from a replaced socket must never evict the new connection.
     let owner: string | undefined;
     watchSocket(ws, () => {
-      if (owner && wsConnections.get(owner) === ws) {
-        wsConnections.delete(owner);
-        visits.disconnect(owner);
-      }
+      if (owner && live.remove(owner, ws)) visits.disconnect(owner);
     });
 
     // Hash IP for security logging (WebSocket bypasses Express middleware)
@@ -721,18 +738,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return;
     }
 
-    // One live socket per user. The previous close can arrive asynchronously.
     owner = authenticatedUser.id;
-    const priorWs = wsConnections.get(authenticatedUser.id);
-    if (priorWs && priorWs !== ws) {
-      try { priorWs.close(1000, 'Replaced by a newer connection'); } catch { /* already closing */ }
-    }
+    const query = new URLSearchParams(req.url?.split('?')[1]);
     // A returning visitor may chat even while local discovery is full.
     visits.visit(authenticatedUser);
-    wsConnections.set(authenticatedUser.id, ws);
+    live.add(authenticatedUser.id, ws, { session: sessionToken, device: deviceOf(query, sessionToken) });
     await storage.updateUserLastActive(authenticatedUser.id, authenticatedUser.lastActive);
-    if (ws.readyState !== WebSocket.OPEN || wsConnections.get(owner) !== ws) return;
-    const heartbeat = new URLSearchParams(req.url?.split('?')[1]).get('heartbeat') === '1';
+    // The sign-in may have ended while this was being admitted.
+    if (!await storage.getUserBySessionToken(sessionToken)) endLiveSessions(owner, { session: sessionToken });
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const heartbeat = query.get('heartbeat') === '1';
     ws.send(JSON.stringify({ type: 'authenticated', userId: authenticatedUser.id, ...(heartbeat && { heartbeat }) }));
     if (heartbeat) startBrowserHeartbeat(ws);
 
@@ -788,15 +803,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (message.type === 'typing') {
           const receiverId = message.receiverId;
           if (typeof receiverId !== 'string' || receiverId === authenticatedUser.id) return;
-          const receiverWs = wsConnections.get(receiverId);
-          if (!receiverWs || receiverWs.readyState !== WebSocket.OPEN) return;
+          if (!isUserOnline(receiverId)) return;
           if (!(await storage.hasConversation(authenticatedUser.id, receiverId))) return;
           if ((await getHiddenUserIds(authenticatedUser.id)).has(receiverId)) return;
-          if (receiverWs.readyState === WebSocket.OPEN) {
-            receiverWs.send(JSON.stringify({
-              type: 'typing', senderId: authenticatedUser.id, active: message.active !== false,
-            }));
-          }
+          sendToUser(receiverId, { type: 'typing', senderId: authenticatedUser.id, active: message.active !== false });
           return;
         }
 
@@ -931,13 +941,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
               type: 'messageSent',
               message: userMessage
             }));
+            showOnOwnDevices(user, userMessage, { except: ws });
 
             // Route to appropriate bot handler based on bot type
             const botType = await storage.getBotType(receiverId);
             if (botType === 'triviabot') {
-              await handleTriviaBotMessage(user.id, content, ws, user);
+              await handleTriviaBotMessage(user.id, content, user);
             } else if (botType === 'supportbot') {
-              await handleSupportBotMessage(user.id, content, ws, user);
+              await handleSupportBotMessage(user.id, content, user);
             }
             return;
           }
@@ -992,24 +1003,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           // Send to receiver if online
-          const receiverWs = wsConnections.get(receiverId);
-          const receiverIsOnline = receiverWs && receiverWs.readyState === WebSocket.OPEN;
-
-          if (process.env.NODE_ENV === 'development') {
-            console.log(`Sending message to receiver ${receiverId}, connection exists: ${!!receiverWs}`);
-          }
-          if (receiverIsOnline) {
-            receiverWs.send(JSON.stringify({
+          if (isUserOnline(receiverId)) {
+            sendToUser(receiverId, {
               type: 'newMessage',
               message: {
                 ...(await recipientMessages([quotedMessage], receiverId, user.id))[0],
                 // A long-lived socket may predate a change to the sender’s privacy settings.
                 sender: {...sanitizeUserData(user), lastActive: null}
               }
-            }));
-            if (process.env.NODE_ENV === 'development') {
-              console.log(`Message sent to receiver ${receiverId}`);
-            }
+            });
           }
           if (receiverWantsPush(receiverId)) {
             // No open connection, or the app is not on screen: push as well.
@@ -1033,6 +1035,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             type: 'messageSent',
             message: quotedMessage
           }));
+          showOnOwnDevices(user, quotedMessage, { except: ws });
         }
       } catch (error) {
         console.error('WebSocket message error:', error);
@@ -1042,28 +1045,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Helper function to send bot messages
-  // `ws` may be missing or closed: the app sends messages over HTTP, also while
-  // its live connection is down. The reply is saved either way and shows when
-  // the chat is loaded again.
-  async function sendBotMessage(ws: WebSocket | undefined, userId: string, botUser: User, content: string) {
+  // There may be no live connection: the app sends messages over HTTP, also while
+  // its own is down. The reply is saved either way and shows when the chat is
+  // loaded again.
+  async function sendBotMessage(userId: string, botUser: User, content: string) {
     const message = await storage.createMessage({
       senderId: botUser.id,
       receiverId: userId,
       content
     });
 
-    if (ws?.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({
+    sendToUser(userId, {
       type: 'newMessage',
       message: {
         ...message,
         sender: sanitizeUserData(botUser)
       }
-    }));
+    });
   }
 
   // Handle TriviaBot messages
-  async function handleTriviaBotMessage(userId: string, userMessage: string, ws: WebSocket | undefined, authenticatedUser: User) {
+  async function handleTriviaBotMessage(userId: string, userMessage: string, authenticatedUser: User) {
     const triviaBot = await storage.getBotUser('triviabot');
     if (!triviaBot) {
       console.error('TriviaBot not found');
@@ -1099,7 +1101,7 @@ Type your answer as a number (1-4) or the full answer text!
 Answer correctly to earn points and advance difficulty levels.
 
 🎯 This is Practice mode — play solo to warm up. Ready to compete? Open the Duels tab to challenge real players head-to-head.`;
-      await sendBotMessage(ws, userId, triviaBot, helpMessage);
+      await sendBotMessage(userId, triviaBot, helpMessage);
       return;
     }
 
@@ -1108,7 +1110,7 @@ Answer correctly to earn points and advance difficulty levels.
       const userInterests = await storage.getUserInterests(userId);
 
       if (userInterests.length === 0) {
-        await sendBotMessage(ws, userId, triviaBot, `You don't have any interests selected yet! Please add some interests to your profile to play trivia.`);
+        await sendBotMessage(userId, triviaBot, `You don't have any interests selected yet! Please add some interests to your profile to play trivia.`);
         return;
       }
 
@@ -1132,7 +1134,7 @@ ${filterStatus}
 • "set <interest>" - Change filter
 • "set all" - Use all interests`;
 
-      await sendBotMessage(ws, userId, triviaBot, interestsMessage);
+      await sendBotMessage(userId, triviaBot, interestsMessage);
       return;
     }
 
@@ -1146,7 +1148,7 @@ Current Streak: ${session.correctStreak || 0}
 Current Difficulty: ${session.currentDifficulty}
 
 Keep going! Type your answer or 'skip' to move to the next question.`;
-      await sendBotMessage(ws, userId, triviaBot, statsMessage);
+      await sendBotMessage(userId, triviaBot, statsMessage);
       return;
     }
 
@@ -1156,14 +1158,14 @@ Keep going! Type your answer or 'skip' to move to the next question.`;
       const filterArg = args.join(' ').trim();
 
       if (!session) {
-        await sendBotMessage(ws, userId, triviaBot, 'No active game. Type "play" to start a new game, or "play <interest>" to filter by interest.');
+        await sendBotMessage(userId, triviaBot, 'No active game. Type "play" to start a new game, or "play <interest>" to filter by interest.');
         return;
       }
 
       const userInterests = await storage.getUserInterests(userId);
 
       if (userInterests.length === 0) {
-        await sendBotMessage(ws, userId, triviaBot, `You don't have any interests selected! Please add some interests to your profile.`);
+        await sendBotMessage(userId, triviaBot, `You don't have any interests selected! Please add some interests to your profile.`);
         return;
       }
 
@@ -1172,7 +1174,7 @@ Keep going! Type your answer or 'skip' to move to the next question.`;
         await storage.updateGameSession(session.id, {
           activeInterests: null
         });
-        await sendBotMessage(ws, userId, triviaBot, `✅ Filter cleared! Now using ALL your interests: ${userInterests.join(', ')}`);
+        await sendBotMessage(userId, triviaBot, `✅ Filter cleared! Now using ALL your interests: ${userInterests.join(', ')}`);
         return;
       }
 
@@ -1180,12 +1182,12 @@ Keep going! Type your answer or 'skip' to move to the next question.`;
       const normalizedInterest = filterArg.charAt(0).toUpperCase() + filterArg.slice(1).toLowerCase();
 
       if (!INTERESTS.includes(normalizedInterest as any)) {
-        await sendBotMessage(ws, userId, triviaBot, `❌ "${filterArg}" is not a valid interest. Type "interests" to see available interests.`);
+        await sendBotMessage(userId, triviaBot, `❌ "${filterArg}" is not a valid interest. Type "interests" to see available interests.`);
         return;
       }
 
       if (!userInterests.includes(normalizedInterest)) {
-        await sendBotMessage(ws, userId, triviaBot, `❌ You don't have "${normalizedInterest}" in your interests. Type "interests" to see your interests.`);
+        await sendBotMessage(userId, triviaBot, `❌ You don't have "${normalizedInterest}" in your interests. Type "interests" to see your interests.`);
         return;
       }
 
@@ -1193,7 +1195,7 @@ Keep going! Type your answer or 'skip' to move to the next question.`;
       await storage.updateGameSession(session.id, {
         activeInterests: [normalizedInterest]
       });
-      await sendBotMessage(ws, userId, triviaBot, `🎯 Filter set! Now showing only ${normalizedInterest} questions.`);
+      await sendBotMessage(userId, triviaBot, `🎯 Filter set! Now showing only ${normalizedInterest} questions.`);
       return;
     }
 
@@ -1203,14 +1205,14 @@ Keep going! Type your answer or 'skip' to move to the next question.`;
         const finalScore = session.score || 0;
         const totalAnswered = session.totalQuestionsAnswered || 0;
         await storage.endGameSession(session.id);
-        await sendBotMessage(ws, userId, triviaBot, `Game ended! 🎮
+        await sendBotMessage(userId, triviaBot, `Game ended! 🎮
 
 Final Score: ${finalScore} points
 Questions Answered: ${totalAnswered}
 
 Thanks for playing! Type 'start' or 'play' anytime to begin a new game.`);
       } else {
-        await sendBotMessage(ws, userId, triviaBot, 'No active game to stop. Type "start" or "play" to begin a new game!');
+        await sendBotMessage(userId, triviaBot, 'No active game to stop. Type "start" or "play" to begin a new game!');
       }
       return;
     }
@@ -1220,7 +1222,7 @@ Thanks for playing! Type 'start' or 'play' anytime to begin a new game.`);
       try {
         const question = await storage.getTriviaQuestion(session.currentQuestionId);
         if (!question) {
-          await sendBotMessage(ws, userId, triviaBot, 'Error: Question not found. Please type "start" to begin a new game.');
+          await sendBotMessage(userId, triviaBot, 'Error: Question not found. Please type "start" to begin a new game.');
           return;
         }
 
@@ -1242,7 +1244,7 @@ Thanks for playing! Type 'start' or 'play' anytime to begin a new game.`);
           lastActivityAt: new Date()
         });
 
-        await sendBotMessage(ws, userId, triviaBot, `⏭️ Skipped! The answer was: ${question.correctAnswer}
+        await sendBotMessage(userId, triviaBot, `⏭️ Skipped! The answer was: ${question.correctAnswer}
 
 Moving to ${newDifficulty} difficulty.`);
 
@@ -1257,11 +1259,11 @@ Moving to ${newDifficulty} difficulty.`);
             currentAnswerOrder: nextFormatted.answers
           });
 
-          await sendBotMessage(ws, userId, triviaBot, nextQuestionMessage);
+          await sendBotMessage(userId, triviaBot, nextQuestionMessage);
         }
       } catch (error: any) {
         console.error('Error skipping question:', error);
-        await sendBotMessage(ws, userId, triviaBot, `Error skipping question: ${error.message}`);
+        await sendBotMessage(userId, triviaBot, `Error skipping question: ${error.message}`);
       }
       return;
     }
@@ -1273,7 +1275,7 @@ Moving to ${newDifficulty} difficulty.`);
         const userInterests = await storage.getUserInterests(userId);
 
         if (userInterests.length === 0) {
-          await sendBotMessage(ws, userId, triviaBot, `You don't have any interests selected! Please add some interests to your profile to play trivia.`);
+          await sendBotMessage(userId, triviaBot, `You don't have any interests selected! Please add some interests to your profile to play trivia.`);
           return;
         }
 
@@ -1287,12 +1289,12 @@ Moving to ${newDifficulty} difficulty.`);
             const normalizedInterest = filterArg.charAt(0).toUpperCase() + filterArg.slice(1).toLowerCase();
 
             if (!INTERESTS.includes(normalizedInterest as any)) {
-              await sendBotMessage(ws, userId, triviaBot, `❌ "${filterArg}" is not a valid interest. Type "interests" to see available interests.`);
+              await sendBotMessage(userId, triviaBot, `❌ "${filterArg}" is not a valid interest. Type "interests" to see available interests.`);
               return;
             }
 
             if (!userInterests.includes(normalizedInterest)) {
-              await sendBotMessage(ws, userId, triviaBot, `❌ You don't have "${normalizedInterest}" in your interests. Type "interests" to see your interests.`);
+              await sendBotMessage(userId, triviaBot, `❌ You don't have "${normalizedInterest}" in your interests. Type "interests" to see your interests.`);
               return;
             }
 
@@ -1319,17 +1321,17 @@ Moving to ${newDifficulty} difficulty.`);
           filterStatus = `\n\n🎯 Filtering questions to: ${activeInterests.join(', ')}`;
         }
 
-        await sendBotMessage(ws, userId, triviaBot, `${questionMessage}${filterStatus}`);
+        await sendBotMessage(userId, triviaBot, `${questionMessage}${filterStatus}`);
       } catch (error: any) {
         console.error('Error starting trivia game:', error);
-        await sendBotMessage(ws, userId, triviaBot, `Sorry, there was an error starting the game: ${error.message}`);
+        await sendBotMessage(userId, triviaBot, `Sorry, there was an error starting the game: ${error.message}`);
       }
       return;
     }
 
     // Handle "No" response
     if (messageContent === 'no' && !session) {
-      await sendBotMessage(ws, userId, triviaBot, 'No problem! Type "start" or "play" whenever you want to play trivia. Type "help" to see all commands.');
+      await sendBotMessage(userId, triviaBot, 'No problem! Type "start" or "play" whenever you want to play trivia. Type "help" to see all commands.');
       return;
     }
 
@@ -1342,13 +1344,13 @@ Moving to ${newDifficulty} difficulty.`);
       ? midGameCommand(userMessage, openQuestion ? session.currentAnswerOrder ?? [] : [])
       : null;
     if (midGame === 'play' && openQuestion) {
-      await sendBotMessage(ws, userId, triviaBot, 'You are already in a game. Answer the question above, or type "restart" for a new game or "set <interest>" to change the topic.');
+      await sendBotMessage(userId, triviaBot, 'You are already in a game. Answer the question above, or type "restart" for a new game or "set <interest>" to change the topic.');
       return;
     }
     if (midGame && session) {
       const oldScore = session.score || 0;
       await storage.endGameSession(session.id);
-      await sendBotMessage(ws, userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);
+      await sendBotMessage(userId, triviaBot, `Previous game ended (Score: ${oldScore}). Starting a new game...`);
 
       // Start new game immediately
       try {
@@ -1361,10 +1363,10 @@ Moving to ${newDifficulty} difficulty.`);
           currentAnswerOrder: formatted.answers
         });
 
-        await sendBotMessage(ws, userId, triviaBot, questionMessage);
+        await sendBotMessage(userId, triviaBot, questionMessage);
       } catch (error: any) {
         console.error('Error restarting game:', error);
-        await sendBotMessage(ws, userId, triviaBot, `Sorry, there was an error starting a new game: ${error.message}`);
+        await sendBotMessage(userId, triviaBot, `Sorry, there was an error starting a new game: ${error.message}`);
       }
       return;
     }
@@ -1375,7 +1377,7 @@ Moving to ${newDifficulty} difficulty.`);
         // Handle regular trivia answer
         const question = await storage.getTriviaQuestion(session.currentQuestionId);
         if (!question) {
-          await sendBotMessage(ws, userId, triviaBot, 'Error: Question not found. Please type "Yes" to start a new game.');
+          await sendBotMessage(userId, triviaBot, 'Error: Question not found. Please type "Yes" to start a new game.');
           return;
         }
 
@@ -1389,7 +1391,7 @@ Moving to ${newDifficulty} difficulty.`);
         const userAnswer = TriviaGameEngine.parseAnswer(userMessage, storedAnswerOrder);
         if (userAnswer === null) {
           for (const reply of TriviaGameEngine.notAnAnswer(question, storedAnswerOrder)) {
-            await sendBotMessage(ws, userId, triviaBot, reply);
+            await sendBotMessage(userId, triviaBot, reply);
           }
           return;
         }
@@ -1399,7 +1401,7 @@ Moving to ${newDifficulty} difficulty.`);
 
         // Send feedback
         const feedback = TriviaGameEngine.formatFeedback(result, session.currentDifficulty);
-        await sendBotMessage(ws, userId, triviaBot, feedback);
+        await sendBotMessage(userId, triviaBot, feedback);
 
         // Get and send next trivia question
         const updatedSession = await storage.getActiveGameSession(userId);
@@ -1412,11 +1414,11 @@ Moving to ${newDifficulty} difficulty.`);
             currentAnswerOrder: nextFormatted.answers
           });
 
-          await sendBotMessage(ws, userId, triviaBot, nextQuestionMessage);
+          await sendBotMessage(userId, triviaBot, nextQuestionMessage);
         }
       } catch (error: any) {
         console.error('Error processing answer:', error);
-        await sendBotMessage(ws, userId, triviaBot, `Error processing your answer: ${error.message}. Type "Yes" to start a new game.`);
+        await sendBotMessage(userId, triviaBot, `Error processing your answer: ${error.message}. Type "Yes" to start a new game.`);
       }
       return;
     }
@@ -1432,16 +1434,16 @@ Moving to ${newDifficulty} difficulty.`);
       if (/^[1-9]$/.test(messageContent)) {
         const lastSession = await storage.getMostRecentGameSession(userId);
         if (isLateAnswerToExpiredRound(messageContent, lastSession)) {
-          await sendBotMessage(ws, userId, triviaBot, expiredRoundReply);
+          await sendBotMessage(userId, triviaBot, expiredRoundReply);
           return;
         }
       }
-      await sendBotMessage(ws, userId, triviaBot, 'Do you want to play trivia? Type "start" or "play" to begin, or "help" to see all commands!');
+      await sendBotMessage(userId, triviaBot, 'Do you want to play trivia? Type "start" or "play" to begin, or "help" to see all commands!');
     }
   }
 
   // Handle SupportBot messages
-  async function handleSupportBotMessage(userId: string, userMessage: string, ws: WebSocket | undefined, authenticatedUser: User) {
+  async function handleSupportBotMessage(userId: string, userMessage: string, authenticatedUser: User) {
     const supportBot = await storage.getBotUser('supportbot');
     if (!supportBot) {
       console.error('SupportBot not found');
@@ -1467,7 +1469,7 @@ Moving to ${newDifficulty} difficulty.`);
 • "request feature: Pin favourite chats to the top"
 
 Ask me anything about the app!`;
-      await sendBotMessage(ws, userId, supportBot, helpMessage);
+      await sendBotMessage(userId, supportBot, helpMessage);
       return;
     }
 
@@ -1494,7 +1496,7 @@ Ask me anything about the app!`;
 • Community guidelines, contacting us, cost, other servers
 
 💬 Ask me any question, or type a specific topic!`;
-      await sendBotMessage(ws, userId, supportBot, faqMessage);
+      await sendBotMessage(userId, supportBot, faqMessage);
       return;
     }
 
@@ -1502,7 +1504,7 @@ Ask me anything about the app!`;
     if (command.kind === 'topic') {
       const entries = await storage.getFaqsByCategory(command.category);
       if (entries.length > 0) {
-        await sendBotMessage(ws, userId, supportBot, `📚 ${command.category[0].toUpperCase()}${command.category.slice(1)}
+        await sendBotMessage(userId, supportBot, `📚 ${command.category[0].toUpperCase()}${command.category.slice(1)}
 
 ${entries.map(entry => `• ${entry.question}`).join('\n')}
 
@@ -1512,12 +1514,12 @@ ${entries.map(entry => `• ${entry.question}`).join('\n')}
     }
 
     if (command.kind === 'thanks') {
-      await sendBotMessage(ws, userId, supportBot, `You're welcome! Ask me anything about the app, or type "help" to see what I can do.`);
+      await sendBotMessage(userId, supportBot, `You're welcome! Ask me anything about the app, or type "help" to see what I can do.`);
       return;
     }
 
     if (command.kind === 'howToReport') {
-      await sendBotMessage(ws, userId, supportBot, `🐞 To report a bug, send it here in one message, for example:
+      await sendBotMessage(userId, supportBot, `🐞 To report a bug, send it here in one message, for example:
 
 report bug: The send button is greyed out`);
       return;
@@ -1528,7 +1530,7 @@ report bug: The send button is greyed out`);
       const { description } = command;
 
       if (description.length < 10) {
-        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the bug in the same message (at least 10 characters). For example: "report bug: The send button is greyed out"');
+        await sendBotMessage(userId, supportBot, '⚠️ Please describe the bug in the same message (at least 10 characters). For example: "report bug: The send button is greyed out"');
         return;
       }
 
@@ -1540,12 +1542,12 @@ report bug: The send button is greyed out`);
 
         // TODO: Send email notification to admin (will be added in next phase)
 
-        await sendBotMessage(ws, userId, supportBot, `✅ Bug report submitted! Report ID: ${report.id.slice(0, 8)}
+        await sendBotMessage(userId, supportBot, `✅ Bug report submitted! Report ID: ${report.id.slice(0, 8)}
 
 Our team will investigate this issue. Thank you for helping us improve!`);
       } catch (error) {
         console.error('Error creating bug report:', error);
-        await sendBotMessage(ws, userId, supportBot, '❌ Sorry, there was an error submitting your bug report. Please try again later.');
+        await sendBotMessage(userId, supportBot, '❌ Sorry, there was an error submitting your bug report. Please try again later.');
       }
       return;
     }
@@ -1555,7 +1557,7 @@ Our team will investigate this issue. Thank you for helping us improve!`);
       const { description } = command;
 
       if (description.length < 10) {
-        await sendBotMessage(ws, userId, supportBot, '⚠️ Please describe the feature in the same message (at least 10 characters). For example: "request feature: Pin favourite chats to the top"');
+        await sendBotMessage(userId, supportBot, '⚠️ Please describe the feature in the same message (at least 10 characters). For example: "request feature: Pin favourite chats to the top"');
         return;
       }
 
@@ -1567,12 +1569,12 @@ Our team will investigate this issue. Thank you for helping us improve!`);
 
         // TODO: Send email notification to admin (will be added in next phase)
 
-        await sendBotMessage(ws, userId, supportBot, `✅ Feature request submitted! Request ID: ${request.id.slice(0, 8)}
+        await sendBotMessage(userId, supportBot, `✅ Feature request submitted! Request ID: ${request.id.slice(0, 8)}
 
 We appreciate your feedback and will review your suggestion!`);
       } catch (error) {
         console.error('Error creating feature request:', error);
-        await sendBotMessage(ws, userId, supportBot, '❌ Sorry, there was an error submitting your feature request. Please try again later.');
+        await sendBotMessage(userId, supportBot, '❌ Sorry, there was an error submitting your feature request. Please try again later.');
       }
       return;
     }
@@ -1588,7 +1590,7 @@ We appreciate your feedback and will review your suggestion!`);
       const contactAddress = () => getServerIdentity().then(identity => identity.operatorContact).catch(() => null);
       if (wantsBengali(userMessage) && (faqs.length === 0 || wantsBengali(faqs[0].question))) {
         const contact = faqs.length === 0 && await contactAddress();
-        await sendBotMessage(ws, userId, supportBot, faqs[0]?.answer
+        await sendBotMessage(userId, supportBot, faqs[0]?.answer
           ?? `এই প্রশ্নের উত্তর আমার জানা নেই। অন্যভাবে লিখে দেখুন${contact ? `, অথবা ${contact}-এ লিখুন` : ''}।`);
         return;
       }
@@ -1601,7 +1603,7 @@ We appreciate your feedback and will review your suggestion!`);
 • Try rephrasing your question
 • Type "faq" to browse topics
 • Type "help" for more options`;
-        await sendBotMessage(ws, userId, supportBot, answer);
+        await sendBotMessage(userId, supportBot, answer);
         return;
       }
 
@@ -1618,10 +1620,10 @@ Here's how I can help:
 • To reach a person: ${contact}` : ''}
 
 I'm always learning! Your feedback helps me improve.`;
-      await sendBotMessage(ws, userId, supportBot, noMatchMessage);
+      await sendBotMessage(userId, supportBot, noMatchMessage);
     } catch (error) {
       console.error('Error searching FAQs:', error);
-      await sendBotMessage(ws, userId, supportBot, '❌ Sorry, there was an error processing your question. Please try again or type "help" for assistance.');
+      await sendBotMessage(userId, supportBot, '❌ Sorry, there was an error processing your question. Please try again or type "help" for assistance.');
     }
   }
 
@@ -1639,16 +1641,13 @@ I'm always learning! Your feedback helps me improve.`;
       });
 
       // Send via WebSocket if user is connected
-      const receiverWs = wsConnections.get(userId);
-      if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
-        receiverWs.send(JSON.stringify({
-          type: 'newMessage',
-          message: {
-            ...welcomeMessage,
-            sender: sanitizeUserData(triviaBot)
-          }
-        }));
-      }
+      sendToUser(userId, {
+        type: 'newMessage',
+        message: {
+          ...welcomeMessage,
+          sender: sanitizeUserData(triviaBot)
+        }
+      });
     } catch (error) {
       console.error('Error sending TriviaBot welcome message:', error);
     }
@@ -1828,6 +1827,7 @@ I'm always learning! Your feedback helps me improve.`;
       // Delete session from database FIRST (prevents token reuse if captured)
       if (token) {
         await storage.deleteAnonymousSession(token);
+        endLiveSessions(user.id, { session: token });
       }
       
       visits.release(user.id);
@@ -2454,6 +2454,8 @@ I'm always learning! Your feedback helps me improve.`;
         sessionToken: rotatedSessionToken,
         expiresAt: rotatedExpiresAt,
       });
+      live.renameSession(user.id, sessionTokenOf(req), rotatedSessionToken);
+      endLiveSessions(user.id, { exceptSession: rotatedSessionToken });
       res.cookie('sessionToken', rotatedSessionToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production' || !!process.env.HTTPS_ENABLED,
@@ -2850,6 +2852,7 @@ I'm always learning! Your feedback helps me improve.`;
 
       // Invalidate all existing sessions so a pre-reset token can't be reused.
       await storage.deleteUserSessions(credential.userId);
+      endLiveSessions(credential.userId);
 
       res.json({ message: 'Password reset successfully' });
     } catch (error) {
@@ -2984,6 +2987,8 @@ I'm always learning! Your feedback helps me improve.`;
         return res.status(409).json({ message: 'This account has an email linked, so it was not deleted.', code: 'HAS_EMAIL' });
       }
       await storage.deleteUserCompletely(user.id);
+      // The device that asked signs itself out when it has the answer.
+      endLiveSessions(user.id, { exceptSession: sessionTokenOf(req) });
       gps.forget(user.id);
       visits.release(user.id);
       res.clearCookie('sessionToken');
@@ -3906,15 +3911,14 @@ I'm always learning! Your feedback helps me improve.`;
           content: sanitizedContent
         });
 
-        // Get sender's WebSocket connection for bot responses
-        const senderWs = wsConnections.get(user.id);
+        showOnOwnDevices(user, userMessage, { exceptDevice: appDevice(sessionTokenOf(req)) });
 
         // Route to appropriate bot handler based on bot type
         const botType = await storage.getBotType(receiverId);
         if (botType === 'triviabot') {
-          await handleTriviaBotMessage(user.id, content, senderWs, user);
+          await handleTriviaBotMessage(user.id, content, user);
         } else if (botType === 'supportbot') {
-          await handleSupportBotMessage(user.id, content, senderWs, user);
+          await handleSupportBotMessage(user.id, content, user);
         }
 
         // Return the user's message
@@ -3961,16 +3965,17 @@ I'm always learning! Your feedback helps me improve.`;
       queueMessageFlag({ userId: user.id, receiverId, kind: 'text', itemId: newMessage.id, text: newMessage.content, createdAt: newMessage.createdAt ?? undefined, categories: outreach.categories });
 
       // Send to receiver via WebSocket if online
-      const receiverWs = wsConnections.get(receiverId);
-      if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
-        receiverWs.send(JSON.stringify({
+      if (isUserOnline(receiverId)) {
+        sendToUser(receiverId, {
           type: 'newMessage',
           message: {
             ...(await recipientMessages([quotedMessage], receiverId, user.id))[0],
             sender: sanitizeUserData(user)
           }
-        }));
+        });
       }
+      // The app that sent it has the answer to this request.
+      showOnOwnDevices(user, quotedMessage, { exceptDevice: appDevice(sessionTokenOf(req)) });
       if (receiverWantsPush(receiverId)) {
         // No open connection, or the app is not on screen: push as well.
         try {

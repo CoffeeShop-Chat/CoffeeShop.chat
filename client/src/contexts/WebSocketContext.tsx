@@ -8,6 +8,15 @@ import {
 } from '@/lib/notificationSound';
 import { queryClient } from '@/lib/queryClient';
 import { reconnectDelayMs } from '@/lib/reconnectBackoff';
+import { refreshChatLists } from '@/lib/chatLists';
+
+// This page among the person's devices and tabs: when it connects again, the
+// server drops its earlier connection and no other (server/liveConnections.ts).
+const tabName = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+/** The server's word for "too many are open, and this was the oldest". */
+const CLOSE_TOO_MANY = 4001;
+/** Every frame counts towards 30 a minute, messages included. */
+const SCREEN_REPORT_GAP_MS = 10_000;
 
 interface WebSocketContextType {
   socket: WebSocket | null;
@@ -86,13 +95,26 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
     let stopTimers = () => {};
     let checkOnResume = () => {};
+    let reportScreen = () => {};
+    // Given up until somebody looks at this tab again.
+    let parked = false;
+    // The connection was lost for a while. Loading a chat marks it read, so a
+    // hidden tab waits until somebody looks.
+    let missed = false;
+    const catchUp = () => {
+      if (!missed || document.hidden) return;
+      missed = false;
+      void queryClient.invalidateQueries({ queryKey: ['/api/messages'] });
+      void queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
+      void queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
+    };
     let isCleaningUp = false;
 
     const connect = () => {
       if (isCleaningUp) return;
 
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${protocol}//${window.location.host}/ws?heartbeat=1`;
+      const wsUrl = `${protocol}//${window.location.host}/ws?heartbeat=1&tab=${tabName}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -104,10 +126,17 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       let missedPongs = 0;
       let watchSilence = false;
       let lastFrame = Date.now();
+      // The phone stays silent while this page is in front of someone. The
+      // server takes a new connection as that, so only a change is told.
+      let onScreen = true;
+      let reportedAt = -Infinity;
+      let reportTimer: ReturnType<typeof setTimeout> | undefined;
       stopTimers = () => {
         clearInterval(pingTimer);
         clearTimeout(deadline);
+        clearTimeout(reportTimer);
         checkOnResume = () => {};
+        reportScreen = () => {};
       };
 
       // The browser may take a minute to finish closing a broken TCP path.
@@ -165,30 +194,42 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             watchSilence = data.heartbeat === true;
             checkOnResume = checkSilence;
             checkSilence();
+            reportScreen = () => {
+              clearTimeout(reportTimer);
+              if (!current() || ws.readyState !== WebSocket.OPEN || onScreen === !document.hidden) return;
+              const wait = reportedAt + SCREEN_REPORT_GAP_MS - Date.now();
+              if (wait > 0) {
+                reportTimer = setTimeout(reportScreen, wait);
+                return;
+              }
+              onScreen = !document.hidden;
+              reportedAt = Date.now();
+              ws.send(JSON.stringify({ type: 'appState', active: onScreen }));
+            };
+            reportScreen();
             const recovering = reconnectAttemptRef.current > 0;
             reconnectAttemptRef.current = 0;
             setIsConnected(true);
             setConnectionStatus('connected');
             // Even a short outage can miss a message between fallback polls.
             // Refresh active views and mark inactive histories stale.
-            if (recovering) {
-              void queryClient.invalidateQueries({ queryKey: ['/api/messages'] });
-              void queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
-              void queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
-            }
+            if (recovering) missed = true;
+            catchUp();
           } else if (data.type === 'newMessage') {
             console.log('Number of message handlers:', messageHandlersRef.current.size);
 
             // Get notification settings
             const settings = getNotificationSettings();
+            // Written by this person on another device: shown, not announced.
+            const own = data.message.senderId === user.id;
 
             // Play sound notification if enabled
-            if (settings.soundEnabled) {
+            if (settings.soundEnabled && !own) {
               playNotificationSound();
             }
 
             // Show browser notification if enabled
-            if (settings.pushEnabled) {
+            if (settings.pushEnabled && !own) {
               const message = data.message;
               showBrowserNotification(
                 `New message from ${message.sender?.username || 'Unknown'}`,
@@ -209,6 +250,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             if (typeof data.readerId === 'string' && data.readerId) {
               readHandlersRef.current.forEach(handler => handler(data.readerId));
             }
+          } else if (data.type === 'conversationRead') {
+            // Read on another device of this person: the unread dot can go.
+            refreshChatLists(queryClient);
           } else if (data.type === 'friendsChanged') {
             // A request came, was accepted or was withdrawn: read it again.
             void queryClient.invalidateQueries({ queryKey: ['friend-status', data.userId] });
@@ -262,6 +306,12 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           setConnectionStatus('failed');
           return;
         }
+        // Connecting again at once would push out the next tab, and so on.
+        if (event.code === CLOSE_TOO_MANY) {
+          setConnectionStatus('disconnected');
+          parked = true;
+          return;
+        }
 
         scheduleReconnect();
       };
@@ -291,9 +341,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
+        if (parked) {
+          parked = false;
+          connect();
+        }
         retryNow();
         checkOnResume();
+        catchUp();
       }
+      reportScreen();
     };
     window.addEventListener('online', retryNow);
     document.addEventListener('visibilitychange', onVisible);

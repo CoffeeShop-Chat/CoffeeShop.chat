@@ -105,14 +105,10 @@ WebSocket connections are held in a server-side `Map<userId, WebSocket>` declare
 - **Banned-user rejection.** When a banned user connects, the ban reason is sent to the
   client before the connection is closed. This is also logged as `AUTH_FAILURE`.
 - **Heartbeat (ping/pong).** Clients send `{ type: 'ping' }`; the server replies with
-  `{ type: 'pong', timestamp: Date.now() }`. Stale connections that stop responding do not
-  send pings and will be caught by the cleanup interval.
-- **Stale-connection cleanup.** A `setInterval` runs every 5 minutes and removes any
-  `wsConnections` entries whose `readyState` is `CLOSED` or `CLOSING`. Each cleanup is
-  logged via `console.log`. Monitoring for these log lines gives you a rough count of
-  disconnections per interval.
-- **Active connection count.** `wsConnections.size` is the live count. There is no
-  built-in metrics endpoint exposing this value; add one to `/api/admin/stats` if needed.
+  `{ type: 'pong', timestamp: Date.now() }`. The server also pings each connection every
+  30 s (`server/socketLiveness.ts`) and ends one that has missed two.
+- **Active connection count.** `GET /api/admin/capacity` returns `connected`: people with
+  at least one open connection. Someone on two devices counts once.
 
 ---
 
@@ -172,7 +168,7 @@ Push notifications use **Firebase Cloud Messaging** via the Firebase Admin SDK
 push calls silently succeed (no-op).
 
 Push notifications are sent when a chat message is delivered to an **offline** recipient
-(i.e., not present in `wsConnections`). Failures are caught and logged as
+(no open connection, or none on screen: `receiverWantsPush`). Failures are caught and logged as
 `console.error('Failed to send push notification:', ...)` but do not fail the message
 delivery itself — the message is always persisted to the database.
 

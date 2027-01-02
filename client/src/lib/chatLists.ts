@@ -17,7 +17,14 @@ const refreshers = new WeakMap<QueryClient, ReturnType<typeof coalesce>>();
 export function refreshChatLists(queryClient: QueryClient): void {
   let refresher = refreshers.get(queryClient);
   if (!refresher) {
+    const again = () => refreshChatLists(queryClient);
     refresher = coalesce(() => {
+      // Nobody sees them in a hidden tab, and the person may be using another
+      // device on the same account: once, when somebody looks.
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', again, { once: true });
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: ['/api/conversations'] });
       void queryClient.invalidateQueries({ queryKey: ['/api/messages/unread/count'] });
     }, CHAT_LISTS_DELAY_MS);

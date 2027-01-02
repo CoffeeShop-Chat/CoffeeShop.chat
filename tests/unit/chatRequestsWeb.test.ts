@@ -114,3 +114,54 @@ it("refreshes the unread count after opening a chat with unread messages", async
   await openChat();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/messages/unread/count"] });
 });
+
+// A tab may stay open on a computer while the person reads on the phone.
+const look = (hidden: boolean) => act(async () => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(hidden ? "hidden" : "visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+});
+
+it("marks nothing read and asks for nothing in a hidden tab; both follow when it is looked at", async () => {
+  await openChat();
+  await look(true);
+  api.mockClear();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const listsAsked = () => invalidate.mock.calls.filter(([f]) => f?.queryKey?.[0] === "/api/messages/unread/count").length;
+  for (const id of ["one", "two", "three"]) { await arrive(incoming(id)); await advance(3000); }
+  expect(count("POST", "/api/messages/bot/read")).toBe(0);
+  expect(listsAsked()).toBe(0);
+
+  await look(false);
+  await advance(3000);
+  expect(count("POST", "/api/messages/bot/read")).toBe(1);
+  expect(listsAsked()).toBe(1);
+  vi.restoreAllMocks();
+});
+
+it("leaving a chat in a hidden tab does not mark what came meanwhile read", async () => {
+  await openChat();
+  await look(true);
+  await arrive(incoming("unseen"));
+  await act(async () => root.render(null));
+  await advance(1000);
+  expect(count("POST", "/api/messages/bot/read")).toBe(0);
+  vi.restoreAllMocks();
+});
+
+it("asks whether the person may be rated only until the answer is yes", async () => {
+  await openChat();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const asked = () => invalidate.mock.calls.filter(([f]) => f?.queryKey?.[0] === "/api/ratings/can-rate").length;
+  const exchange = async (n: number) => {
+    await act(async () => handlers.sent.forEach(h => h({ ...incoming(`mine ${n}`), senderId: "me", receiverId: "bot" })));
+    await arrive(incoming(`theirs ${n}`));
+    await advance(1000);
+  };
+  client.setQueryData(["/api/ratings/can-rate", "bot"], { canRate: false });
+  await exchange(1);
+  expect(asked()).toBe(2);
+  client.setQueryData(["/api/ratings/can-rate", "bot"], { canRate: true });
+  await exchange(2);
+  expect(asked()).toBe(2);
+});

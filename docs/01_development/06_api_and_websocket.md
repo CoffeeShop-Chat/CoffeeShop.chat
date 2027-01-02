@@ -549,14 +549,28 @@ The client sends `{ type: "ping", timestamp: <ms> }` every 30 seconds. The serve
 
 **The mobile app also checks the connection after every send** (`checkConnection` in `mobile/src/contexts/WebSocketContext.tsx`, since 2027-01-01). On a weak link the connection can look open while nothing comes through, and iOS moves new HTTP requests to mobile data but not this connection: two bot replies were 20 and 25 s late on an iPhone. If no frame of any kind arrives within 1.5 s of a send the app sends a `ping`; if still nothing has come after 5 s in all, it gives that connection up without waiting for it to close, connects again and reloads the open chat at once over HTTP. The `ping` is held back because every frame counts towards the limit of 30 a minute.
 
-The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`CLOSING` entries from the in-memory `wsConnections` map.
+### Several devices at once
+
+Since 2027-01-02 a person may be in the app and on the website at the same time, or in several tabs, and every one of them is live (`server/liveConnections.ts`). Before, there was room for one connection per person: a second closed the first, both clients answered that by connecting again, and so on every few seconds. Each new connection reloads the chat, so app and website together used up the account's 400 requests per 15 minutes in about four and a half minutes, two browsers in three and a half.
+
+- **Everything live goes to all of a person's connections** (`sendToUser`): messages, bot replies, typing, read ticks, friend and duel events. Answers to one frame (`messageSent`, `error`, duel questions) go only to the connection that sent it.
+- **What a person writes on one device shows on their others** as a `newMessage` whose `senderId` is their own (`showOnOwnDevices`). Installed app versions already put that into the chat, without a banner; the website plays no sound for it. The app that sent a message over HTTP is left out.
+- **Reading a chat on one device** sends the others `conversationRead`, and the unread dot goes. The website handles it; the app ignores it up to build 13.
+- **A device has one connection.** The app is known by its sign-in (the `token` in the URL), a tab by the `tab` name it sends (`/ws?heartbeat=1&tab=...`, new with every page load). When one of them connects again, its earlier connection is closed with `1000` ("Replaced by a newer connection"), so one that died unnoticed does not count as on screen for the next 90 seconds.
+- **At most 6 per person,** because each one's pings count towards the person's 30 frames a minute. The oldest is closed with `4001`. The website then waits until its tab is looked at, instead of pushing out the next one.
+- **A connection is checked only when it opens,** so ending a sign-in must end its connections (`endLiveSessions`): sign-out, password reset, linking an email (the other sign-ins), account deletion by the person or an admin. A ban and a safety review close all of them. New code that deletes sessions must do the same.
+- **A hidden website tab marks nothing as read** and loads nothing for a message that arrives; it does both once when it is looked at again. The same after a lost connection, because loading a chat marks it read.
+
+Every open device makes its own requests for a message (`read`, unread count) out of the one budget of 400 per 15 minutes. Keep that in mind before adding another.
+
+Pinned by `tests/integration/severalDevices.test.ts`, `tests/unit/liveConnections.test.ts`, `tests/unit/severalDevicesWeb.test.ts` and `tests/unit/chatRequestsWeb.test.ts`.
 
 ### Client → Server message types
 
 | `type` | Payload | Description |
 |--------|---------|-------------|
 | `ping` | `{ timestamp }` | Heartbeat ping |
-| `appState` | `{ active: boolean }` | The app says whether it is on screen. While a connection has said `active: false`, a new message for its owner is sent over the connection **and** as an FCM push; `active: true` stops the extra push. A connection that never sends it counts as on screen (older apps, the web), and every new connection starts that way. A frame whose `active` is not a boolean is ignored. No reply. `server/pushPresence.ts`. |
+| `appState` | `{ active: boolean }` | The app says whether it is on screen, the website whether its tab is visible (since 2027-01-02; on a change only, at most once in 10 s). A new message goes out as an FCM push as well unless **one** of the person's connections is on screen: a website tab in front of them keeps the phone silent, a hidden one does not. A connection that never sends it counts as on screen (older apps), and every new connection starts that way. A frame whose `active` is not a boolean is ignored. No reply. `server/pushPresence.ts`. |
 | `typing` | `{ receiverId: string, active?: boolean }` | "… is typing". Passed on to `receiverId` as the server→client `typing` frame, only when the two already have a conversation, neither ignores the other and the receiver is connected. `active` defaults to `true`; `false` means the person stopped. A refusal is silent (no error frame), so the sender learns nothing from it. Counts against the per-user frame limit (30/min); the mobile app sends at most one every 5 s while typing. |
 | `sendMessage` | `{ receiverId: string, content: string, replyToId?: string }` | Send a chat message (max 5 000 chars). Rate-limited. Delivers to receiver if online; also triggers an FCM push if the receiver is offline or their app is not on screen. Also handles TriviaBot and SupportBot commands. `replyToId` answers one particular message, with the same rule as `POST /api/messages`; the `newMessage` and `messageSent` frames carry the `replyTo` quote. |
 | `duelGetQuestion` | `{ duelId: string }` | Request the caller's next unanswered duel question (mirrors `GET /api/duels/:id/next`). **Participant-only** — a non-participant gets `{ type: "error", message: "Not your duel" }` (parity with the REST 403). |
@@ -574,8 +588,9 @@ The server runs a periodic cleanup every 5 minutes that removes stale `CLOSED`/`
 |--------|---------|-------------|
 | `authenticated` | `{ userId }` | Sent once after successful connection authentication |
 | `pong` | `{ timestamp }` | Heartbeat response |
-| `newMessage` | `{ message: Message & { sender: User } }` | Incoming chat message (real-time delivery to recipient) |
+| `newMessage` | `{ message: Message & { sender: User } }` | Incoming chat message (real-time delivery to recipient), or one's own message written on another device (`senderId` is the person's own): show it, do not announce it |
 | `messageSent` | `{ message: Message }` | Confirmation to the sender that their message was persisted |
+| `conversationRead` | `{ userId: string }` | Sent to all of a person's own connections when they have just read `userId`'s messages on one of them, so the unread dot goes everywhere. Only when something was newly read. The website reloads its chat list and unread count; the app ignores it up to build 13. |
 | `typing` | `{ senderId: string, active: boolean }` | The person `senderId` is typing in their conversation with this user, or has stopped. The mobile chat shows its typing indicator for that person and hides it on `active: false`, when their message arrives, or by itself after 8 s without a further signal. The web client does not send or show it yet. |
 | `messagesRead` | `{ readerId: string }` | Sent to a **sender** when `readerId` has just read their messages, so an open chat shows "read" at once. Sent only when something was newly read (opening the conversation, `POST /api/messages/:userId/read` or `PUT /api/messages/:messageId/read`), only to the sender, and only while they are connected. It carries nothing the sender could not already see by reloading the chat. The mobile and web chats mark their own messages to `readerId` as read when it arrives. |
 | `friendsChanged` | `{ userId: string }` | `userId` asked to be friends, accepted, or withdrew a request: read the friend state with them again. Not sent for a decline or an ended friendship; see Friends above. |
@@ -607,10 +622,10 @@ When the server receives a `sendMessage` event:
 3. Checks if receiver is a bot (`isBotUser`). If so, routes to `handleTriviaBotMessage` or `handleSupportBotMessage`.
 4. Checks if receiver has ignored the sender.
 5. Sanitises and persists the message via `storage.createMessage`.
-6. Looks up the receiver in the in-memory `wsConnections` map:
-   - **Online**: sends `{ type: "newMessage", message }` directly.
-   - **Offline, or online with the app off screen** (`receiverWantsPush`, fed by the `appState` frame): calls `sendMessageNotification` (FCM push notification). A phone keeps its connection for a while after the app leaves the screen, so "no connection" alone left a backgrounded app with no notification.
-7. Sends `{ type: "messageSent", message }` back to the sender.
+6. Looks up the receiver's open connections (`server/liveConnections.ts`):
+   - **Online**: sends `{ type: "newMessage", message }` to each of them.
+   - **Offline, or none of them on screen** (`receiverWantsPush`, fed by the `appState` frame): calls `sendMessageNotification` (FCM push notification). A phone keeps its connection for a while after the app leaves the screen, so "no connection" alone left a backgrounded app with no notification.
+7. Sends `{ type: "messageSent", message }` back to the connection it came from, and the message to the sender's other devices.
 
 ### When the socket is down (web)
 
