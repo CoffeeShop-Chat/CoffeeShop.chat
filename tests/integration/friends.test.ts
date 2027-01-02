@@ -311,4 +311,55 @@ describe("who may ask again", () => {
     expect((await send(x.sessionToken, y.user.id)).status).toBe(200);
     expect((await accept(y, x)).status).toBe(200);
   });
+
+  // Found in review: an old "no" came back after they had been friends again.
+  it.each(["declined", "removed"])("once they are friends, an older lock (%s) is gone for good", async (how) => {
+    const { x, y } = how === "declined" ? await pair() : await friendsPair();
+    if (how === "declined") {
+      await send(x.sessionToken, y.user.id);
+      await decline(y, x);
+      await send(y.sessionToken, x.user.id);
+      await accept(x, y);
+    } else {
+      await drop(x, y);
+      await send(x.sessionToken, y.user.id);
+      await accept(y, x);
+    }
+    expect(await db.select().from(friendships)).toHaveLength(1);
+    await storage.ignoreUser(y.user.id, x.user.id);
+    await storage.unignoreUser(y.user.id, x.user.id);
+    expect((await state(x, y)).canRequest).toBe(true);
+    expect((await state(y, x)).canRequest).toBe(true);
+  });
+
+  it("the same for rows from before this rule; and such friends still count as friends", async () => {
+    const { x, y } = await pair();
+    await db.insert(friendships).values([
+      { requesterId: x.user.id, addresseeId: y.user.id, status: "declined", respondedAt: new Date("2026-12-20T10:00:00Z") },
+      { requesterId: y.user.id, addresseeId: x.user.id, status: "accepted", respondedAt: new Date("2026-12-21T10:00:00Z") },
+    ]);
+    expect((await storage.getFriendshipBetween(x.user.id, y.user.id))?.status).toBe("accepted");
+    await storage.ignoreUser(y.user.id, x.user.id);
+    await storage.unignoreUser(y.user.id, x.user.id);
+    expect((await state(x, y)).canRequest).toBe(true);
+  });
+
+  it("two people who asked each other and both accept at once are one friendship", async () => {
+    for (let round = 0; round < 8; round++) {
+      await resetDb();
+      const { x, y } = await pair();
+      const [fromX, fromY] = await db.insert(friendships).values([
+        { requesterId: x.user.id, addresseeId: y.user.id }, { requesterId: y.user.id, addresseeId: x.user.id },
+      ]).returning();
+      await Promise.all([storage.acceptFriendRequest(fromX.id, y.user.id), storage.acceptFriendRequest(fromY.id, x.user.id)]);
+      expect(await storage.countFriends(x.user.id)).toBe(1);
+    }
+  });
+
+  it("a no that lands while a request is on its way is kept", async () => {
+    const { x, y } = await pair();
+    await db.insert(friendships).values({ requesterId: x.user.id, addresseeId: y.user.id, status: "declined", respondedAt: new Date() });
+    expect(await storage.createFriendRequest(x.user.id, y.user.id)).toBeUndefined();
+    await expectOnly(y, x);
+  });
 });

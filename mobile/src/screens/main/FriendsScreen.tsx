@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {AccessibilityInfo, FlatList, Platform, RefreshControl, StyleSheet, View} from 'react-native';
 import {Appbar, Text, Card, Chip, Button, ActivityIndicator, Icon, IconButton, Menu} from 'react-native-paper';
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
@@ -174,8 +174,11 @@ export function FriendsScreen() {
 
   const [removing, setRemoving] = useState<{id: string; username: string} | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const list = useRef<FlatList<FriendUser>>(null);
   useEffect(() => {
     if (!note) return;
+    // The line stands at the top of the list.
+    list.current?.scrollToOffset({offset: 0, animated: true});
     // Android reads the live region out by itself.
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(note);
     const timer = setTimeout(() => setNote(null), NOTE_MS);
@@ -316,6 +319,7 @@ export function FriendsScreen() {
         </View>
       ) : isFriendsTab ? (
         <FlatList
+          ref={list}
           data={friends}
           keyExtractor={item => item.id}
           ListHeaderComponent={

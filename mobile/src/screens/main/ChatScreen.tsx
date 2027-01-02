@@ -192,8 +192,13 @@ export function ChatScreen() {
   // chat to remember. A failed load leaves the name alone. A bot has no card,
   // but its picture comes from the same answer: without it the header showed
   // a letter tile where the chat list shows the bot's picture.
-  // Read while the card is open, together with its friend control.
-  const friendState = useQuery({...friendStatusQuery(userId), enabled: personOpen && !isBot(username)});
+  // Read when the card opens: no event says that the other person ended the
+  // friendship, and by default nothing is ever read again.
+  const friendState = useQuery({
+    ...friendStatusQuery(userId),
+    enabled: personOpen && !isBot(username),
+    staleTime: 30000,
+  });
   const card = useQuery({
     queryKey: ['person-card', userId, user?.id],
     queryFn: () => personCardApi.get(userId),

@@ -22,12 +22,25 @@ jest.mock('@contexts/UserContext', () => ({useUser: () => ({user: {id: 'me', use
 jest.mock('@components/EmailVerificationBanner', () => ({EmailVerificationBanner: () => null}));
 jest.mock('@components/FilterSheet', () => ({FilterSheet: () => null}));
 jest.mock('@components/UserReportDialog', () => ({UserReportDialog: () => null}));
-jest.mock('@components/UserActionsMenu', () => ({UserActionsMenu: () => null}));
+const mockSheet: {props: any} = {props: null};
+jest.mock('@components/UserActionsMenu', () => ({
+  UserActionsMenu: (props: any) => {
+    mockSheet.props = props;
+    return null;
+  },
+}));
+const mockStatus = jest.fn();
+jest.mock('@services/friendsApi', () => ({
+  friendStatusQuery: (id: string) => ({queryKey: ['friend-status', id], queryFn: () => mockStatus(id)}),
+}));
+jest.mock('@components/RemoveFriendDialog', () => ({RemoveFriendDialog: () => null}));
 jest.mock('@components/AddFriend', () => ({AddFriend: () => null}));
 jest.mock('@components/BadgeChip', () => ({BadgeChip: () => null}));
 jest.mock('@components/ClickableStarRating', () => ({ClickableStarRating: () => null}));
 
 import {ActiveUsersScreen} from './ActiveUsersScreen';
+import {RemoveFriendDialog} from '@components/RemoveFriendDialog';
+import {UserCard} from '@components/UserCard';
 
 const get = apiClient.get as jest.Mock;
 const user = (username: string, values = {}) => ({id: username, username, interests: [], section: 'nearby', distanceBand: null, ...values});
@@ -230,4 +243,19 @@ describe('after being offline', () => {
     expect(get).toHaveBeenCalledTimes(2);
     expect(texts()).toEqual(expect.arrayContaining(['CozyOtter21', 'Try again']));
   });
+});
+
+it.each(['friends', 'none', 'pending_in'])('the sheet offers "Remove friend" to friends only (%s)', async status => {
+  mockStatus.mockResolvedValue({status});
+  get.mockResolvedValue(page(1, false, [...bots, user('CozyOtter21')]));
+  await open();
+  const card = tree.root.findAllByType(UserCard).find(node => node.props.user.username === 'CozyOtter21')!;
+  await act(async () => card.props.onPress());
+  await settle();
+  if (status !== 'friends') {
+    expect(mockSheet.props.onRemoveFriend).toBeUndefined();
+    return;
+  }
+  await act(async () => mockSheet.props.onRemoveFriend());
+  expect(tree.root.findByType(RemoveFriendDialog).props).toMatchObject({userId: 'CozyOtter21', username: 'CozyOtter21'});
 });

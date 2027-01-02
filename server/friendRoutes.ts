@@ -63,8 +63,8 @@ export function registerFriendRoutes(app: Express, deps: {
   authenticateSession: RequestHandler; csrfProtection: RequestHandler;
   apiLimiter: RequestHandler; friendRequestLimiter: RequestHandler;
   /** Tell the other person a request arrived (live event, and a push when their
-   *  app is off screen). Called only for a NEW request, never for the silent
-   *  no-op paths, so a declined person is not pinged again. */
+   *  app is off screen). Called only for a NEW request, never for a
+   *  refused one. */
   notifyFriendRequest?: (addresseeId: string, fromUsername: string) => void;
   /** Tell `userId`'s open page to read its friend state with `otherId` again:
    *  after a new request, its acceptance and its withdrawal. Never after a
@@ -119,7 +119,13 @@ export function registerFriendRoutes(app: Express, deps: {
       if (await storage.countFriends(me.id) >= friendsCapFor(me)) {
         return res.status(403).json({ message: capMessage(me) });
       }
-      await storage.createFriendRequest(me.id, addresseeId);
+      if (!await storage.createFriendRequest(me.id, addresseeId)) {
+        // Something changed since the state was read a moment ago.
+        const now = await storage.getFriendState(me.id, addresseeId);
+        return now.status === "none"
+          ? res.status(403).json({ message: `Only ${addressee.username} can send a friend request.` })
+          : res.status(409).json({ message: "Request already sent" });
+      }
       // Friend requests used to arrive without a sign: the other person only
       // found one by opening Discover or Friends (launch test, 2026-12-25).
       try { deps.notifyFriendRequest?.(addresseeId, me.username); } catch { /* never fails the request */ }
