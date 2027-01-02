@@ -16,6 +16,7 @@ import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRoute, useNavigation, RouteProp} from '@react-navigation/native';
 import type {Message} from '../../types/schema';
 import apiClient from '@services/apiClient';
+import {refreshAfterIgnore} from '@services/afterIgnore';
 import {refreshChatLists} from '@services/chatLists';
 import {coalesce} from '@utils/coalesce';
 import {duelInDuelsTab} from '@navigation/duelRoute';
@@ -220,9 +221,7 @@ export function ChatScreen() {
           onPress: async () => {
             try {
               await apiClient.post(`/api/users/${userId}/ignore`);
-              for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
-                queryClient.invalidateQueries({queryKey: [key]});
-              }
+              refreshAfterIgnore(queryClient, userId);
               navigation.goBack();
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to ignore user');
@@ -655,9 +654,7 @@ export function ChatScreen() {
     try {
       if (block) {
         await apiClient.post('/api/users/ignore', {userId});
-        for (const key of ['activeUsers', 'conversations', 'friends', 'friend-requests', 'ignoredUsers']) {
-          queryClient.invalidateQueries({queryKey: [key]});
-        }
+        refreshAfterIgnore(queryClient, userId);
         navigation.goBack();
       } else {
         await apiClient.post(`/api/messages/${prompt.id}/dismiss-prompt`);

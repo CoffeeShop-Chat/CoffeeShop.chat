@@ -66,17 +66,19 @@ describe('useRefreshChatsOnReturn', () => {
     expect(mockInvalidate).not.toHaveBeenCalled();
 
     appState('active');
-    expect(mockInvalidate).toHaveBeenCalledTimes(3);
+    expect(mockInvalidate).toHaveBeenCalledTimes(5);
     expect(mockInvalidate).toHaveBeenCalledWith({queryKey: ['messages']});
     expect(mockInvalidate).toHaveBeenCalledWith({queryKey: ['conversations']});
     expect(mockInvalidate).toHaveBeenCalledWith({queryKey: ['unread-count']});
+    expect(mockInvalidate).toHaveBeenCalledWith({queryKey: ['friends']});
+    expect(mockInvalidate).toHaveBeenCalledWith({queryKey: ['friend-requests']});
   });
 
   it('also reloads after the in-between "inactive" state', () => {
     mount();
     appState('inactive');
     appState('active');
-    expect(mockInvalidate).toHaveBeenCalledTimes(3);
+    expect(mockInvalidate).toHaveBeenCalledTimes(5);
   });
 
   it('does nothing while the app simply stays on screen', () => {
@@ -89,7 +91,7 @@ describe('useRefreshChatsOnReturn', () => {
     mockAppStateCurrent = 'background';
     mount();
     appState('active');
-    expect(mockInvalidate).toHaveBeenCalledTimes(3);
+    expect(mockInvalidate).toHaveBeenCalledTimes(5);
   });
 
   it('stops listening when it is unmounted', () => {

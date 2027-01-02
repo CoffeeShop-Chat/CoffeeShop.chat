@@ -4,6 +4,7 @@ import {Appbar, Text, Card, Chip, Button, ActivityIndicator} from 'react-native-
 import {useQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {useNavigation} from '@react-navigation/native';
 import {friendsApi, type FriendUser} from '@services/friendsApi';
+import {refreshFriendState} from '@services/friendState';
 import {BadgeChip} from '@components/BadgeChip';
 import {useAppTheme} from '@/theme/cafeQuotidien';
 import {chatInChatsTab} from '@navigation/chatRoute';
@@ -129,18 +130,16 @@ export function FriendsScreen() {
   const friends = friendsQuery.data?.friends ?? [];
   const requests = requestsQuery.data?.requests ?? [];
 
-  const invalidateGraph = () => {
-    queryClient.invalidateQueries({queryKey: ['friend-requests']});
-    queryClient.invalidateQueries({queryKey: ['friends']});
-  };
+  // The person's card in Discover shows the same state.
+  const refresh = (_result: unknown, userId: string) => refreshFriendState(queryClient, userId);
 
   const acceptMutation = useMutation({
     mutationFn: (userId: string) => friendsApi.accept(userId),
-    onSuccess: invalidateGraph,
+    onSuccess: refresh,
   });
   const declineMutation = useMutation({
     mutationFn: (userId: string) => friendsApi.decline(userId),
-    onSuccess: invalidateGraph,
+    onSuccess: refresh,
   });
 
   const handleMessage = (user: FriendUser) => {

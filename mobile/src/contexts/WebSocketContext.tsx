@@ -11,6 +11,7 @@ import {AppState} from 'react-native';
 import CookieManager from '@react-native-cookies/cookies';
 import {queryClient} from '@services/queryClient';
 import {refreshChatLists} from '@services/chatLists';
+import {refreshFriendLists, refreshFriendState} from '@services/friendState';
 import {useUser} from './UserContext';
 import type {Message, User} from '@shared/schema';
 import {
@@ -403,6 +404,7 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
                 caughtUpAtRef.current = now;
                 queryClient.invalidateQueries({queryKey: ['messages']});
                 refreshChatLists(queryClient);
+                refreshFriendLists(queryClient);
               }
               hasBeenConnectedRef.current = true;
               // A fresh connection: the server takes it as on screen.
@@ -432,6 +434,11 @@ export function WebSocketProvider({children}: {children: ReactNode}) {
                 readHandlersRef.current.forEach(handler =>
                   handler(data.readerId),
                 );
+              }
+            } else if (data.type === 'friendsChanged') {
+              // A request came, was accepted or was withdrawn.
+              if (typeof data.userId === 'string' && data.userId) {
+                refreshFriendState(queryClient, data.userId);
               }
             } else if (data.type === 'error' && data.code === 'SAFETY_REVIEW') {
               sessionInvalidRef.current = true;

@@ -570,6 +570,30 @@ describe('WebSocketContext carries "is typing" both ways', () => {
   });
 });
 
+describe('a friend request, its acceptance or its withdrawal by the other person', () => {
+  const connected = async () => {
+    await mount();
+    await driveOpenLast();
+    await driveMessageLast({type: 'authenticated'});
+  };
+  const keys = () => mockInvalidate.mock.calls.map(([arg]) => arg.queryKey);
+
+  it('reads the friend state with that person and both lists again, at once', async () => {
+    await connected();
+    await driveMessageLast({type: 'friendsChanged', userId: 'u2'});
+    expect(keys()).toEqual([['friend-status', 'u2'], ['friends'], ['friend-requests']]);
+  });
+
+  // Without a name the key would match every row of Discover: one request each.
+  it('does nothing when the event names nobody', async () => {
+    await connected();
+    await driveMessageLast({type: 'friendsChanged'});
+    await driveMessageLast({type: 'friendsChanged', userId: ''});
+    await driveMessageLast({type: 'friendsChanged', userId: 7});
+    expect(keys()).toEqual([]);
+  });
+});
+
 describe('catching up after a lost connection', () => {
   // A message that arrived while the connection was down never reached the open
   // chat: only coming back to the app loaded it.
@@ -586,7 +610,7 @@ describe('catching up after a lost connection', () => {
     await driveMessageLast({type: 'authenticated'});
     await advance(2000);
     const keys = mockInvalidate.mock.calls.map(([arg]) => arg.queryKey[0]);
-    expect(keys.sort()).toEqual(['conversations', 'messages', 'unread-count']);
+    expect(keys.sort()).toEqual(['conversations', 'friend-requests', 'friends', 'messages', 'unread-count']);
   });
 
   it('does so at most once in 15 seconds, however often the connection drops', async () => {

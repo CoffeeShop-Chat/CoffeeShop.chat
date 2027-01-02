@@ -20,6 +20,7 @@ import {Eyebrow} from '@components/ui/Eyebrow';
 import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import type {UserWithInterests} from '@shared/schema';
 import apiClient from '@services/apiClient';
+import {refreshAfterIgnore} from '@services/afterIgnore';
 import {UserReportDialog} from '@components/UserReportDialog';
 import {UserCard} from '@components/UserCard';
 import {UserActionsMenu} from '@components/UserActionsMenu';
@@ -113,10 +114,8 @@ export function ActiveUsersScreen() {
     mutationFn: async (userId: string) => {
       return await apiClient.post(`/api/users/${userId}/ignore`);
     },
-    onSuccess: () => {
-      for (const key of ['activeUsers', 'ignoredUsers', 'conversations', 'posts', 'friends', 'friend-requests', 'friend-status']) {
-        queryClient.invalidateQueries({queryKey: [key]});
-      }
+    onSuccess: (_result, userId) => {
+      refreshAfterIgnore(queryClient, userId);
       Alert.alert('Success', 'User has been ignored');
     },
     onError: (err: any) => {
