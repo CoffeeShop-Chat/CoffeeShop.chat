@@ -42,8 +42,10 @@ Key properties:
   status) is lost when the parent `userReports` row cascades away with the reporter's or
   reported user's account.
 - **Retention**: purged 90 days after the parent report reaches a terminal status
-  (`dismissed` or `reviewed`), via a daily `setInterval` sweep
-  (`storage.purgeExpiredReportEvidence`, `server/routes.ts`). Pending reports are never
+  (`dismissed` or `reviewed`), by a job that runs at startup and
+  every hour (`storage.purgeExpiredReportEvidence`, started by
+  `server/reportEvidenceCleanup.ts`; until 2027-01-02 a 24-hour timer that every deploy
+  started again). Pending reports are never
   purged. Evidence **orphaned** by a cascaded-away report (parent user or post report gone)
   is purged 90 days after its own `capturedAt` instead, since there is no longer a report
   status to key off of.

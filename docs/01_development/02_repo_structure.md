@@ -163,7 +163,8 @@ server/
 ├── repeatMessages.ts       # Keyed fingerprints of a message, to refuse the same text sent to many people
 ├── turnstile.ts            # Sign-up human check (Cloudflare Turnstile): keys, token check, the apps' /human-check page
 ├── serverInfo.ts         # "About this server": stored identity (server_settings 'identity'), buildServerInfo, GET /api/server-info
-├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent — backs the admin review queue in server/adminRoutes.ts
+├── inviteRequests.ts     # Self-serve invite-request queue: createInviteRequest (dedupe-aware, POST /api/invite/request), listInviteRequests, approveInviteRequest (mints + links a code in one transaction), denyInviteRequest, deleteInviteRequest, markInviteEmailSent, startInviteRequestCleanup (deletes decided requests after 90 days) — backs the admin review queue in server/adminRoutes.ts
+├── reportEvidenceCleanup.ts # Deletes report evidence 90 days after the review: at startup, then hourly
 ├── badges.ts             # Trivia-badge derivation: computeBadges (read-time, registered-only), badgeStateForRow (own-progress), fail-soft getBadgesForUsers batch lookup, groupCategoryDeltas (write-path helper)
 ├── badgeConfig.ts        # Env-tunable badge thresholds: BADGE_MIN_ANSWERS/BADGE_MIN_ACCURACY/BADGE_ACTIVE_WINDOW_DAYS
 ├── badgeRoutes.ts        # GET /api/me/badges — own-progress endpoint (per-category answers/accuracy/state)
